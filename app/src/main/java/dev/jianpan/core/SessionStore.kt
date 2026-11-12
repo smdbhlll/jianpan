@@ -1,0 +1,196 @@
+package dev.jianpan.core
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
+
+class SessionStore(context: Context) : CookieJar {
+    private val prefs = context.getSharedPreferences("private_session", Context.MODE_PRIVATE)
+    private val cookies = mutableListOf<Cookie>()
+    private var loadFailure = false
+
+    init {
+        runCatching {
+            val encoded = prefs.getString("encrypted", null) ?: return@runCatching
+            val envelope = JSONObject(encoded)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                key(),
+                GCMParameterSpec(128, Base64.decode(envelope.getString("iv"), Base64.NO_WRAP)),
+            )
+            val saved =
+                JSONArray(
+                    String(
+                        cipher.doFinal(Base64.decode(envelope.getString("data"), Base64.NO_WRAP)),
+                        Charsets.UTF_8,
+                    )
+                )
+            for (i in 0 until saved.length()) {
+                val j = saved.getJSONObject(i)
+                Cookie.parse(
+                        HttpUrl.Builder()
+                            .scheme("https")
+                            .host(j.getString("domain").trimStart('.'))
+                            .build(),
+                        j.getString("cookie"),
+                    )
+                    ?.let { cookies.add(it) }
+            }
+        }
+            .onFailure {
+                loadFailure = true
+                prefs.edit().remove("encrypted").apply()
+            }
+    }
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey("jianpan.cookies", null) as? SecretKey)?.let {
+            return it
+        }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            .apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                            "jianpan.cookies",
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                        )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build()
+                )
+            }
+            .generateKey()
+    }
+
+    @Synchronized
+    private fun persist() {
+        val a = JSONArray()
+        cookies
+            .filter { it.expiresAt > System.currentTimeMillis() }
+            .forEach { a.put(JSONObject().put("domain", it.domain).put("cookie", it.toString())) }
+        val cipher =
+            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val encrypted = cipher.doFinal(a.toString().toByteArray(Charsets.UTF_8))
+        check(
+            prefs
+                .edit()
+                .putString(
+                    "encrypted",
+                    JSONObject()
+                        .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                        .put("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                        .toString(),
+                )
+                .commit()
+        ) {
+            "无法保存登录状态"
+        }
+    }
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (!trustedHost(url.host)) return
+        cookies.forEach { c ->
+            this.cookies.removeAll {
+                it.name == c.name && it.domain == c.domain && it.path == c.path
+            }
+            this.cookies.add(c)
+        }
+        persist()
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> =
+        if (url.isHttps && trustedHost(url.host))
+            cookies
+                .filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+                .sortedWith(
+                    compareByDescending<Cookie> { it.path.length }
+                        .thenByDescending { it.domain.length }
+                )
+                .distinctBy { it.name }
+        else emptyList()
+
+    @Synchronized
+    fun importCookie(raw: String) {
+        val text = raw.trim().removePrefix("Cookie:").removePrefix("cookie:").trim()
+        val parsed =
+            text.split(';').mapNotNull { part ->
+                val p = part.trim().split('=', limit = 2)
+                if (
+                    p.size == 2 &&
+                        p[0].matches(Regex("[A-Za-z0-9_-]+")) &&
+                        p[1].isNotBlank() &&
+                        p[1].none { it == '\n' || it == '\r' }
+                )
+                    p[0] to p[1].trim('"')
+                else null
+            }
+        val unique = parsed.distinctBy { it.first }
+        require(unique.any { it.first == "BDUSS" }) { "CK 需包含 BDUSS；建议粘贴网盘页面的完整 Cookie" }
+        cookies.clear()
+        prefs.edit().remove("account").commit()
+        for (domain in listOf("baidu.com", "baidupcs.com")) for ((name, value) in unique) {
+            cookies.add(
+                Cookie.Builder()
+                    .name(name)
+                    .value(value)
+                    .domain(domain)
+                    .path("/")
+                    .secure()
+                    .httpOnly()
+                    .expiresAt(System.currentTimeMillis() + 365L * 86400_000)
+                    .build()
+            )
+        }
+        persist()
+    }
+
+    @Synchronized
+    fun bindAccount(uk: String) {
+        require(uk.isNotBlank()) { "无法确认账号标识，请重新登录" }
+        prefs
+            .edit()
+            .putString(
+                "account",
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(uk.toByteArray())
+                    .joinToString("") { "%02x".format(it) },
+            )
+            .commit()
+    }
+
+    fun accountId() = prefs.getString("account", "").orEmpty()
+
+    @Synchronized
+    fun clear() {
+        cookies.clear()
+        prefs.edit().clear().commit()
+    }
+
+    @Synchronized
+    fun loggedIn() = cookies.any { it.name == "BDUSS" && it.expiresAt > System.currentTimeMillis() }
+
+    fun header(host: String = "pan.baidu.com") =
+        loadForRequest(HttpUrl.Builder().scheme("https").host(host).build()).joinToString("; ") {
+            "${it.name}=${it.value}"
+        }
+
+    companion object {
+        fun trustedHost(h: String) =
+            listOf("baidu.com", "baidupcs.com").any { h == it || h.endsWith(".$it") }
+    }
+}

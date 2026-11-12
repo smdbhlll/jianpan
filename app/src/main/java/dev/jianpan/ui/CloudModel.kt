@@ -1,0 +1,709 @@
+package dev.jianpan.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.CookieManager
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.jianpan.CloudApp
+import dev.jianpan.core.*
+import dev.jianpan.playback.PlaybackPreparation
+import dev.jianpan.playback.PlayerActivity
+import dev.jianpan.transfer.*
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+
+class CloudModel(application: Application) : AndroidViewModel(application) {
+    val app = application as CloudApp
+    val api
+        get() = app.api
+
+    private val prefs = app.getSharedPreferences("settings", 0)
+    private val gate = Mutex()
+    var page by mutableIntStateOf(0)
+    var path by mutableStateOf("/")
+    var files by mutableStateOf<List<Node>>(emptyList())
+    var hasSession by mutableStateOf(app.session.loggedIn())
+        private set
+
+    var restoringSession by mutableStateOf(hasSession)
+        private set
+
+    var listingLoading by mutableStateOf(false)
+        private set
+
+    var account by mutableStateOf<Account?>(restoreAccount())
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf("")
+    var message by mutableStateOf("")
+    var selected by mutableStateOf<Set<String>>(emptySet())
+    var history by mutableStateOf(loadHistory())
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var sort by mutableIntStateOf(prefs.getInt("sort", 0))
+    var sortDescending by mutableStateOf(prefs.getBoolean("sortDescending", sort != 0))
+    var searchResults by mutableStateOf<List<Node>>(emptyList())
+    var searchLoading by mutableStateOf(false)
+    private var searchJob: Job? = null
+    private var searchVersion = 0
+    var pendingDownloads by mutableStateOf<List<Node>?>(null)
+    var downloadTree by mutableStateOf(prefs.getString("downloadTree", "").orEmpty())
+        private set
+
+    var downloadFolderName by
+        mutableStateOf(prefs.getString("downloadFolderName", "尚未选择目录").orEmpty())
+        private set
+
+    var filter by mutableIntStateOf(0)
+    var shareInput by mutableStateOf("")
+    var shareListing by mutableStateOf<ShareListing?>(null)
+    var shareSelected by mutableStateOf<Set<Long>>(emptySet())
+    var autoBackground by mutableStateOf(prefs.getBoolean("autoBackground", false))
+    private var browseJob: Job? = null
+    private var browseVersion = 0
+    private val listStates = LinkedHashMap<String, LazyListState>(16, .75f, true)
+    val listKey
+        get() = listKey(searching)
+
+    private fun listKey(searchMode: Boolean) =
+        "${app.session.accountId()}:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter"
+
+    fun listState(searchMode: Boolean = searching): LazyListState =
+        listStates
+            .getOrPut(listKey(searchMode)) { LazyListState() }
+            .also {
+                while (listStates.size > 100) listStates.remove(listStates.keys.first())
+            }
+
+    var cacheBytes by mutableLongStateOf(0)
+        private set
+
+    val transfers
+        get() = app.transfers.state
+
+    init {
+        if (app.session.loggedIn()) verify()
+    }
+
+    private fun loadHistory(): List<String> = runCatching {
+        JSONArray(prefs.getString("history", "[]")).strings()
+    }
+        .getOrDefault(emptyList())
+
+    fun removeHistory(items: Set<String>) {
+        history = history.filterNot { it in items }
+        prefs.edit().putString("history", JSONArray(history).toString()).apply()
+    }
+
+    private fun remember(word: String) {
+        history = (listOf(word) + history.filterNot { it == word }).take(100)
+        prefs.edit().putString("history", JSONArray(history).toString()).apply()
+    }
+
+    fun runTask(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            gate.withLock {
+                busy = true
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: "操作失败"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private fun restoreAccount(): Account? = runCatching {
+        if (!app.session.loggedIn() || app.session.accountId().isBlank()) return@runCatching null
+        val j = JSONObject(prefs.getString("accountSnapshot", "")!!)
+        if (j.optString("owner") != app.session.accountId()) return@runCatching null
+        Account(
+            j.getString("name"),
+            j.optString("avatar"),
+            j.optInt("vip"),
+            j.optLong("used"),
+            j.optLong("total"),
+            j.optString("uk"),
+        )
+    }
+        .getOrNull()
+
+    private fun saveAccount(a: Account) {
+        prefs
+            .edit()
+            .putString(
+                "accountSnapshot",
+                JSONObject()
+                    .put("owner", app.session.accountId())
+                    .put("name", a.name)
+                    .put("avatar", a.avatar)
+                    .put("vip", a.vip)
+                    .put("used", a.used)
+                    .put("total", a.total)
+                    .put("uk", a.uk)
+                    .toString(),
+            )
+            .apply()
+    }
+
+    fun verify() {
+        hasSession = app.session.loggedIn()
+        restoringSession = hasSession
+        runTask {
+            api.reset()
+            try {
+                val owner = app.session.accountId()
+                val target = path
+                val version = ++browseVersion
+                coroutineScope {
+                    // Existing sessions can load the directory while quota/account metadata is
+                    // fetched.
+                    val listing =
+                        if (owner.isNotBlank()) async { loadDirectory(target, false, version) }
+                        else null
+                    val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
+                    if (owner.isNotBlank() && owner != app.session.accountId()) {
+                        listing?.cancelAndJoin()
+                        io { app.clearCloudCache() }
+                        files = emptyList()
+                        listStates.clear()
+                        path = "/"
+                    }
+                    if (!app.session.loggedIn()) return@coroutineScope
+                    account = connected
+                    saveAccount(connected)
+                    if (listing != null && owner == app.session.accountId()) listing.await()
+                    else loadDirectory(path, false, ++browseVersion)
+                }
+                selected = emptySet()
+            } catch (e: PanException) {
+                if (e.code in setOf(-6, -7, 110, 111)) {
+                    hasSession = false
+                    account = null
+                    files = emptyList()
+                    io {
+                        app.session.clear()
+                        app.clearCloudCache()
+                    }
+                    prefs.edit().remove("accountSnapshot").apply()
+                }
+                throw e
+            } finally {
+                restoringSession = false
+            }
+        }
+    }
+
+    fun loginCookie(cookie: String) {
+        restoringSession = true
+        runTask {
+            browseJob?.cancelAndJoin()
+            io {
+                app.session.importCookie(cookie)
+                app.clearCloudCache()
+            }
+            account = null
+            files = emptyList()
+            listStates.clear()
+            api.reset()
+            try {
+                val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
+                account = connected
+                hasSession = true
+                saveAccount(connected)
+                path = "/"
+                searching = false
+                query = ""
+                loadDirectory(path, true, ++browseVersion)
+                message = "登录成功"
+            } catch (e: Exception) {
+                app.session.clear()
+                api.reset()
+                account = null
+                hasSession = false
+                throw e
+            } finally {
+                restoringSession = false
+            }
+        }
+    }
+
+    private suspend fun loadDirectory(target: String, force: Boolean, version: Int) {
+        val owner = app.session.accountId()
+        val cached = io { if (owner.isBlank()) null else app.directoryCache.read(owner, target) }
+        if (version != browseVersion) return
+        files = cached?.files.orEmpty()
+        if (cached != null && cached.fresh && !force) {
+            listingLoading = false
+            return
+        }
+        listingLoading = true
+        val epoch = app.cache.generation
+        try {
+            coroutineScope {
+                val updates = Channel<List<Node>>(Channel.CONFLATED)
+                val display = launch {
+                    for (batch in updates) if (
+                        version == browseVersion &&
+                            path == target &&
+                            !searching &&
+                            batch.size >= (cached?.files?.size ?: 0)
+                    )
+                        files = batch
+                }
+                try {
+                    val loaded =
+                        runInterruptible(Dispatchers.IO) {
+                            api.listProgressive(target) { updates.trySend(it) }
+                        }
+                    updates.close()
+                    display.join()
+                    if (version == browseVersion) files = loaded
+                    if (owner.isNotBlank())
+                        io { app.directoryCache.write(owner, target, loaded, epoch) }
+                } finally {
+                    updates.close()
+                    display.cancel()
+                }
+            }
+        } finally {
+            if (version == browseVersion) listingLoading = false
+        }
+    }
+
+    fun browse(target: String, force: Boolean = false) {
+        val valid = cloudPath(target)
+        val version = ++browseVersion
+        browseJob?.cancel()
+        path = valid
+        files = app.directoryCache.peek(app.session.accountId(), valid)?.files.orEmpty()
+        closeSearch()
+        selected = emptySet()
+        filter = 0
+        listingLoading = true
+        browseJob = viewModelScope.launch {
+            try {
+                loadDirectory(valid, force, version)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "无法加载文件"
+            } finally {
+                if (version == browseVersion) listingLoading = false
+            }
+        }
+    }
+
+    fun refresh() {
+        if (account != null || hasSession) {
+            if (searching && query.isNotBlank()) search(query) else browse(path, true)
+        }
+    }
+
+    fun readCacheUsage() {
+        viewModelScope.launch { cacheBytes = io { app.cache.size() } }
+    }
+
+    fun changeCacheLimit(mb: Int) = runTask {
+        io { app.setCacheLimit(mb) }
+        readCacheUsage()
+    }
+
+    fun clearCache() = runTask {
+        io { app.clearCloudCache() }
+        cacheBytes = 0
+        message = "缓存已清理"
+    }
+
+    fun beginSearch() {
+        closeSearch()
+        searching = true
+        query = ""
+        searchResults = emptyList()
+        selected = emptySet()
+    }
+
+    fun closeSearch() {
+        ++searchVersion
+        searchJob?.cancel()
+        searching = false
+        query = ""
+        searchResults = emptyList()
+        selected = emptySet()
+        searchLoading = false
+    }
+
+    fun search(word: String) {
+        val w = word.trim()
+        if (w.isBlank()) return
+        searchJob?.cancel()
+        val version = ++searchVersion
+        searching = true
+        query = w
+        selected = emptySet()
+        searchLoading = true
+        searchResults = emptyList()
+        remember(w)
+        searchJob = viewModelScope.launch {
+            try {
+                val result = runInterruptible(Dispatchers.IO) { api.search(w) }
+                if (version == searchVersion) searchResults = result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (version == searchVersion) error = e.message ?: "搜索失败"
+            } finally {
+                if (version == searchVersion) searchLoading = false
+            }
+        }
+    }
+
+    private val displayedFiles by derivedStateOf {
+        sortedNodes(files, sort, sortDescending, filter)
+    }
+    private val displayedSearch by derivedStateOf {
+        sortedNodes(searchResults, sort, sortDescending, filter)
+    }
+
+    fun sortedFiles(searchMode: Boolean = searching) =
+        if (searchMode) displayedSearch else displayedFiles
+
+    fun changeSort(value: Int) {
+        if (sort == value) sortDescending = !sortDescending
+        else {
+            sort = value
+            sortDescending = value != 0
+        }
+        prefs.edit().putInt("sort", sort).putBoolean("sortDescending", sortDescending).apply()
+    }
+
+    fun toggle(f: Node) {
+        selected = if (f.path in selected) selected - f.path else selected + f.path
+    }
+
+    fun selection() = (if (searching) searchResults else files).filter { it.path in selected }
+
+    fun mkdir(name: String) = runTask {
+        io {
+            api.mkdir(path, name)
+            app.directoryCache.invalidate(app.session.accountId(), listOf(path))
+        }
+        reload()
+        message = "文件夹已创建"
+    }
+
+    fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "") =
+        runTask {
+            io {
+                api.manage(op, target, destination, newName)
+                app.directoryCache.invalidate(
+                    app.session.accountId(),
+                    target.map { parentPath(it.path) } +
+                        listOf(path) +
+                        listOfNotNull(destination.takeIf { it.isNotBlank() }),
+                )
+            }
+            reload()
+            selected = emptySet()
+            message = "操作已完成"
+        }
+
+    private suspend fun reload() {
+        if (searching && query.isNotBlank()) searchResults = io { api.search(query) }
+        else {
+            browseJob?.cancelAndJoin()
+            loadDirectory(path, true, ++browseVersion)
+        }
+    }
+
+    fun share(target: List<Node>, password: String, days: Int, done: (String) -> Unit) = runTask {
+        val link = io { api.share(target, password, days) }
+        done(link)
+    }
+
+    fun parseShare(text: String) {
+        runCatching {
+            val link = ShareLink.parse(text)
+            shareInput = link.url + if (link.password.isNotBlank()) " 提取码：${link.password}" else ""
+        }
+            .onFailure { error = it.message.orEmpty() }
+    }
+
+    fun openShare(text: String, password: String) = runTask {
+        val link = ShareLink.parse(text)
+        shareListing = io { api.openShare(link, password.ifBlank { link.password }) }
+        shareSelected = shareListing!!.nodes.map { it.id }.toSet()
+    }
+
+    fun shareDirectory(dir: String) = runTask {
+        shareListing?.let {
+            shareListing = io { api.shareList(it, dir) }
+            shareSelected = emptySet()
+        }
+    }
+
+    fun saveShare(destination: String) = runTask {
+        val s = shareListing ?: return@runTask
+        io { api.saveShare(s, s.nodes.filter { it.id in shareSelected }, destination) }
+        shareListing = null
+        shareInput = ""
+        message = "分享资源已保存到 $destination"
+        if (account != null) reload()
+    }
+
+    fun play(node: Node, transcode: Boolean = false) = runTask {
+        val prepared = PlaybackPreparation.prepare(app, node, transcode)
+        app.startActivity(
+            Intent(app, PlayerActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("node", node.json().toString())
+                .putExtra("prepared", prepared.json())
+                .putExtra("title", node.name)
+                .putExtra("compatible", transcode)
+                .putExtra("background", autoBackground)
+        )
+    }
+
+    fun download(target: List<Node>) {
+        pendingDownloads = target
+    }
+
+    fun chooseDownloadTree(uri: Uri) = runTask {
+        val label = io {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            DocumentDownloads.checkWritable(app, uri)
+            DocumentDownloads.label(app, uri)
+        }
+        downloadTree = uri.toString()
+        downloadFolderName = label
+        prefs
+            .edit()
+            .putString("downloadTree", downloadTree)
+            .putString("downloadFolderName", label)
+            .apply()
+    }
+
+    fun confirmDownload() {
+        val targets = pendingDownloads ?: return
+        val tree = downloadTree
+        if (tree.isBlank()) {
+            error = "请先选择下载目录"
+            return
+        }
+        pendingDownloads = null
+        runTask {
+            io { DocumentDownloads.checkWritable(app, Uri.parse(tree)) }
+            val entries = io {
+                val out = linkedMapOf<String, Pair<Node, String>>()
+                fun collect(node: Node, relative: String) {
+                    if (node.directory) {
+                        DocumentDownloads.createDirectory(app, Uri.parse(tree), relative)
+                        api.list(node.path).forEach {
+                            collect(it, "$relative/${validName(it.name)}")
+                        }
+                    } else out.putIfAbsent(node.path, node to relative)
+                }
+                targets.forEach { collect(it, validName(it.name)) }
+                out.values.toList()
+            }
+            entries.forEach { (node, relative) ->
+                val id = UUID.randomUUID().toString()
+                val task =
+                    Transfer(
+                        id = id,
+                        upload = false,
+                        node = node,
+                        local = "",
+                        treeUri = tree,
+                        relativePath = relative,
+                        owner = app.session.accountId(),
+                    )
+                io {
+                    app.transfers.add(task)
+                    TransferWorker.enqueue(app, app.transfers, id)
+                }
+            }
+            message = "已加入 ${entries.size} 个下载任务"
+            selected = emptySet()
+        }
+    }
+
+    fun upload(uris: List<Uri>) = runTask {
+        require(account != null) { "请先登录百度账号" }
+        val destination = path
+        io {
+            uris.forEach { uri ->
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                var name = "上传文件"
+                var size = 0L
+                app.contentResolver
+                    .query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )
+                    ?.use { c ->
+                        if (c.moveToFirst()) {
+                            name = c.getString(0)
+                            size = if (c.isNull(1)) 0 else c.getLong(1)
+                        }
+                    }
+                validName(name)
+                val id = UUID.randomUUID().toString()
+                val stage = File(app.filesDir, "uploads/$id").apply { parentFile?.mkdirs() }
+                if (size > 0)
+                    check(stage.parentFile!!.usableSpace > size + 32L * 1024 * 1024) {
+                        "设备存储空间不足，无法准备上传"
+                    }
+                try {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        stage.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+                    } ?: error("无法读取所选文件")
+                    val node = Node(0, childPath(destination, name), name, false, stage.length())
+                    app.transfers.add(
+                        Transfer(
+                            id = id,
+                            upload = true,
+                            node = node,
+                            local = stage.absolutePath,
+                            owner = app.session.accountId(),
+                        )
+                    )
+                    TransferWorker.enqueue(app, app.transfers, id)
+                } catch (e: Exception) {
+                    stage.delete()
+                    throw e
+                }
+            }
+        }
+        message = "已加入 ${uris.size} 个上传任务"
+    }
+
+    fun transferAction(t: Transfer, action: String) {
+        when (action) {
+            "pause" -> TransferWorker.pause(app, app.transfers, t.id)
+            "resume" ->
+                if (
+                    app.session.loggedIn() &&
+                        t.owner.isNotBlank() &&
+                        t.owner == app.session.accountId()
+                )
+                    TransferWorker.enqueue(app, app.transfers, t.id, retry = t.status == ERROR)
+                else {
+                    error = "请登录创建此任务的百度账号后继续"
+                }
+            "remove" -> {
+                TransferWorker.pause(app, app.transfers, t.id)
+                app.transfers.remove(t.id)
+                if (t.upload && t.status != DONE) File(t.local).delete()
+                if (!t.upload && t.local.startsWith("content://") && t.status != DONE)
+                    runCatching {
+                        android.provider.DocumentsContract.deleteDocument(
+                            app.contentResolver,
+                            Uri.parse(t.local),
+                        )
+                    }
+                if (!t.local.startsWith("content://")) File(t.local + ".part").delete()
+            }
+            "open" -> {
+                val f = File(t.local)
+                if (!t.local.startsWith("content://") && !f.exists()) {
+                    error = "本地文件已不存在"
+                    return
+                }
+                val uri =
+                    if (t.local.startsWith("content://")) Uri.parse(t.local)
+                    else FileProvider.getUriForFile(app, app.packageName + ".files", f)
+                runCatching {
+                    app.startActivity(
+                        Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(
+                                uri,
+                                app.contentResolver.getType(uri)
+                                    ?: android.webkit.MimeTypeMap.getSingleton()
+                                        .getMimeTypeFromExtension(t.node.extension)
+                                    ?: "*/*",
+                            )
+                            .addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                    )
+                }
+                    .onFailure { error = "没有可打开此格式的应用，请导出文件" }
+            }
+        }
+    }
+
+    fun export(t: Transfer, uri: Uri) = runTask {
+        io {
+            app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                val source =
+                    if (t.local.startsWith("content://"))
+                        app.contentResolver.openInputStream(Uri.parse(t.local))
+                    else File(t.local).takeIf { it.exists() }?.inputStream()
+                requireNotNull(source) { "本地文件已不存在" }.use { it.copyTo(out) }
+            } ?: error("无法写入所选位置")
+        }
+        message = "文件已导出"
+    }
+
+    fun logout() {
+        browseJob?.cancel()
+        ++browseVersion
+        listingLoading = false
+        hasSession = false
+        restoringSession = false
+        listStates.clear()
+        prefs.edit().remove("accountSnapshot").apply()
+        viewModelScope.launch(Dispatchers.IO) { app.clearCloudCache() }
+        transfers.value
+            .filter { it.status == RUNNING || it.status == QUEUED }
+            .forEach { TransferWorker.pause(app, app.transfers, it.id) }
+        app.session.clear()
+        api.reset()
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        account = null
+        files = emptyList()
+        selected = emptySet()
+        path = "/"
+        searching = false
+        query = ""
+        shareListing = null
+        closeSearch()
+        pendingDownloads = null
+    }
+
+    fun updateAutoBackground(value: Boolean) {
+        autoBackground = value
+        prefs.edit().putBoolean("autoBackground", value).apply()
+    }
+}

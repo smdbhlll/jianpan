@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuite name="dev.jianpan.BrowserCacheTest" tests="14" failures="0" errors="0" skipped="0" time="164.799" timestamp="2026-11-12T05:48:15" hostname="localhost">
+  <properties>
+    <property name="device" value="jianpan36(AVD) - 16" />
+    <property name="flavor" value="" />
+    <property name="project" value=":app" />
+  </properties>
+  <testcase name="cachedStartupProgressiveListNavigationTextAndThumbnails" classname="dev.jianpan.BrowserCacheTest" time="34.89" />
+  <testcase name="tabletKeepsCompactFileBrowserAndHiddenTools" classname="dev.jianpan.DemoFlowTest" time="6.034" />
+  <testcase name="deepLinkOpensShareDialog" classname="dev.jianpan.DemoFlowTest" time="2.972" />
+  <testcase name="transferQueueShowsPausedErrorAndCompleted" classname="dev.jianpan.DemoFlowTest" time="4.727" />
+  <testcase name="compactBarsCollapseAndFileToolsLiveInMenu" classname="dev.jianpan.DemoFlowTest" time="11.819" />
+  <testcase name="homeTransferSettingsAndSearchHistory" classname="dev.jianpan.DemoFlowTest" time="8.815" />
+  <testcase name="playsVideoAudioOnlyBackgroundAndLock" classname="dev.jianpan.PlaybackTest" time="11.374" />
+  <testcase name="portraitVideoDecodes" classname="dev.jianpan.PlaybackTest" time="9.617" />
+  <testcase name="videoMetadataOrientsLoadingBeforeFirstFrameInBothDirections" classname="dev.jianpan.ReleaseSixTest" time="7.783" />
+  <testcase name="systemDirectoryPickerWorkerResumeAndCollisionWriteDirectlyToDocuments" classname="dev.jianpan.ReleaseSixTest" time="21.282" />
+  <testcase name="actionSheetSortDirectionsAndDedicatedSearchPreserveBrowser" classname="dev.jianpan.ReleaseSixTest" time="21.638" />
+  <testcase name="deniedOriginalAndPlaybackHttpErrorRecoverThroughHttpsHls" classname="dev.jianpan.RemotePlaybackTest" time="17.973" />
+  <testcase name="originalPlaybackAndWorkerDownloadUseAcceptedHeaders" classname="dev.jianpan.RemotePlaybackTest" time="4.619" />
+  <testcase name="specificCookieWinsWithoutDuplicateSessionHeaders" classname="dev.jianpan.SessionProfileTest" time="0.026" />
+</testsuite>

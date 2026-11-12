@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.CloudDrive" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item><item name="android:colorAccent">#4A67D6</item>
+        <item name="android:navigationBarColor">#F7F8FC</item><item name="android:statusBarColor">#F7F8FC</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.CloudDrive.Player" parent="Theme.CloudDrive">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+</resources>

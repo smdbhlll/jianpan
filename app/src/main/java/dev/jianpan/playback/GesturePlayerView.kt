@@ -1,0 +1,38 @@
+package dev.jianpan.playback
+
+import android.content.Context
+import android.graphics.Rect
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.media3.ui.DefaultTimeBar
+import androidx.media3.ui.PlayerView
+
+/** Gestures begin only on video; buttons and the timeline keep their native touch handling. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class GesturePlayerView(context: Context, attrs: AttributeSet? = null) :
+    PlayerView(context, attrs) {
+    var videoGesture: OnTouchListener? = null
+    var controlsLocked = false
+    private var gesturing = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN)
+            gesturing =
+                controlsLocked || !touchesControl(this, event.rawX.toInt(), event.rawY.toInt())
+        if (gesturing && videoGesture != null) return videoGesture!!.onTouch(this, event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun touchesControl(view: View, x: Int, y: Int): Boolean {
+        if (view.visibility != View.VISIBLE || view.alpha < .1f) return false
+        val rect = Rect()
+        if (!view.getGlobalVisibleRect(rect) || !rect.contains(x, y)) return false
+        if (view !== this && (view.isClickable || view is DefaultTimeBar)) return true
+        if (view is ViewGroup)
+            for (i in view.childCount - 1 downTo 0) if (touchesControl(view.getChildAt(i), x, y))
+                return true
+        return false
+    }
+}

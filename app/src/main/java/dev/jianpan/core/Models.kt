@@ -1,0 +1,254 @@
+package dev.jianpan.core
+
+import java.net.URI
+import java.net.URLDecoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Cloud fields stay intact so operations use fs_id/path, never a display name as identity. */
+data class Node(
+    val id: Long,
+    val path: String,
+    val name: String,
+    val directory: Boolean,
+    val size: Long = 0,
+    val modified: Long = 0,
+    val category: Int = 0,
+    val thumbnail: String = "",
+    val md5: String = "",
+) {
+    val extension
+        get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+    val video
+        get() =
+            category == 1 ||
+                extension in
+                    setOf("mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv", "3gp", "m3u8")
+
+    val audio
+        get() =
+            category == 2 || extension in setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus")
+
+    val text
+        get() =
+            !directory &&
+                extension in
+                    setOf(
+                        "txt",
+                        "md",
+                        "markdown",
+                        "log",
+                        "json",
+                        "yaml",
+                        "yml",
+                        "xml",
+                        "csv",
+                        "tsv",
+                        "ini",
+                        "conf",
+                        "cfg",
+                        "properties",
+                        "srt",
+                        "ass",
+                        "vtt",
+                        "lrc",
+                        "kt",
+                        "java",
+                        "py",
+                        "js",
+                        "html",
+                        "css",
+                        "sh",
+                        "c",
+                        "cpp",
+                        "h",
+                        "rs",
+                        "toml",
+                        "gradle",
+                    )
+
+    val image
+        get() =
+            category == 3 ||
+                extension in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "bmp")
+
+    fun json() =
+        JSONObject()
+            .put("fs_id", id)
+            .put("path", path)
+            .put("server_filename", name)
+            .put("isdir", if (directory) 1 else 0)
+            .put("size", size)
+            .put("server_mtime", modified)
+            .put("category", category)
+            .put("md5", md5)
+            .put("thumbs", JSONObject().put("url3", thumbnail))
+
+    companion object {
+        fun from(j: JSONObject) =
+            Node(
+                j.optLong("fs_id"),
+                j.optString("path"),
+                j.optString("server_filename", j.optString("path").substringAfterLast('/')),
+                j.optInt("isdir") == 1,
+                j.optLong("size"),
+                j.optLong("server_mtime", j.optLong("local_mtime")),
+                j.optInt("category"),
+                j.optJSONObject("thumbs")?.let {
+                    it.optString("url3", it.optString("url2", it.optString("url1")))
+                } ?: "",
+                j.optString("md5"),
+            )
+    }
+}
+
+data class Account(
+    val name: String,
+    val avatar: String,
+    val vip: Int,
+    val used: Long,
+    val total: Long,
+    val uk: String = "",
+)
+
+data class ShareListing(
+    val link: ShareLink,
+    val shareId: String,
+    val owner: String,
+    val nodes: List<Node>,
+    val directory: String = "/",
+)
+
+data class MediaSource(
+    val url: String,
+    val mime: String? = null,
+    val userAgent: String = PanApi.NETDISK_UA,
+    val referer: String = PanApi.MEDIA_REFERER,
+)
+
+class PanException(val code: Int, message: String) : Exception(message)
+
+fun checked(j: JSONObject): JSONObject {
+    val code = j.optInt("errno", j.optInt("error_code", 0))
+    if (code != 0)
+        throw PanException(
+            code,
+            when (code) {
+                -6,
+                -7,
+                111,
+                110 -> "登录已失效，请重新登录百度账号"
+                -9 -> "提取码错误或访问权限不足"
+                -8,
+                -30 -> "目标位置已有同名文件，请更换名称或目录"
+                2,
+                -3 -> "接口参数被拒绝（$code）"
+                4 -> "没有操作权限或文件已经存在（4）"
+                10 -> "空间不足"
+                12 -> "部分文件操作失败，请刷新后检查结果"
+                112,
+                113 -> "页面已过期，请重试或重新登录"
+                115,
+                118,
+                8001 -> "百度要求安全验证，请在官方页面完成验证后重试"
+                else -> "百度网盘返回错误 $code"
+            },
+        )
+    return j
+}
+
+fun nodes(j: JSONObject, key: String = "list"): List<Node> {
+    val a = j.optJSONArray(key) ?: return emptyList()
+    return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(Node::from) }
+}
+
+fun validName(name: String): String {
+    val n = name.trim()
+    require(
+        n.isNotEmpty() &&
+            n != "." &&
+            n != ".." &&
+            n.length <= 255 &&
+            n.none { it in "/\\:*?\"<>|\u0000\n\r" }
+    ) {
+        "名称不能为空，且不能包含 / \\ : * ? 等字符"
+    }
+    return n
+}
+
+fun cloudPath(path: String): String {
+    require(
+        path.startsWith('/') &&
+            path.none { it == '\u0000' || it == '\n' || it == '\r' || it == '\\' }
+    ) {
+        "请输入以 / 开头的网盘目录"
+    }
+    require(path.split('/').none { it == ".." || it == "." }) { "目录不能包含 . 或 .." }
+    return path.trimEnd('/').ifEmpty { "/" }
+}
+
+fun childPath(parent: String, name: String) = cloudPath(parent).trimEnd('/') + "/" + validName(name)
+
+fun parentPath(path: String) = path.trimEnd('/').substringBeforeLast('/', "").ifEmpty { "/" }
+
+fun bytes(n: Long): String {
+    if (n < 1024) return "$n B"
+    var v = n.toDouble()
+    var i = 0
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    do {
+        v /= 1024
+        i++
+    } while (v >= 1024 && i < 4)
+    return String.format(Locale.ROOT, if (v < 10) "%.1f %s" else "%.0f %s", v, units[i - 1])
+}
+
+fun date(n: Long) =
+    if (n <= 0) "" else SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.CHINA).format(Date(n * 1000))
+
+fun JSONArray.strings() = (0 until length()).map { getString(it) }
+
+/** Accept copied share prose, URL query extraction codes, and old share/link URLs. */
+data class ShareLink(val url: String, val shortId: String, val password: String) {
+    companion object {
+        fun parse(text: String): ShareLink {
+            val raw =
+                Regex(
+                        "https?://(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|share/(?:init|link)[^\\s<>]*)(?:\\?[^\\s<>]*)?",
+                        RegexOption.IGNORE_CASE,
+                    )
+                    .find(text)
+                    ?.value
+                    ?.trimEnd('。', '，', ',', ')', '）', ';', '；')
+                    ?: throw IllegalArgumentException("未找到百度网盘分享链接")
+            val u = URI(raw)
+            val q =
+                (u.rawQuery ?: "")
+                    .split('&')
+                    .mapNotNull {
+                        val p = it.split('=', limit = 2)
+                        if (p.size == 2) p[0] to URLDecoder.decode(p[1], "UTF-8") else null
+                    }
+                    .toMap()
+            val id =
+                if (u.path.startsWith("/s/"))
+                    u.path.substringAfter("/s/").let { if (it.startsWith('1')) it else "1$it" }
+                else q["surl"]?.let { if (it.startsWith('1')) it else "1$it" }.orEmpty()
+            val pwd =
+                q["pwd"]
+                    ?: Regex("(?:提取码|密码|提取碼)\\s*[:：]?\\s*([A-Za-z0-9]{4})")
+                        .find(text)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+            val canonical =
+                if (id.isNotBlank()) "https://pan.baidu.com/s/$id"
+                else raw.replace("http://", "https://").replace("yun.baidu.com", "pan.baidu.com")
+            return ShareLink(canonical, id, pwd)
+        }
+    }
+}
