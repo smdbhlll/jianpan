@@ -62,6 +62,237 @@ class PlaybackTest {
     }
 
     @Test
+    fun videoTapShowsAndHidesControlsWithoutReopening() {
+        val video = copyAsset("landscape.mp4")
+        var controller: MediaController? = null
+        try {
+            ActivityScenario.launch<PlayerActivity>(
+                    Intent(context, PlayerActivity::class.java)
+                        .putExtra("url", video.toURI().toString())
+                )
+                .use { scenario ->
+                    controller = connect()
+                    fun eventually(message: String, condition: () -> Boolean) {
+                        val deadline = System.currentTimeMillis() + 5000
+                        while (System.currentTimeMillis() < deadline) {
+                            if (condition()) return
+                            Thread.sleep(50)
+                        }
+                        assertTrue(message, condition())
+                    }
+                    eventually("视频应开始播放") {
+                        var playing = false
+                        ins.runOnMainSync { playing = controller!!.isPlaying }
+                        playing
+                    }
+                    lateinit var view: androidx.media3.ui.PlayerView
+                    scenario.onActivity {
+                        view = it.findViewById(R.id.cloud_player)
+                        view.controllerShowTimeoutMs = 0
+                        controller!!.repeatMode = Player.REPEAT_MODE_ONE
+                    }
+                    fun controlsHidden(): Boolean {
+                        var hidden = false
+                        scenario.onActivity {
+                            hidden =
+                                view
+                                    .findViewById<android.view.View>(
+                                        androidx.media3.ui.R.id.exo_controller
+                                    )
+                                    .visibility == android.view.View.GONE
+                        }
+                        return hidden
+                    }
+                    fun tapVideo() {
+                        var x = 0
+                        var y = 0
+                        scenario.onActivity {
+                            val position = IntArray(2)
+                            view.getLocationOnScreen(position)
+                            x = position[0] + (view.width * .15f).toInt()
+                            y = position[1] + view.height / 2
+                        }
+                        assertTrue(device.click(x, y))
+                    }
+                    for (paused in listOf(false, true)) {
+                        scenario.onActivity { controller!!.playWhenReady = !paused }
+                        ins.waitForIdleSync()
+                        scenario.onActivity { view.hideController() }
+                        eventually("测试开始时控件应隐藏", ::controlsHidden)
+                        repeat(3) {
+                            tapVideo()
+                            eventually("轻点应唤出控件，paused=$paused") {
+                                var shown = false
+                                scenario.onActivity { shown = view.isControllerFullyVisible }
+                                shown
+                            }
+                            tapVideo()
+                            eventually("再次轻点应隐藏控件，paused=$paused", ::controlsHidden)
+                            // Wait past both hide/show animations to catch a queued reappearance.
+                            Thread.sleep(800)
+                            assertTrue("隐藏后不应再次弹出，paused=$paused", controlsHidden())
+                        }
+                    }
+                }
+        } finally {
+            ins.runOnMainSync {
+                controller?.release()
+                PlaybackService.endPlayback(context)
+            }
+            video.delete()
+        }
+    }
+
+    @Test
+    fun horizontalVideoDragSeeksInBothDirections() {
+        val video = copyAsset("landscape.mp4")
+        var controller: MediaController? = null
+        try {
+            ActivityScenario.launch<PlayerActivity>(
+                    Intent(context, PlayerActivity::class.java)
+                        .putExtra("url", video.toURI().toString())
+                )
+                .use { scenario ->
+                    controller = connect()
+                    var duration = 0L
+                    var seekable = false
+                    var decoded = false
+                    val deadline = System.currentTimeMillis() + 15000
+                    while (
+                        System.currentTimeMillis() < deadline &&
+                            (duration <= 0L || !seekable || !decoded)
+                    ) {
+                        ins.runOnMainSync {
+                            duration = controller!!.duration
+                            seekable = controller!!.isCurrentMediaItemSeekable
+                            decoded = controller!!.videoSize.width > 0
+                        }
+                        if (duration <= 0L || !seekable || !decoded) Thread.sleep(50)
+                    }
+                    assertTrue("视频应可拖动进度", seekable)
+                    assertTrue("测试视频需要已知时长", duration > 1000)
+                    scenario.onActivity {
+                        controller!!.repeatMode = Player.REPEAT_MODE_ONE
+                        controller!!.pause()
+                        controller!!.seekTo(duration * 3 / 4)
+                    }
+                    lateinit var view: androidx.media3.ui.PlayerView
+                    scenario.onActivity {
+                        view = it.findViewById(R.id.cloud_player)
+                        view.hideController()
+                    }
+                    device.waitForIdle()
+                    fun drag(from: Float, to: Float) {
+                        var startX = 0
+                        var endX = 0
+                        var centerY = 0
+                        scenario.onActivity {
+                            val position = IntArray(2)
+                            view.getLocationOnScreen(position)
+                            startX = position[0] + (view.width * from).toInt()
+                            endX = position[0] + (view.width * to).toInt()
+                            centerY = position[1] + view.height / 2
+                        }
+                        assertTrue(device.swipe(startX, centerY, endX, centerY, 20))
+                    }
+                    fun awaitPosition(message: String, condition: (Long) -> Boolean) {
+                        val deadline = System.currentTimeMillis() + 5000
+                        var position = 0L
+                        while (System.currentTimeMillis() < deadline) {
+                            ins.runOnMainSync {
+                                position = controller!!.currentPosition
+                            }
+                            if (condition(position)) return
+                            Thread.sleep(50)
+                        }
+                        assertTrue("$message: $position / $duration", condition(position))
+                    }
+                    awaitPosition("应定位到测试起点") { it > duration / 2 }
+                    drag(.8f, .2f)
+                    awaitPosition("左拖动应快退") { it < duration / 2 }
+                    drag(.2f, .8f)
+                    awaitPosition("右拖动应快进") { it > duration / 2 }
+                }
+        } finally {
+            ins.runOnMainSync {
+                controller?.release()
+                PlaybackService.endPlayback(context)
+            }
+            video.delete()
+        }
+    }
+
+    @Test
+    fun audioOnlyRestoresPriorBackgroundPreference() {
+        val video = copyAsset("landscape.mp4")
+        var controller: MediaController? = null
+        try {
+            ActivityScenario.launch<PlayerActivity>(
+                    Intent(context, PlayerActivity::class.java)
+                        .putExtra("url", video.toURI().toString())
+                )
+                .use { scenario ->
+                    controller = connect()
+                    val deadline = System.currentTimeMillis() + 15000
+                    var playing = false
+                    while (System.currentTimeMillis() < deadline && !playing) {
+                        ins.runOnMainSync {
+                            controller!!.repeatMode = Player.REPEAT_MODE_ONE
+                            playing = controller!!.isPlaying
+                        }
+                        if (!playing) Thread.sleep(50)
+                    }
+                    assertTrue("测试视频应开始播放", playing)
+                    var view: androidx.media3.ui.PlayerView? = null
+                    scenario.onActivity {
+                        view = it.findViewById(R.id.cloud_player)
+                        view!!.controllerShowTimeoutMs = 0
+                        view!!.showController()
+                    }
+                    assertTrue("播放器应提供控件", device.wait(Until.hasObject(By.desc("仅音频")), 5000))
+                    val background = view!!.findViewById<android.view.View>(R.id.player_background)
+                    val audio = view!!.findViewById<android.view.View>(R.id.player_audio)
+                    fun assertState(audioEnabled: Boolean, backgroundEnabled: Boolean) {
+                        val deadline = System.currentTimeMillis() + 5000
+                        var good = false
+                        while (!good && System.currentTimeMillis() < deadline) {
+                            scenario.onActivity {
+                                good =
+                                    audio.isSelected == audioEnabled &&
+                                        background.isSelected == backgroundEnabled &&
+                                        controller!!
+                                            .trackSelectionParameters
+                                            .disabledTrackTypes
+                                            .contains(C.TRACK_TYPE_VIDEO) == audioEnabled
+                            }
+                            if (!good) Thread.sleep(50)
+                        }
+                        assertTrue("仅音频=$audioEnabled，后台播放应为 $backgroundEnabled", good)
+                    }
+                    assertState(false, false)
+                    repeat(2) {
+                        scenario.onActivity { audio.performClick() }
+                        assertState(true, true)
+                        scenario.onActivity { audio.performClick() }
+                        assertState(false, false)
+                    }
+                    scenario.onActivity { background.performClick() }
+                    assertState(false, true)
+                    scenario.onActivity { audio.performClick() }
+                    assertState(true, true)
+                    scenario.onActivity { audio.performClick() }
+                    assertState(false, true)
+                }
+        } finally {
+            ins.runOnMainSync {
+                controller?.release()
+                PlaybackService.endPlayback(context)
+            }
+            video.delete()
+        }
+    }
+
+    @Test
     fun playsVideoAudioOnlyBackgroundAndLock() {
         val f = copyAsset("landscape.mp4")
         val scenario =
@@ -70,7 +301,7 @@ class PlaybackTest {
                     .putExtra("url", f.toURI().toString())
                     .putExtra("title", "测试视频")
             )
-        device.wait(Until.hasObject(By.res("dev.jianpan:id/cloud_player")), 15000)
+        device.wait(Until.hasObject(By.res(context.packageName, "cloud_player")), 15000)
         val controller = connect()
         val deadline = System.currentTimeMillis() + 15000
         var playing = false
@@ -141,7 +372,7 @@ class PlaybackTest {
                     .putExtra("url", f.toURI().toString())
                     .putExtra("title", "竖屏视频")
             )
-        device.wait(Until.hasObject(By.res("dev.jianpan:id/cloud_player")), 15000)
+        device.wait(Until.hasObject(By.res(context.packageName, "cloud_player")), 15000)
         val controller = connect()
         var width = 0
         var height = 0
@@ -209,10 +440,10 @@ class PlaybackTest {
                 showController()
             }
         }
-        device.wait(Until.hasObject(By.res("dev.jianpan:id/exo_play_pause")), 5000)
+        device.wait(Until.hasObject(By.res(context.packageName, "exo_play_pause")), 5000)
         device.executeShellCommand("screencap -p /data/local/tmp/player-portrait.png")
         // Verify native controls receive touches through the video gesture dispatcher.
-        (device.wait(Until.findObject(By.res("dev.jianpan:id/exo_play_pause")), 5000)
+        (device.wait(Until.findObject(By.res(context.packageName, "exo_play_pause")), 5000)
                 ?: error("播放按钮未显示"))
             .click()
         val pauseUntil = System.currentTimeMillis() + 3000

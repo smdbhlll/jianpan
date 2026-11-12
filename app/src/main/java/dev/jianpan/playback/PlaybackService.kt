@@ -1,15 +1,20 @@
 package dev.jianpan.playback
 
+import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.jianpan.CloudApp
@@ -21,6 +26,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeService = this
         val app = application as CloudApp
         val delegate = DefaultMediaSourceFactory(this)
         // HLS manifests, segments and keys inherit the same profile and CookieJar.
@@ -61,13 +67,30 @@ class PlaybackService : MediaSessionService() {
         )
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
-        session = MediaSession.Builder(this, player).build()
+        // Notification artwork uses the same authenticated profile as file thumbnails.
+        // Media3 loads it asynchronously, independently of media preparation.
+        val artworkHttp =
+            OkHttpDataSource.Factory(app.http)
+                .setUserAgent(PanApi.DESKTOP_UA)
+                .setDefaultRequestProperties(mapOf("Referer" to PanApi.MEDIA_REFERER))
+        val artworkLoader =
+            DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(DefaultDataSource.Factory(this, artworkHttp))
+                .setMaximumOutputDimension(512)
+                .build()
+        session =
+            MediaSession.Builder(this, player)
+                .setBitmapLoader(CacheBitmapLoader(artworkLoader))
+                .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        session?.player?.let { if (!it.playWhenReady) stopSelf() }
+        session?.player?.let {
+            if (!it.playWhenReady || it.playbackState == androidx.media3.common.Player.STATE_ENDED)
+                endPlayback(this)
+        }
     }
 
     override fun onDestroy() {
@@ -76,6 +99,33 @@ class PlaybackService : MediaSessionService() {
             it.release()
         }
         session = null
+        if (activeService === this) activeService = null
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile private var activeService: PlaybackService? = null
+
+        fun endPlayback(context: Context) {
+            val appContext = context.applicationContext
+            val stop = {
+                activeService?.let { service ->
+                    service.session?.let { current ->
+                        val player = current.player
+                        player.playWhenReady = false
+                        player.stop()
+                        player.clearMediaItems()
+                        service.removeSession(current)
+                        current.release()
+                        player.release()
+                        service.session = null
+                    }
+                    service.stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+                appContext.stopService(Intent(appContext, PlaybackService::class.java))
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) stop()
+            else Handler(Looper.getMainLooper()).post { stop() }
+        }
     }
 }

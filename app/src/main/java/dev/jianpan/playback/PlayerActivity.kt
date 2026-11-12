@@ -4,11 +4,13 @@ import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.util.Rational
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.TextView
@@ -47,6 +49,7 @@ import dev.jianpan.core.PlaybackResolver
 import dev.jianpan.core.PlaybackRoute
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +65,10 @@ class PlayerActivity : ComponentActivity() {
     private var playerView: PlayerView? = null
     private var background by mutableStateOf(false)
     private var audioOnly by mutableStateOf(false)
+    // Audio-only temporarily enables background playback without overwriting the preference.
+    private val backgroundPlayback
+        get() = background || audioOnly
+
     private var locked by mutableStateOf(false)
     private var ready by mutableStateOf(false)
     private var inPip by mutableStateOf(false)
@@ -73,6 +80,9 @@ class PlayerActivity : ComponentActivity() {
         intent.getStringExtra("node")?.let { Node.from(JSONObject(it)) }
     }
     private val prepared by lazy { intent.getStringExtra("prepared")?.let(::JSONObject) }
+    private val playbackOwner by lazy {
+        intent.getStringExtra("owner") ?: (application as CloudApp).session.accountId()
+    }
     private val defaultRoutes by lazy {
         cloudNode
             ?.let { PlaybackRoute.forFile(it, intent.getBooleanExtra("compatible", false)) }
@@ -90,28 +100,35 @@ class PlayerActivity : ComponentActivity() {
     private var resolveJob: Job? = null
     private var resolveVersion = 0
     private var visible = false
+    private var exitRequested = false
     private var resumePosition = 0L
     private val routeErrors = mutableListOf<String>()
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Freeze the owner before starting any asynchronous resolution or service connection.
+        playbackOwner
         if (!dev.jianpan.BuildConfig.DEBUG && cloudNode == null) {
             finish()
             return
         }
         manualOrientation = savedInstanceState?.getBoolean("manualOrientation") ?: false
-        if (manualOrientation) requestedOrientation = savedInstanceState!!.getInt("orientation")
-        else
-            prepared?.let { data ->
-                val width = data.optInt("width")
-                val height = data.optInt("height")
-                if (width > 0 && height > 0) {
-                    requestedOrientation =
-                        if (width > height) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        if (manualOrientation) {
+            requestedOrientation =
+                savedInstanceState?.getInt("orientation")
+                    ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            val width = prepared?.optInt("width") ?: 0
+            val height = prepared?.optInt("height") ?: 0
+            requestedOrientation =
+                when {
+                    width > 0 && height > 0 && width <= height ->
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    cloudNode?.video == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
-            }
+        }
         enableEdgeToEdge()
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -132,6 +149,15 @@ class PlayerActivity : ComponentActivity() {
                     val c = future.get()
                     controller = c
                     ready = true
+                    if (
+                        exitRequested ||
+                            isFinishing ||
+                            cloudNode != null &&
+                                (application as CloudApp).session.accountId() != playbackOwner
+                    ) {
+                        exitPlayback()
+                        return@runCatching
+                    }
                     c.addListener(
                         object : Player.Listener {
                             override fun onPlaybackParametersChanged(
@@ -197,7 +223,12 @@ class PlayerActivity : ComponentActivity() {
                         val current = c.currentMediaItem
                         val restored =
                             current?.requestMetadata?.extras?.getString("cloudPath") ==
-                                cloudNode!!.path && c.playbackState != Player.STATE_IDLE
+                                cloudNode!!.path &&
+                                current.requestMetadata.extras?.getLong("cloudFileId", -1L) ==
+                                    cloudNode!!.id &&
+                                current.requestMetadata.extras?.getString("owner") ==
+                                    playbackOwner &&
+                                c.playbackState != Player.STATE_IDLE
                         if (restored) {
                             val extras = current!!.requestMetadata.extras!!
                             forcedRoutes =
@@ -236,7 +267,9 @@ class PlayerActivity : ComponentActivity() {
                 colorScheme =
                     darkColorScheme(primary = Color(0xFFA5BCFF), surface = Color(0xFF191C24))
             ) {
-                BackHandler(enabled = locked) { hint = "已锁定，请先解锁" }
+                BackHandler(enabled = true) {
+                    if (locked) hint = "已锁定，请先解锁" else exitPlayback()
+                }
                 Box(
                     Modifier.fillMaxSize()
                         .background(Color.Black)
@@ -253,7 +286,7 @@ class PlayerActivity : ComponentActivity() {
                                         videoGesture = PlayerGestures()
                                         playerView = this
                                         findViewById<View>(R.id.player_back).setOnClickListener {
-                                            finish()
+                                            exitPlayback()
                                         }
                                         findViewById<View>(R.id.player_background)
                                             .setOnClickListener {
@@ -280,10 +313,6 @@ class PlayerActivity : ComponentActivity() {
                                         }
                                         findViewById<View>(R.id.player_info).setOnClickListener {
                                             information = true
-                                        }
-                                        findViewById<View>(R.id.player_stop).setOnClickListener {
-                                            controller?.stop()
-                                            finish()
                                         }
                                         findViewById<View>(R.id.player_quality).setOnClickListener {
                                             routeMenu = true
@@ -314,10 +343,10 @@ class PlayerActivity : ComponentActivity() {
                                     String.format(java.util.Locale.ROOT, "%.1f×", speed)
                                 view.findViewById<ImageButton>(R.id.player_background).apply {
                                     setColorFilter(
-                                        if (this@PlayerActivity.background) 0xFFA5BCFF.toInt()
+                                        if (backgroundPlayback) 0xFFA5BCFF.toInt()
                                         else android.graphics.Color.WHITE
                                     )
-                                    isSelected = this@PlayerActivity.background
+                                    isSelected = backgroundPlayback
                                 }
                                 view.findViewById<ImageButton>(R.id.player_audio).apply {
                                     setColorFilter(
@@ -376,16 +405,24 @@ class PlayerActivity : ComponentActivity() {
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             color = Color.White,
                         )
-                    if (resolving && !inPip)
+                    if ((!ready || resolving) && !inPip)
                         Column(
                             Modifier.align(Alignment.Center)
                                 .background(Color(0xE6191C24), RoundedCornerShape(20.dp))
                                 .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                Modifier.size(28.dp),
+                                color = Color(0xFFA5BCFF),
+                                strokeWidth = 2.dp,
+                            )
                             Spacer(Modifier.height(14.dp))
-                            Text("正在连接播放线路", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (ready) "正在连接播放线路" else "正在加载播放器",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                         }
                 }
                 if (speedMenu)
@@ -501,6 +538,11 @@ class PlayerActivity : ComponentActivity() {
                 putString("referer", data.getString("referer"))
                 putStringArray("routes", routes.map { it.name }.toTypedArray())
                 putString("cloudPath", cloudNode!!.path)
+                putLong("cloudFileId", cloudNode!!.id)
+                putString(
+                    "owner",
+                    playbackOwner,
+                )
                 putInt("routeIndex", routeIndex)
             }
         val item =
@@ -509,12 +551,18 @@ class PlayerActivity : ComponentActivity() {
                 .setMimeType(data.optString("mime").takeIf { it.isNotBlank() && it != "null" })
                 .setMediaId(cloudNode!!.path + ":" + route.name)
                 .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(cloudNode!!.name).build())
+                .setMediaMetadata(mediaMetadata(cloudNode!!))
                 .build()
         c.setMediaItem(item, resumePosition)
         c.prepare()
-        c.playWhenReady = visible || background
+        c.playWhenReady = visible || backgroundPlayback
     }
+
+    private fun mediaMetadata(node: Node) =
+        MediaMetadata.Builder()
+            .setTitle(node.name)
+            .setArtworkUri(node.thumbnail.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .build()
 
     private fun rotate() {
         manualOrientation = true
@@ -543,26 +591,17 @@ class PlayerActivity : ComponentActivity() {
                 val choice =
                     runInterruptible(Dispatchers.IO) {
                         PlaybackResolver(playbackHttp).resolve(routes, start) { route ->
+                            check(app.session.accountId() == playbackOwner) {
+                                "账号已切换，请重新打开文件"
+                            }
                             api.playbackSource(node, route)
                         }
                     }
                 routeErrors.addAll(choice.failures)
                 routeIndex = choice.index
                 val source = choice.source
-                if (node.video && !manualOrientation) {
-                    val dimensions =
-                        try {
-                            PlaybackPreparation.dimensions(
-                                this@PlayerActivity,
-                                playbackHttp,
-                                source,
-                            )
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                    dimensions?.let { orient(VideoSize(it.width, it.height)) }
+                check((application as CloudApp).session.accountId() == playbackOwner) {
+                    "账号已切换，请重新打开文件"
                 }
                 val extras =
                     Bundle().apply {
@@ -570,6 +609,11 @@ class PlayerActivity : ComponentActivity() {
                         putString("referer", source.referer)
                         putStringArray("routes", routes.map { it.name }.toTypedArray())
                         putString("cloudPath", node.path)
+                        putLong("cloudFileId", node.id)
+                        putString(
+                            "owner",
+                            playbackOwner,
+                        )
                         putInt("routeIndex", routeIndex)
                     }
                 val item =
@@ -580,12 +624,12 @@ class PlayerActivity : ComponentActivity() {
                         .setRequestMetadata(
                             MediaItem.RequestMetadata.Builder().setExtras(extras).build()
                         )
-                        .setMediaMetadata(MediaMetadata.Builder().setTitle(node.name).build())
+                        .setMediaMetadata(mediaMetadata(node))
                         .build()
                 controller?.let { c ->
                     c.setMediaItem(item, resumePosition)
                     c.prepare()
-                    c.playWhenReady = visible || background
+                    c.playWhenReady = visible || backgroundPlayback
                 }
                 hint = "已切换到${routes[routeIndex].label}"
             } catch (e: CancellationException) {
@@ -601,11 +645,12 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        if (cloudNode != null && (application as CloudApp).session.accountId() != playbackOwner)
+            exitPlayback()
     }
 
     private fun applyAudioOnly(enabled: Boolean) {
         audioOnly = enabled
-        if (enabled) background = true
         controller?.let { c ->
             c.trackSelectionParameters =
                 c.trackSelectionParameters
@@ -624,6 +669,14 @@ class PlayerActivity : ComponentActivity() {
             if (size.width * size.pixelWidthHeightRatio > size.height)
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    }
+
+    private fun exitPlayback() {
+        exitRequested = true
+        ++resolveVersion
+        resolveJob?.cancel()
+        PlaybackService.endPlayback(this)
+        finish()
     }
 
     private fun pip() {
@@ -657,7 +710,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         visible = false
-        if (!background && !isInPictureInPictureMode) controller?.pause()
+        if (!backgroundPlayback && !isInPictureInPictureMode) controller?.pause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -670,16 +723,22 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         resolveJob?.cancel()
+        playerView?.player = null
         if (::future.isInitialized) MediaController.releaseFuture(future)
+        if (isFinishing && !backgroundPlayback) PlaybackService.endPlayback(this)
         super.onDestroy()
     }
 
     private inner class PlayerGestures : View.OnTouchListener {
         private var x = 0f
         private var y = 0f
-        private var down = 0L
         private var boosting = false
         private var moving = false
+        private var horizontal = false
+        private var seekStart = 0L
+        private var seekDuration = 0L
+        private var seekTarget: Long? = null
+        private val touchSlop = ViewConfiguration.get(this@PlayerActivity).scaledTouchSlop
         private var prior = 1f
         private var initialVolume = 0
         private var initialBrightness = .5f
@@ -700,9 +759,12 @@ class PlayerActivity : ComponentActivity() {
                 MotionEvent.ACTION_DOWN -> {
                     x = e.x
                     y = e.y
-                    down = System.currentTimeMillis()
                     moving = false
                     boosting = false
+                    horizontal = false
+                    seekTarget = null
+                    seekStart = controller?.currentPosition?.coerceAtLeast(0) ?: 0L
+                    seekDuration = controller?.duration ?: C.TIME_UNSET
                     initialVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                     initialBrightness = window.attributes.screenBrightness.takeIf { it >= 0 } ?: .5f
                     handler.postDelayed(boost, 350)
@@ -716,10 +778,28 @@ class PlayerActivity : ComponentActivity() {
                             gestureSpeed(dx, v.width.toFloat(), resources.displayMetrics.density)
                         controller?.setPlaybackSpeed(speed)
                         hint = String.format(java.util.Locale.ROOT, "%.1f×", speed)
-                    } else if (abs(dy) > 24 && abs(dy) > abs(dx)) {
-                        moving = true
-                        handler.removeCallbacks(boost)
-                        if (x < v.width / 2) {
+                    } else {
+                        if (!moving && maxOf(abs(dx), abs(dy)) > touchSlop) {
+                            moving = true
+                            horizontal = abs(dx) > abs(dy)
+                            handler.removeCallbacks(boost)
+                        }
+                        if (!moving) return true
+                        if (horizontal) {
+                            if (
+                                seekDuration > 0 && controller?.isCurrentMediaItemSeekable == true
+                            ) {
+                                val change =
+                                    (dx / v.width.coerceAtLeast(1) * minOf(seekDuration, 120_000L))
+                                        .roundToLong()
+                                val target = (seekStart + change).coerceIn(0L, seekDuration)
+                                seekTarget = target
+                                val seconds = (target - seekStart) / 1000
+                                hint =
+                                    "${if (seconds >= 0) "快进 +" else "快退 "}${seconds}秒  " +
+                                        "${formatPosition(target)} / ${formatPosition(seekDuration)}"
+                            } else hint = "当前视频暂不支持拖动进度"
+                        } else if (x < v.width / 2) {
                             val b = (initialBrightness + dy / v.height).coerceIn(.02f, 1f)
                             window.attributes = window.attributes.apply { screenBrightness = b }
                             hint = "亮度 ${(b*100).roundToInt()}%"
@@ -738,17 +818,32 @@ class PlayerActivity : ComponentActivity() {
                     if (boosting) {
                         controller?.setPlaybackSpeed(prior)
                         hint = ""
+                    } else if (moving && horizontal) {
+                        if (e.actionMasked == MotionEvent.ACTION_UP)
+                            seekTarget?.let { controller?.seekTo(it) }
+                        hint = ""
                     } else if (!moving && e.actionMasked == MotionEvent.ACTION_UP) {
-                        playerView?.let {
-                            if (it.isControllerFullyVisible) it.hideController()
-                            else it.showController()
-                        }
+                        // PlayerView.performClick already toggles the controller and sends
+                        // accessibility events. A second toggle would reopen it during hiding.
                         v.performClick()
                     }
                     boosting = false
                 }
             }
             return true
+        }
+
+        private fun formatPosition(position: Long): String {
+            val seconds = position / 1000
+            return if (seconds >= 3600)
+                String.format(
+                    java.util.Locale.ROOT,
+                    "%d:%02d:%02d",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60,
+                )
+            else String.format(java.util.Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
         }
     }
 }

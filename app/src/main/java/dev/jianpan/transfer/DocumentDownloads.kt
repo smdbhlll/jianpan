@@ -11,6 +11,9 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 class DocumentDownloadTarget(private val context: Context, private val uri: Uri) : DownloadTarget {
+    override val writeLockKey: String
+        get() = uri.toString()
+
     private val resolver
         get() = context.contentResolver
 
@@ -23,7 +26,11 @@ class DocumentDownloadTarget(private val context: Context, private val uri: Uri)
 
     override fun inputStream() = resolver.openInputStream(uri) ?: throw IOException("无法校验下载文件")
 
-    override fun write(offset: Long, block: (write: (ByteArray, Int) -> Unit) -> Unit) {
+    override fun write(
+        offset: Long,
+        beforeWrite: () -> Unit,
+        block: (write: (ByteArray, Int) -> Unit) -> Unit,
+    ) {
         resolver.openFileDescriptor(uri, "rw")?.use { p ->
             try {
                 Os.lseek(p.fileDescriptor, offset, OsConstants.SEEK_SET)
@@ -31,6 +38,7 @@ class DocumentDownloadTarget(private val context: Context, private val uri: Uri)
                 throw IOException("此目录不支持断点写入，请选择设备本地目录", e)
             }
             FileOutputStream(p.fileDescriptor).use { out ->
+                beforeWrite()
                 out.channel.truncate(offset)
                 out.channel.position(offset)
                 block { bytes, n ->
@@ -43,7 +51,7 @@ class DocumentDownloadTarget(private val context: Context, private val uri: Uri)
     }
 
     override fun reset() {
-        write(0) {}
+        write(0, {}) {}
     }
 }
 

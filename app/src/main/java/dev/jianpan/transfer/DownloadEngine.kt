@@ -51,6 +51,7 @@ class DownloadEngine(private val client: OkHttpClient) {
         }
         active()
         client.newCall(b.build()).execute().use { r ->
+            active()
             if (r.code == 416) {
                 val total =
                     Regex("bytes \\*/(\\d+)")
@@ -61,7 +62,9 @@ class DownloadEngine(private val client: OkHttpClient) {
                 if (
                     total != null && total == start && (expectedSize <= 0 || total == expectedSize)
                 ) {
-                    verify(target, expectedMd5)
+                    synchronized(writeLock(target.writeLockKey)) {
+                        verify(target, expectedMd5, active)
+                    }
                     progress(start, start, etag)
                     return
                 }
@@ -86,22 +89,32 @@ class DownloadEngine(private val client: OkHttpClient) {
                 throw IOException("下载大小与网盘文件不一致")
             inspectOriginalResponse(r, expectedSize, mediaOnly = false)
             val currentEtag = r.header("ETag").orEmpty()
-            body.byteStream().use { input ->
-                target.write(offset) { write ->
-                    val buffer = ByteArray(128 * 1024)
-                    while (true) {
-                        active()
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        write(buffer, n)
-                        offset += n
-                        progress(offset, total, currentEtag)
+            synchronized(writeLock(target.writeLockKey)) {
+                target.write(
+                    offset,
+                    beforeWrite = active,
+                ) { write ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            active()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            active()
+                            write(buffer, n)
+                            offset += n
+                            progress(offset, total, currentEtag)
+                        }
                     }
                 }
             }
-            if (total > 0 && target.length() != total) throw IOException("文件尚未完整下载，可继续重试")
-            verify(target, expectedMd5)
-            progress(target.length(), target.length(), currentEtag)
+            synchronized(writeLock(target.writeLockKey)) {
+                active()
+                if (total > 0 && target.length() != total) throw IOException("文件尚未完整下载，可继续重试")
+                verify(target, expectedMd5, active)
+                active()
+                progress(target.length(), target.length(), currentEtag)
+            }
         }
     }
 
@@ -147,12 +160,14 @@ class DownloadEngine(private val client: OkHttpClient) {
         }
     }
 
-    private fun verify(target: DownloadTarget, md5: String) {
+    private fun verify(target: DownloadTarget, md5: String, active: () -> Unit) {
+        active()
         if (!md5.matches(Regex("[0-9a-fA-F]{32}"))) return
         val digest = MessageDigest.getInstance("MD5")
         target.inputStream().use { stream ->
             val b = ByteArray(128 * 1024)
             while (true) {
+                active()
                 val n = stream.read(b)
                 if (n < 0) break
                 digest.update(b, 0, n)
@@ -160,8 +175,16 @@ class DownloadEngine(private val client: OkHttpClient) {
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         if (!actual.equals(md5, true)) {
+            active()
             target.reset()
             throw IOException("文件 MD5 校验失败，已清除损坏的断点，请重试")
         }
+    }
+
+    private fun writeLock(key: String) =
+        targetLocks[(key.hashCode() and Int.MAX_VALUE) % targetLocks.size]
+
+    companion object {
+        private val targetLocks = Array(64) { Any() }
     }
 }

@@ -2,19 +2,14 @@
 <!-- Adapted from AndroidX Media3. Copyright 2020 The Android Open Source Project. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0 . Modified toolbar and cloud actions. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
   <View android:id="@id/exo_controls_background" android:layout_width="0dp" android:layout_height="0dp" android:background="@drawable/player_scrim" />
-  <LinearLayout android:id="@id/exo_top_controls" android:layout_width="match_parent" android:layout_height="104dp" android:layout_gravity="top" android:orientation="vertical" android:paddingHorizontal="8dp">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:gravity="center_vertical">
-      <ImageButton android:id="@+id/player_back" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_back" android:contentDescription="返回" />
-      <TextView android:id="@+id/player_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingHorizontal="12dp" android:textColor="#FFFFFF" android:textSize="16sp" android:maxLines="1" android:ellipsize="middle" />
-      <ImageButton android:id="@+id/player_info" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_info" android:contentDescription="视频信息" />
-      <ImageButton android:id="@+id/player_stop" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_stop" android:contentDescription="停止播放" />
-    </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="end|center_vertical">
-      <ImageButton android:id="@+id/player_background" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_background" android:contentDescription="后台播放" />
-      <ImageButton android:id="@+id/player_audio" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_audio" android:contentDescription="仅音频" />
-      <ImageButton android:id="@+id/player_pip" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_pip" android:contentDescription="画中画" />
-      <ImageButton android:id="@+id/player_auto" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_auto" android:contentDescription="自动方向" />
-    </LinearLayout>
+  <LinearLayout android:id="@id/exo_top_controls" android:layout_width="match_parent" android:layout_height="56dp" android:layout_gravity="top" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp">
+    <ImageButton android:id="@+id/player_back" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_back" android:contentDescription="返回" />
+    <TextView android:id="@+id/player_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingHorizontal="8dp" android:textColor="#FFFFFF" android:textSize="16sp" android:maxLines="1" android:ellipsize="middle" />
+    <ImageButton android:id="@+id/player_info" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_info" android:contentDescription="视频信息" />
+    <ImageButton android:id="@+id/player_background" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_background" android:contentDescription="后台播放" />
+    <ImageButton android:id="@+id/player_audio" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_audio" android:contentDescription="仅音频" />
+    <ImageButton android:id="@+id/player_pip" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_pip" android:contentDescription="画中画" />
+    <ImageButton android:id="@+id/player_auto" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_auto" android:contentDescription="自动方向" />
   </LinearLayout>
   <LinearLayout android:id="@id/exo_center_controls" android:layout_width="wrap_content" android:layout_height="88dp" android:layout_gravity="center" android:gravity="center_vertical" android:paddingHorizontal="16dp">
     <ImageButton android:id="@id/exo_rew" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:background="@drawable/player_button" android:src="@drawable/ic_player_rewind" android:contentDescription="后退10秒" />

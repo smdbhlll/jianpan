@@ -6,7 +6,6 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModelProvider
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
@@ -22,8 +21,6 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.runBlocking
 import okhttp3.*
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
@@ -251,46 +248,45 @@ class ReleaseSixTest {
                     },
             )
         Fixture { r, base ->
-                when (r.requestUrl!!.encodedPath) {
-                    "/api/list" -> {
-                        val path = r.requestUrl!!.queryParameter("dir")
-                        val list =
-                            if (path == "/测试目录")
-                                listOf(
-                                    Node(9, "/测试目录/子目录", "子目录", true),
-                                    Node(10, "/测试目录/空目录", "空目录", true),
-                                )
-                            else if (path == "/测试目录/子目录") listOf(node) else emptyList()
-                        json(
-                            JSONObject()
-                                .put("errno", 0)
-                                .put("list", JSONArray(list.map { it.json() }))
-                                .toString()
-                        )
-                    }
-                    "/api/filemetas" -> json("""{"errno":0,"info":[{"dlink":"$base/payload"}]}""")
-                    "/payload" -> {
-                        val range = r.getHeader("Range")
-                        val start =
-                            range?.substringAfter("bytes=")?.substringBefore('-')?.toIntOrNull()
-                                ?: 0
-                        val end = range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex
-                        val response =
-                            MockResponse()
-                                .setHeader("Content-Type", "application/octet-stream")
-                                .setHeader("ETag", "v06-fixture")
-                                .setBody(Buffer().write(bytes, start, end - start + 1))
-                        if (range != null)
-                            response
-                                .setResponseCode(206)
-                                .setHeader("Content-Range", "bytes $start-$end/${bytes.size}")
-                        if (range != "bytes=0-4095")
-                            response.throttleBody(16384, 150, TimeUnit.MILLISECONDS)
-                        response
-                    }
-                    else -> MockResponse().setResponseCode(404)
+            when (r.requestUrl!!.encodedPath) {
+                "/api/list" -> {
+                    val path = r.requestUrl!!.queryParameter("dir")
+                    val list =
+                        if (path == "/测试目录")
+                            listOf(
+                                Node(9, "/测试目录/子目录", "子目录", true),
+                                Node(10, "/测试目录/空目录", "空目录", true),
+                            )
+                        else if (path == "/测试目录/子目录") listOf(node) else emptyList()
+                    json(
+                        JSONObject()
+                            .put("errno", 0)
+                            .put("list", JSONArray(list.map { it.json() }))
+                            .toString()
+                    )
                 }
+                "/api/filemetas" -> json("""{"errno":0,"info":[{"dlink":"$base/payload"}]}""")
+                "/payload" -> {
+                    val range = r.getHeader("Range")
+                    val start =
+                        range?.substringAfter("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                    val end = range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex
+                    val response =
+                        MockResponse()
+                            .setHeader("Content-Type", "application/octet-stream")
+                            .setHeader("ETag", "v06-fixture")
+                            .setBody(Buffer().write(bytes, start, end - start + 1))
+                    if (range != null)
+                        response
+                            .setResponseCode(206)
+                            .setHeader("Content-Range", "bytes $start-$end/${bytes.size}")
+                    if (range != "bytes=0-4095")
+                        response.throttleBody(16384, 150, TimeUnit.MILLISECONDS)
+                    response
+                }
+                else -> MockResponse().setResponseCode(404)
             }
+        }
             .use { fixture ->
                 val tree =
                     Uri.parse(
@@ -461,27 +457,25 @@ class ReleaseSixTest {
     }
 
     @Test
-    fun videoMetadataOrientsLoadingBeforeFirstFrameInBothDirections() {
+    fun videoStartsLandscapeWithoutMetadataPrefetchAndTracksAdjustOrientation() {
         var video = ins.context.assets.open("landscape.mp4").use { it.readBytes() }
-        val block = AtomicBoolean(false)
         var gate = CountDownLatch(1)
         var requested = CountDownLatch(1)
         Fixture { r, base ->
-                when (r.requestUrl!!.encodedPath) {
-                    "/api/filemetas" -> json("""{"errno":0,"info":[{"dlink":"$base/video.mp4"}]}""")
-                    "/video.mp4" -> {
-                        if (block.get()) {
-                            requested.countDown()
-                            gate.await(10, TimeUnit.SECONDS)
-                        }
-                        MockResponse()
-                            .setHeader("Content-Type", "video/mp4")
-                            .setBody(Buffer().write(video))
-                    }
-                    else -> MockResponse().setResponseCode(404)
+            when (r.requestUrl!!.encodedPath) {
+                "/api/filemetas" -> {
+                    requested.countDown()
+                    check(gate.await(10, TimeUnit.SECONDS))
+                    json("""{"errno":0,"info":[{"dlink":"$base/video.mp4"}]}""")
                 }
+                "/video.mp4" ->
+                    MockResponse()
+                        .setHeader("Content-Type", "video/mp4")
+                        .setBody(Buffer().write(video))
+                else -> MockResponse().setResponseCode(404)
             }
-            .use {
+        }
+            .use { fixture ->
                 for (landscape in listOf(true, false)) {
                     video =
                         ins.context.assets
@@ -490,26 +484,36 @@ class ReleaseSixTest {
                     val node =
                         Node(
                             if (landscape) 1001 else 1002,
-                            "/${if(landscape)"横屏" else "竖屏"}.mp4",
+                            "/${if (landscape) "横屏" else "竖屏"}.mp4",
                             "方向测试.mp4",
                             false,
                             video.size.toLong(),
                             category = 1,
                         )
-                    val prepared = runBlocking { PlaybackPreparation.prepare(app, node, false) }
-                    assertNotNull("首播必须先读到尺寸", prepared.dimensions)
-                    assertEquals(landscape, prepared.dimensions!!.landscape)
                     gate = CountDownLatch(1)
                     requested = CountDownLatch(1)
-                    block.set(true)
+                    fixture.seen.clear()
                     var controller: MediaController? = null
                     try {
                         ActivityScenario.launch<PlayerActivity>(
                                 Intent(context, PlayerActivity::class.java)
                                     .putExtra("node", node.json().toString())
-                                    .putExtra("prepared", prepared.json())
                             )
                             .use { scenario ->
+                                assertTrue("播放器应先打开并在后台请求线路", requested.await(8, TimeUnit.SECONDS))
+                                scenario.onActivity { a ->
+                                    assertEquals(
+                                        "线路尚未返回时已横屏加载",
+                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                                        a.requestedOrientation,
+                                    )
+                                }
+                                assertFalse(
+                                    "加载前不能预取视频元数据",
+                                    fixture.seen.any {
+                                        it.requestUrl!!.encodedPath == "/video.mp4"
+                                    },
+                                )
                                 lateinit var future:
                                     com.google.common.util.concurrent.ListenableFuture<
                                         MediaController
@@ -529,50 +533,32 @@ class ReleaseSixTest {
                                             .buildAsync()
                                 }
                                 controller = future.get(10, TimeUnit.SECONDS)
-                                assertTrue("应已开始缓冲请求", requested.await(8, TimeUnit.SECONDS))
-                                eventually("缓冲时屏幕方向应已正确") {
+                                gate.countDown()
+                                eventually("应实际解码并按轨道方向旋转") {
                                     var good = false
                                     scenario.onActivity { a ->
                                         good =
-                                            a.resources.configuration.orientation ==
-                                                if (landscape) 2 else 1
+                                            controller!!.videoSize.width > 0 &&
+                                                a.requestedOrientation ==
+                                                    if (landscape)
+                                                        ActivityInfo
+                                                            .SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                    else
+                                                        ActivityInfo
+                                                            .SCREEN_ORIENTATION_SENSOR_PORTRAIT
                                     }
                                     good
                                 }
-                                scenario.onActivity { a ->
-                                    assertEquals(
-                                        if (landscape)
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
-                                        a.requestedOrientation,
-                                    )
-                                }
-                                ins.runOnMainSync {
-                                    assertEquals(
-                                        "首帧前应仍在缓冲",
-                                        Player.STATE_BUFFERING,
-                                        controller!!.playbackState,
-                                    )
-                                    assertEquals(0, controller!!.videoSize.width)
-                                }
-                                device.executeShellCommand(
-                                    "screencap -p /data/local/tmp/v06-buffering-${if(landscape)"landscape" else "portrait"}.png"
+                                assertEquals(
+                                    "每个视频只进行一次线路探测",
+                                    1,
+                                    fixture.seen.count {
+                                        it.requestUrl!!.encodedPath == "/video.mp4" &&
+                                            it.getHeader("Range") == "bytes=0-4095"
+                                    },
                                 )
-                                block.set(false)
-                                gate.countDown()
-                                eventually("应实际解码视频") {
-                                    var ready = false
-                                    ins.runOnMainSync {
-                                        ready =
-                                            controller!!.isPlaying &&
-                                                controller!!.videoSize.width > 0
-                                    }
-                                    ready
-                                }
-                                ins.runOnMainSync { controller!!.stop() }
                             }
                     } finally {
-                        block.set(false)
                         gate.countDown()
                         ins.runOnMainSync { controller?.release() }
                         context.stopService(Intent(context, PlaybackService::class.java))

@@ -12,7 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jianpan.CloudApp
 import dev.jianpan.core.*
-import dev.jianpan.playback.PlaybackPreparation
+import dev.jianpan.playback.PlaybackService
 import dev.jianpan.playback.PlayerActivity
 import dev.jianpan.transfer.*
 import java.io.File
@@ -212,18 +212,19 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loginCookie(cookie: String) {
-        restoringSession = true
         runTask {
-            browseJob?.cancelAndJoin()
-            io {
-                app.session.importCookie(cookie)
-                app.clearCloudCache()
-            }
-            account = null
-            files = emptyList()
-            listStates.clear()
-            api.reset()
+            restoringSession = true
+            var imported = false
             try {
+                browseJob?.cancelAndJoin()
+                PlaybackService.endPlayback(app)
+                io { app.session.importCookie(cookie) }
+                imported = true
+                io { app.clearCloudCache() }
+                account = null
+                files = emptyList()
+                listStates.clear()
+                api.reset()
                 val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
                 account = connected
                 hasSession = true
@@ -234,10 +235,13 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 loadDirectory(path, true, ++browseVersion)
                 message = "登录成功"
             } catch (e: Exception) {
-                app.session.clear()
-                api.reset()
-                account = null
-                hasSession = false
+                if (imported) {
+                    app.session.clear()
+                    api.reset()
+                    account = null
+                    files = emptyList()
+                    hasSession = false
+                }
                 throw e
             } finally {
                 restoringSession = false
@@ -468,13 +472,12 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         if (account != null) reload()
     }
 
-    fun play(node: Node, transcode: Boolean = false) = runTask {
-        val prepared = PlaybackPreparation.prepare(app, node, transcode)
+    fun play(node: Node, transcode: Boolean = false) {
         app.startActivity(
             Intent(app, PlayerActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("node", node.json().toString())
-                .putExtra("prepared", prepared.json())
+                .putExtra("owner", app.session.accountId())
                 .putExtra("title", node.name)
                 .putExtra("compatible", transcode)
                 .putExtra("background", autoBackground)
@@ -676,6 +679,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        PlaybackService.endPlayback(app)
         browseJob?.cancel()
         ++browseVersion
         listingLoading = false

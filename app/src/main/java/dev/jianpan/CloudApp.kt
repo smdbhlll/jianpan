@@ -8,6 +8,7 @@ import dev.jianpan.core.*
 import dev.jianpan.transfer.TransferStore
 import java.io.File
 import java.util.concurrent.TimeUnit
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 
 class CloudApp : Application() {
@@ -54,6 +55,20 @@ class CloudApp : Application() {
         coil.request.ImageRequest.Builder(this)
             .data(CachedImage(node.thumbnail, fileCacheKey(session.accountId(), kind, node)))
             .memoryCacheKey(fileCacheKey(session.accountId(), kind, node))
+            .build()
+
+    fun originalImageRequest(node: Node, source: MediaSource) =
+        coil.request.ImageRequest.Builder(this)
+            .data(source.url)
+            .headers(
+                Headers.headersOf(
+                    "User-Agent",
+                    source.userAgent,
+                    "Referer",
+                    source.referer,
+                )
+            )
+            .memoryCacheKey(fileCacheKey(session.accountId(), "original-image", node))
             .build()
 
     lateinit var transfers: TransferStore

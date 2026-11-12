@@ -148,6 +148,7 @@ class LoginActivity : ComponentActivity() {
                 .joinToString("; ")
         runCatching { (application as CloudApp).session.importCookie(raw) }
             .onSuccess {
+                dev.jianpan.playback.PlaybackService.endPlayback(this)
                 setResult(RESULT_OK)
                 finish()
             }

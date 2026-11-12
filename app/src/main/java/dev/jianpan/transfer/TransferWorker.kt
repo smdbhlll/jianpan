@@ -17,7 +17,13 @@ import java.io.InterruptedIOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.zip.CRC32
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -31,6 +37,17 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         get() = app.transfers
 
     private val taskId = inputData.getString("id").orEmpty()
+    // Each worker owns its calls, so cancelling one transfer cannot cancel another.
+    private val http =
+        app.http
+            .newBuilder()
+            .dispatcher(okhttp3.Dispatcher())
+            .addInterceptor { chain ->
+                active()
+                chain.proceed(chain.request())
+            }
+            .build()
+    private val api = app.api.withClient(http)
 
     private fun active() {
         if (
@@ -43,7 +60,32 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             throw PanException(-6, "账号已退出，请重新登录")
     }
 
-    override suspend fun doWork(): Result =
+    private fun updateRunning(change: (Transfer) -> Transfer) {
+        store.update(taskId) {
+            if (it.worker == id.toString() && it.status == RUNNING) change(it) else it
+        }
+    }
+
+    override suspend fun doWork(): Result = coroutineScope {
+        val cancellation =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    http.dispatcher.cancelAll()
+                }
+            }
+        try {
+            // A replacement must wait until the old writer has closed its document.
+            taskLocks[(taskId.hashCode() and Int.MAX_VALUE) % taskLocks.size].withLock {
+                performWork()
+            }
+        } finally {
+            cancellation.cancel()
+        }
+    }
+
+    private suspend fun performWork(): Result =
         withContext(Dispatchers.IO) {
             val task = store.get(taskId) ?: return@withContext Result.success()
             if (task.worker != id.toString()) return@withContext Result.success()
@@ -53,23 +95,32 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                     "请登录创建此任务的百度账号后继续"
                 }
                 setForeground(foreground(task.node.name))
-                store.update(taskId) { it.copy(status = RUNNING, error = "") }
+                if (
+                    isStopped ||
+                        store.get(taskId)?.worker != id.toString() ||
+                        store.get(taskId)?.status != QUEUED
+                )
+                    return@withContext Result.success()
+                store.update(taskId) {
+                    if (!isStopped && it.worker == id.toString() && it.status == QUEUED)
+                        it.copy(status = RUNNING, error = "")
+                    else it
+                }
+                active()
                 if (task.upload) upload(task) else download(task)
                 active()
-                store.update(taskId) { it.copy(status = DONE, done = it.total, error = "") }
-                if (task.upload) File(task.local).delete()
+                updateRunning { it.copy(status = DONE, done = it.total, error = "") }
+                if (task.upload && store.get(taskId)?.status == DONE) File(task.local).delete()
                 Result.success()
             } catch (e: Exception) {
-                if (
-                    store.get(taskId)?.worker == id.toString() &&
-                        store.get(taskId)?.status in setOf(RUNNING, QUEUED)
-                )
-                    store.update(taskId) {
+                store.update(taskId) {
+                    if (it.worker == id.toString() && it.status in setOf(RUNNING, QUEUED))
                         it.copy(
                             status = if (isStopped) PAUSED else ERROR,
                             error = e.message ?: "传输失败",
                         )
-                    }
+                    else it
+                }
                 Result.failure()
             }
         }
@@ -128,14 +179,16 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 else {
                     DocumentDownloads.create(app, android.net.Uri.parse(t.treeUri), t.relativePath)
                         .also { created ->
+                            // Save the created URI even when pause arrived during provider I/O.
+                            // Replacement workers cannot enter until this worker releases its lock.
                             store.update(taskId) { it.copy(local = created.toString()) }
                         }
                 }
             target = DocumentDownloadTarget(app, uri)
         }
         var last = 0L
-        DownloadEngine(app.http).downloadResolved(
-            { app.api.downloadSource(t.node) },
+        DownloadEngine(http).downloadResolved(
+            { api.downloadSource(t.node) },
             target,
             t.total,
             t.node.md5,
@@ -145,14 +198,14 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             val now = System.currentTimeMillis()
             if (now - last > 500 || done == total) {
                 active()
-                store.update(taskId) { it.copy(done = done, total = total, etag = etag) }
+                updateRunning { it.copy(done = done, total = total, etag = etag) }
                 last = now
             }
         }
         active()
         if (legacy) check(File(t.local + ".part").renameTo(File(t.local))) { "无法保存下载文件" }
         val size = if (legacy) File(t.local).length() else target.length()
-        store.update(taskId) { it.copy(total = size, done = size) }
+        updateRunning { it.copy(total = size, done = size) }
     }
 
     private fun upload(t: Transfer) {
@@ -189,7 +242,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         var uploadId = t.uploadId
         if (uploadId.isBlank()) {
             val pre =
-                app.api.precreate(
+                api.precreate(
                     t.node.path,
                     size,
                     hashes,
@@ -200,7 +253,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             if (pre.optInt("return_type") == 2) {
                 check(
                     pre.optLong("fs_id") > 0 ||
-                        app.api.list(parentPath(t.node.path)).any {
+                        api.list(parentPath(t.node.path)).any {
                             it.path == t.node.path && it.size == size
                         }
                 ) {
@@ -210,7 +263,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             }
             uploadId = pre.optString("uploadid")
             check(uploadId.isNotBlank()) { "百度未返回分片上传标识" }
-            store.update(taskId) { it.copy(uploadId = uploadId, total = size, parts = 0, done = 0) }
+            updateRunning { it.copy(uploadId = uploadId, total = size, parts = 0, done = 0) }
         }
         for (index in (store.get(taskId)?.parts ?: 0) until hashes.size) {
             active()
@@ -242,15 +295,15 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                     .setType(MultipartBody.FORM)
                     .addFormDataPart("file", "chunk", part)
                     .build()
-            val r = app.api.uploadPart(t.node.path, uploadId, index, body)
+            val r = api.uploadPart(t.node.path, uploadId, index, body)
             check(r.optString("md5").equals(hashes[index], true)) { "分片校验失败，请重试" }
             active()
-            store.update(taskId) {
+            updateRunning {
                 it.copy(parts = index + 1, done = offset + length, total = size)
             }
         }
         active()
-        val result = app.api.commitUpload(t.node.path, size, uploadId, hashes)
+        val result = api.commitUpload(t.node.path, size, uploadId, hashes)
         check(result.optLong("fs_id") > 0 || result.optString("path") == t.node.path) {
             "服务器未确认上传完成"
         }
@@ -262,6 +315,8 @@ class TransferWorker(context: Context, params: WorkerParameters) :
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     companion object {
+        private val taskLocks = Array(64) { Mutex() }
+
         fun enqueue(context: Context, store: TransferStore, id: String, retry: Boolean = false) {
             val request =
                 OneTimeWorkRequestBuilder<TransferWorker>()

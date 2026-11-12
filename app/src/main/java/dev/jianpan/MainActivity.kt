@@ -1029,7 +1029,7 @@ private fun SettingsScreen(
         }
         item {
             SettingsCard("关于") {
-                SettingText("简盘", "0.6.0 · 自用第三方百度网盘客户端")
+                SettingText("简盘", "${BuildConfig.VERSION_NAME} · 自用第三方百度网盘客户端")
                 SettingText("播放手势", "长按倍速，左右滑动调整；左侧亮度，右侧音量")
             }
         }
@@ -1735,13 +1735,13 @@ private fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) 
 
 @Composable
 private fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
-    var url by remember(node.path) { mutableStateOf("") }
+    var source by remember(node.path) { mutableStateOf<MediaSource?>(null) }
     var failure by remember { mutableStateOf("") }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(node.path) {
-        runCatching { withContext(Dispatchers.IO) { model.api.downloadSource(node).url } }
-            .onSuccess { url = it }
+        runCatching { withContext(Dispatchers.IO) { model.api.downloadSource(node) } }
+            .onSuccess { source = it }
             .onFailure { failure = it.message.orEmpty() }
     }
     Dialog(
@@ -1770,10 +1770,14 @@ private fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                if (url.isBlank() && failure.isBlank()) CircularProgressIndicator()
-                if (url.isNotBlank())
+                val preparedSource = source
+                if (preparedSource == null && failure.isBlank()) CircularProgressIndicator()
+                if (preparedSource != null)
                     AsyncImage(
-                        model = url,
+                        model =
+                            remember(node, preparedSource, model.app.session.accountId()) {
+                                model.app.originalImageRequest(node, preparedSource)
+                            },
                         imageLoader = model.app.imageLoader,
                         contentDescription = node.name,
                         modifier =

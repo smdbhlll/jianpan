@@ -186,7 +186,7 @@ class RemotePlaybackTest {
                         )
                         .putExtra("title", "远程播放测试.mp4")
                 )
-            device.wait(Until.hasObject(By.res("dev.jianpan:id/cloud_player")), 20000)
+            device.wait(Until.hasObject(By.res(context.packageName, "cloud_player")), 20000)
             controller = connect()
             var ready = false
             val until = System.currentTimeMillis() + 45000
