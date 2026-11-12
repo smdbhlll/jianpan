@@ -1697,7 +1697,7 @@ private fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () ->
             if (result.isBlank())
                 TextButton(
                     onClick = {
-                        model.share(nodes, pwd.ifBlank { (1000..9999).random().toString() }, days) {
+                        model.share(nodes, pwd.ifBlank { PanApi.randomSharePassword() }, days) {
                             result = it
                         }
                     }

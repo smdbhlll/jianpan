@@ -82,10 +82,9 @@ class TransferStore(context: Context) {
             state.value =
                 (0 until a.length())
                     .map { Transfer.from(a.getJSONObject(it)) }
-                    .map {
-                        if (it.status == RUNNING || it.status == QUEUED) it.copy(status = PAUSED)
-                        else it
-                    }
+                    // WorkManager reschedules interrupted work with the same id after a process
+                    // restart; keep those tasks queued so the rescheduled worker can resume them.
+                    .map { if (it.status == RUNNING) it.copy(status = QUEUED) else it }
             persist()
         }
     }

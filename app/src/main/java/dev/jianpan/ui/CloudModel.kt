@@ -179,12 +179,15 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                         if (owner.isNotBlank()) async { loadDirectory(target, false, version) }
                         else null
                     val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
-                    if (owner.isNotBlank() && owner != app.session.accountId()) {
+                    // A web login clears the bound account first, so a blank owner also means the
+                    // previous account's path and list state must not carry over.
+                    if (owner != app.session.accountId()) {
                         listing?.cancelAndJoin()
                         io { app.clearCloudCache() }
                         files = emptyList()
                         listStates.clear()
                         path = "/"
+                        closeSearch()
                     }
                     if (!app.session.loggedIn()) return@coroutineScope
                     account = connected

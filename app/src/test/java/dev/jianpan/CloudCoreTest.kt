@@ -22,6 +22,13 @@ class CloudCoreTest {
     }
 
     @Test
+    fun generatedSharePasswordsAreAlphanumeric() {
+        val codes = List(200) { PanApi.randomSharePassword() }
+        codes.forEach { assertTrue(it, it.matches(Regex("[a-z0-9]{4}"))) }
+        assertTrue("提取码应包含字母", codes.any { c -> c.any { it.isLetter() } })
+    }
+
+    @Test
     fun pathsRejectTraversalAndInvalidNames() {
         assertEquals("/电影/1.mp4", childPath("/电影", "1.mp4"))
         assertEquals("/", parentPath("/文件夹"))

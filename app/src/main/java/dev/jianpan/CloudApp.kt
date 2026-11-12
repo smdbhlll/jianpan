@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.memory.MemoryCache
 import dev.jianpan.core.*
 import dev.jianpan.transfer.TransferStore
+import dev.jianpan.transfer.TransferWorker
 import java.io.File
 import java.util.concurrent.TimeUnit
 import okhttp3.Headers
@@ -96,5 +97,6 @@ class CloudApp : Application() {
                 .build()
         api = PanApi(http)
         transfers = TransferStore(this)
+        TransferWorker.reconcile(this, transfers)
     }
 }

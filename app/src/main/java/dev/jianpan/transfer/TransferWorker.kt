@@ -16,6 +16,7 @@ import java.io.File
 import java.io.InterruptedIOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.CRC32
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -340,6 +341,32 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             }
             WorkManager.getInstance(context)
                 .enqueueUniqueWork("transfer-$id", ExistingWorkPolicy.REPLACE, request)
+        }
+
+        /** Queued tasks whose work no longer exists would wait forever; pause them instead. */
+        fun reconcile(context: Context, store: TransferStore) {
+            // Snapshot before any new enqueue, so a request not yet stored is never paused.
+            val queued = store.state.value.filter { it.status == QUEUED }
+            if (queued.isEmpty()) return
+            Thread {
+                    runCatching {
+                        val manager = WorkManager.getInstance(context)
+                        queued.forEach { task ->
+                            val info =
+                                runCatching {
+                                        manager.getWorkInfoById(UUID.fromString(task.worker)).get()
+                                    }
+                                    .getOrNull()
+                            if (info == null || info.state.isFinished)
+                                store.update(task.id) {
+                                    if (it.status == QUEUED && it.worker == task.worker)
+                                        it.copy(status = PAUSED)
+                                    else it
+                                }
+                        }
+                    }
+                }
+                .start()
         }
 
         fun pause(context: Context, store: TransferStore, id: String) {

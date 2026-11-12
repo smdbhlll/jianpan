@@ -563,6 +563,13 @@ class PanApi(
         const val MEDIA_REFERER = "https://pan.baidu.com/disk/home"
         const val NETDISK_UA = "netdisk;P2SP;3.0.0.126"
 
+        /** Extraction codes guard shared files, so use a CSPRNG over the full alphabet. */
+        fun randomSharePassword(): String {
+            val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+            val random = java.security.SecureRandom()
+            return String(CharArray(4) { alphabet[random.nextInt(alphabet.length)] })
+        }
+
         fun secureUrl(value: String): String {
             val u = value.toHttpUrl()
             require(SessionStore.trustedHost(u.host)) { "服务返回了未知的下载域名" }

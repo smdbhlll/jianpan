@@ -99,6 +99,8 @@ class PlayerActivity : ComponentActivity() {
     private var routeMenu by mutableStateOf(false)
     private var resolveJob: Job? = null
     private var resolveVersion = 0
+    private var refreshedRoute = -1
+    private var refreshedAt = 0L
     private var visible = false
     private var exitRequested = false
     private var resumePosition = 0L
@@ -208,6 +210,20 @@ class PlayerActivity : ComponentActivity() {
                                     else e.errorCodeName
                                 if (cloudNode != null && !resolving) {
                                     resumePosition = c.currentPosition.coerceAtLeast(0)
+                                    // IO errors (2xxx) are often an expired link or a brief network
+                                    // drop: fetch a fresh URL for the same route once per minute
+                                    // before falling back to a lower-quality route.
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (
+                                        e.errorCode in 2000..2999 &&
+                                            (refreshedRoute != routeIndex ||
+                                                now - refreshedAt > 60_000)
+                                    ) {
+                                        refreshedRoute = routeIndex
+                                        refreshedAt = now
+                                        resolveRoute(routeIndex)
+                                        return
+                                    }
                                     routeErrors.add(
                                         "${routes.getOrNull(routeIndex)?.label ?: "播放"}：$detail"
                                     )
