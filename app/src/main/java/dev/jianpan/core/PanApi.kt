@@ -15,12 +15,12 @@ class PanApi(
     val client: OkHttpClient,
     private val origin: String = "https://pan.baidu.com",
     private val pcsOrigin: String = "https://d.pcs.baidu.com",
-) {
+) : CloudApi {
     @Volatile private var token = ""
 
-    fun withClient(client: OkHttpClient) = PanApi(client, origin, pcsOrigin)
+    override fun withClient(client: OkHttpClient) = PanApi(client, origin, pcsOrigin)
 
-    fun reset() {
+    override fun reset() {
         token = ""
     }
 
@@ -65,7 +65,7 @@ class PanApi(
         return token
     }
 
-    fun account(): Account {
+    override fun account(): Account {
         val t = template(listOf("bdstoken", "username", "photo", "vip_type", "uk"))
         token = t.optString("bdstoken")
         if (token.isBlank()) throw PanException(-6, "登录未完成，请在百度页面完成验证")
@@ -80,7 +80,7 @@ class PanApi(
         )
     }
 
-    fun list(path: String): List<Node> = paged { page ->
+    override fun list(path: String): List<Node> = paged { page ->
         json(
             "/api/list",
             mapOf(
@@ -94,7 +94,7 @@ class PanApi(
         )
     }
 
-    fun listProgressive(path: String, progress: (List<Node>) -> Unit): List<Node> =
+    override fun listProgressive(path: String, progress: (List<Node>) -> Unit): List<Node> =
         paged(200, progress) { page ->
             json(
                 "/api/list",
@@ -109,7 +109,7 @@ class PanApi(
             )
         }
 
-    fun search(keyword: String): List<Node> = paged { page ->
+    override fun search(keyword: String): List<Node> = paged { page ->
         json(
             "/api/search",
             mapOf(
@@ -142,7 +142,7 @@ class PanApi(
         throw IOException("目录过大，请进入子目录操作")
     }
 
-    fun mkdir(parent: String, name: String) {
+    override fun mkdir(parent: String, name: String) {
         json(
             "/api/create",
             mapOf("a" to "commit", "bdstoken" to token()),
@@ -155,11 +155,11 @@ class PanApi(
         )
     }
 
-    fun manage(
+    override fun manage(
         operation: String,
         files: List<Node>,
-        destination: String = "",
-        newName: String = "",
+        destination: String,
+        newName: String,
     ) {
         require(operation in setOf("rename", "delete", "copy", "move") && files.isNotEmpty())
         val a = JSONArray()
@@ -216,7 +216,7 @@ class PanApi(
         throw IOException("百度后台任务尚未确认完成，请刷新检查，避免重复操作")
     }
 
-    fun share(files: List<Node>, password: String, days: Int): String {
+    override fun share(files: List<Node>, password: String, days: Int): String {
         require(password.matches(Regex("[A-Za-z0-9]{4}"))) { "提取码需为 4 位字母或数字" }
         val j =
             json(
@@ -239,7 +239,8 @@ class PanApi(
         return "${link.replace("http://","https://")}?pwd=$password\n提取码：$password"
     }
 
-    fun downloadSource(file: Node): MediaSource = OriginalAccess(client).resolve(this, file)
+    override fun downloadSource(file: Node): MediaSource =
+        OriginalAccess(client).resolve(this, file)
 
     private fun signedDownload(file: Node): MediaSource {
         val t = template(listOf("sign1", "sign3", "timestamp"))
@@ -260,7 +261,7 @@ class PanApi(
         return MediaSource(secureUrl(link), userAgent = "pan.baidu.com")
     }
 
-    fun playbackSource(file: Node, route: PlaybackRoute): MediaSource =
+    override fun playbackSource(file: Node, route: PlaybackRoute): MediaSource =
         when (route) {
             PlaybackRoute.ORIGINAL -> {
                 val j =
@@ -317,6 +318,8 @@ class PanApi(
                     "application/x-mpegURL",
                     DESKTOP_UA,
                 )
+            PlaybackRoute.OPEN115_ORIGINAL,
+            PlaybackRoute.OPEN115_HLS -> throw IOException("此线路不适用于百度网盘")
             PlaybackRoute.PCS_HLS ->
                 MediaSource(
                     "https://pcs.baidu.com/rest/2.0/pcs/file"
@@ -411,7 +414,7 @@ class PanApi(
         )
     }
 
-    fun openShare(link: ShareLink, password: String = link.password): ShareListing {
+    override fun openShare(link: ShareLink, password: String): ShareListing {
         if (password.isNotBlank()) {
             require(link.shortId.isNotBlank()) { "旧式链接请通过官方页面完成提取码验证" }
             val j =
@@ -460,7 +463,7 @@ class PanApi(
         return shareList(ShareListing(link, id, owner, emptyList()), "/")
     }
 
-    fun shareList(share: ShareListing, directory: String): ShareListing {
+    override fun shareList(share: ShareListing, directory: String): ShareListing {
         val list = paged { page ->
             json(
                 "/share/list",
@@ -478,7 +481,7 @@ class PanApi(
         return share.copy(nodes = list, directory = directory)
     }
 
-    fun saveShare(share: ShareListing, files: List<Node>, destination: String) {
+    override fun saveShare(share: ShareListing, files: List<Node>, destination: String) {
         require(files.isNotEmpty()) { "请选择需要保存的资源" }
         val j =
             json(

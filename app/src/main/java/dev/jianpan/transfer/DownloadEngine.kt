@@ -3,6 +3,7 @@ package dev.jianpan.transfer
 import dev.jianpan.core.HttpAccessException
 import dev.jianpan.core.MediaSource
 import dev.jianpan.core.inspectOriginalResponse
+import dev.jianpan.core.mediaSource
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -42,9 +43,7 @@ class DownloadEngine(private val client: OkHttpClient) {
         val start = target.length()
         val b =
             Request.Builder()
-                .url(source.url)
-                .header("User-Agent", source.userAgent)
-                .header("Referer", source.referer)
+                .mediaSource(source)
         if (start > 0) {
             b.header("Range", "bytes=$start-")
             if (etag.isNotBlank()) b.header("If-Range", etag)

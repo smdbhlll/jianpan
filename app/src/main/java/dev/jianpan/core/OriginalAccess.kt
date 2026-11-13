@@ -51,13 +51,15 @@ class OriginalAccess(client: OkHttpClient) {
     ): MediaSource {
         require(source.mime != "application/x-mpegURL") { "转码播放列表不能作为原文件" }
         val profiles =
-            listOf(
-                    source.userAgent,
-                    "netdisk",
-                    "pan.baidu.com",
-                    PanApi.CLIENT_UA,
-                    PanApi.DESKTOP_UA,
-                )
+            (if (source.fixedUserAgent) listOf(source.userAgent)
+                else
+                    listOf(
+                        source.userAgent,
+                        "netdisk",
+                        "pan.baidu.com",
+                        PanApi.CLIENT_UA,
+                        PanApi.DESKTOP_UA,
+                    ))
                 .distinct()
         var failure: Exception = IOException("原文件不可访问")
         for (ua in profiles) {
@@ -80,9 +82,7 @@ class OriginalAccess(client: OkHttpClient) {
         client
             .newCall(
                 Request.Builder()
-                    .url(source.url)
-                    .header("User-Agent", source.userAgent)
-                    .header("Referer", source.referer)
+                    .mediaSource(source)
                     .header("Range", "bytes=0-4095")
                     .build()
             )

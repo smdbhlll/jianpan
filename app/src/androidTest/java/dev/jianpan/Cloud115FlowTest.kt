@@ -1,0 +1,727 @@
+package dev.jianpan
+
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.*
+import dev.jianpan.core.*
+import dev.jianpan.transfer.*
+import dev.jianpan.ui.CloudDownloadActivity
+import java.io.File
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.mockwebserver.*
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class Cloud115FlowTest {
+    private val ins = InstrumentationRegistry.getInstrumentation()
+    private val app
+        get() = ins.targetContext.applicationContext as CloudApp
+
+    private val device
+        get() = UiDevice.getInstance(ins)
+
+    private fun await(text: String): UiObject2 =
+        device.wait(Until.findObject(By.text(text)), 20000)
+            ?: run {
+                val dump = File(app.getExternalFilesDir(null), "115-flow-failure.xml")
+                device.dumpWindowHierarchy(dump)
+                device.takeScreenshot(File(app.getExternalFilesDir(null), "115-flow-failure.png"))
+                error("未显示 $text: ${dump.readText()}")
+            }
+
+    @Test
+    fun ckOnlyUiAndEncryptedSessionStayOn115Domains() {
+        assumeTrue(BuildConfig.CLOUD115)
+        app.session.clear()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("使用 CK 登录 115").click()
+            await("使用 CK 登录 115")
+            assertFalse(device.hasObject(By.text("账号密码登录")))
+            device.pressBack()
+        }
+        val marker = "fixture-cid-115"
+        try {
+            app.session.importCookie(
+                "UID=123_A1_fixture; CID=$marker; SEID=fixture-session; KID=fixture-kid"
+            )
+            app.session.bindAccount("115:123")
+            val reloaded = SessionStore(ins.targetContext)
+            assertTrue(reloaded.loggedIn())
+            assertEquals(app.session.accountId(), reloaded.accountId())
+            assertEquals(
+                4,
+                reloaded
+                    .loadForRequest(
+                        HttpUrl.Builder().scheme("https").host("webapi.115.com").build()
+                    )
+                    .size,
+            )
+            listOf(
+                    "https://pan.baidu.com/",
+                    "https://cdn.115cdn.com/",
+                    "https://115.com.evil.org/",
+                    "http://115.com/",
+                )
+                .forEach { url ->
+                    assertTrue(reloaded.loadForRequest(url.toHttpUrl()).isEmpty())
+                }
+            val prefsFile =
+                File(ins.targetContext.applicationInfo.dataDir, "shared_prefs/private_session.xml")
+            assertFalse(prefsFile.readText().contains(marker))
+        } finally {
+            app.session.clear()
+        }
+    }
+
+    @Test
+    fun hdrModeCanBeSelectedAndPersists() {
+        assumeTrue(BuildConfig.CLOUD115)
+        val prefs = app.getSharedPreferences("settings", 0)
+        val saved = prefs.getString("hdrMode", null)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("设置").click()
+                await("HDR / 杜比视界").click()
+                await("系统 SDR 映射").click()
+                assertEquals("SDR", prefs.getString("hdrMode", null))
+                await("系统 SDR 映射")
+            }
+        } finally {
+            prefs
+                .edit()
+                .apply { if (saved == null) remove("hdrMode") else putString("hdrMode", saved) }
+                .commit()
+        }
+    }
+
+    @Test
+    fun browsePreviewDownloadUploadAndCloudTasksThroughHttps() {
+        assumeTrue(BuildConfig.CLOUD115)
+        Configurator.getInstance().waitForIdleTimeout = 300
+        val oldApi = app.api
+        val oldHttp = app.http
+        val oldSearch = app.magnetSearch
+        app.getSharedPreferences("cloudDownloadDefaults", 0).edit().clear().commit()
+        val names =
+            listOf(
+                "webapi.115.com",
+                "proapi.115.com",
+                "115.com",
+                "my.115.com",
+                "uplb.115.com",
+                "clouddownload.115.com",
+                "cdn.115cdn.com",
+                "fixture115.oss-cn-shenzhen.aliyuncs.com",
+                "example.org",
+                "btsow.live",
+                "clm10.xyz",
+                "nyaa.si",
+            )
+        val cert =
+            HeldCertificate.Builder()
+                .commonName("115-test")
+                .apply { names.forEach { addSubjectAlternativeName(it) } }
+                .build()
+        val server = MockWebServer()
+        server.useHttps(
+            HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),
+            false,
+        )
+        val uploaded = AtomicBoolean(false)
+        val partRequests = AtomicInteger()
+        val cloudAdds = AtomicInteger()
+        val searchRequests = AtomicInteger()
+        val leakedCookie = AtomicBoolean(false)
+        val authenticatedMediaRequests = AtomicInteger()
+        val text = "115 HTTPS 文本预览".toByteArray()
+        val sha = Cipher115.digest("SHA-1", text)
+        val video = ins.context.assets.open("landscape.mp4").use { it.readBytes() }
+        val videoNode =
+            JSONObject()
+                .put("fid", "12")
+                .put("cid", "0")
+                .put("n", "sample.mp4")
+                .put("s", video.size)
+                .put("pc", "pick12")
+        fun file(id: String, name: String) =
+            JSONObject()
+                .put("fid", id)
+                .put("cid", "0")
+                .put("n", name)
+                .put("s", text.size)
+                .put("pc", "pick$id")
+                .put("sha", sha)
+        server.dispatcher =
+            object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(r: RecordedRequest): MockResponse {
+                    val host =
+                        (r.getHeader("Host") ?: r.getHeader(":authority"))?.substringBefore(':')
+                            ?: r.requestUrl!!.host
+                    val path = r.requestUrl!!.encodedPath
+                    val response: Any =
+                        when {
+                            host == "btsow.live" -> {
+                                searchRequests.incrementAndGet()
+                                if (r.getHeader("Cookie") != null) leakedCookie.set(true)
+                                assertEquals("POST", r.method)
+                                return MockResponse()
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody(
+                                        """{"code":200,"data":[{"hash":"0123456789abcdef0123456789abcdef01234567","name":"Ubuntu Linux 测试镜像","size":1048576,"lastUpdateTime":1700000000}]}"""
+                                    )
+                            }
+                            host == "fixture115.oss-cn-shenzhen.aliyuncs.com" -> {
+                                if (r.getHeader("Cookie") != null) leakedCookie.set(true)
+                                if (
+                                    r.getHeader("Authorization")?.startsWith("OSS fixture:") != true
+                                )
+                                    return MockResponse().setResponseCode(403)
+                                when {
+                                    r.requestUrl!!.queryParameterNames.contains("uploads") ->
+                                        return MockResponse()
+                                            .setBody(
+                                                "<InitiateMultipartUploadResult><UploadId>fixture-upload</UploadId></InitiateMultipartUploadResult>"
+                                            )
+                                    r.method == "GET" ->
+                                        return MockResponse()
+                                            .setBody(
+                                                "<ListPartsResult><IsTruncated>false</IsTruncated>" +
+                                                    if (partRequests.get() == 0)
+                                                        "</ListPartsResult>"
+                                                    else
+                                                        "<Part><PartNumber>1</PartNumber><ETag>\"fixture-etag\"</ETag><Size>${text.size}</Size></Part></ListPartsResult>"
+                                            )
+                                    r.method == "PUT" -> {
+                                        assertArrayEquals(text, r.body.readByteArray())
+                                        partRequests.incrementAndGet()
+                                        return MockResponse().setHeader("ETag", "\"fixture-etag\"")
+                                    }
+                                    else -> {
+                                        uploaded.set(true)
+                                        JSONObject().put("state", true)
+                                    }
+                                }
+                            }
+                            path == "/video.mp4" -> {
+                                if (!r.getHeader("Cookie").orEmpty().contains("SEID=fixture-seid"))
+                                    return MockResponse().setResponseCode(403)
+                                authenticatedMediaRequests.incrementAndGet()
+                                assertEquals(Pan115Api.UA, r.getHeader("User-Agent"))
+                                val range = r.getHeader("Range")
+                                val start =
+                                    range
+                                        ?.substringAfter("bytes=")
+                                        ?.substringBefore('-')
+                                        ?.toIntOrNull() ?: 0
+                                val end =
+                                    range
+                                        ?.substringAfter('-')
+                                        ?.toIntOrNull()
+                                        ?.coerceAtMost(video.lastIndex) ?: video.lastIndex
+                                return MockResponse()
+                                    .setResponseCode(if (range == null) 200 else 206)
+                                    .setHeader("Content-Type", "video/mp4")
+                                    .apply {
+                                        if (range != null)
+                                            setHeader(
+                                                "Content-Range",
+                                                "bytes $start-$end/${video.size}",
+                                            )
+                                    }
+                                    .setBody(Buffer().write(video.copyOfRange(start, end + 1)))
+                            }
+                            path == "/content.txt" -> {
+                                if (!r.getHeader("Cookie").orEmpty().contains("SEID=fixture-seid"))
+                                    return MockResponse().setResponseCode(403)
+                                authenticatedMediaRequests.incrementAndGet()
+                                assertEquals(Pan115Api.UA, r.getHeader("User-Agent"))
+                                val range = r.getHeader("Range")
+                                val start =
+                                    range
+                                        ?.substringAfter("bytes=")
+                                        ?.substringBefore('-')
+                                        ?.toIntOrNull() ?: 0
+                                val end =
+                                    range
+                                        ?.substringAfter('-')
+                                        ?.toIntOrNull()
+                                        ?.coerceAtMost(text.lastIndex) ?: text.lastIndex
+                                return MockResponse()
+                                    .setResponseCode(if (range == null) 200 else 206)
+                                    .setHeader("Content-Type", "text/plain")
+                                    .apply {
+                                        if (range != null)
+                                            setHeader(
+                                                "Content-Range",
+                                                "bytes $start-$end/${text.size}",
+                                            )
+                                    }
+                                    .setBody(Buffer().write(text.copyOfRange(start, end + 1)))
+                            }
+                            path == "/redirect.mp4" ->
+                                return MockResponse()
+                                    .setResponseCode(302)
+                                    .setHeader(
+                                        "Location",
+                                        "https://example.org:${server.port}/unrelated",
+                                    )
+                            path == "/unrelated" -> {
+                                if (r.getHeader("Cookie") != null) leakedCookie.set(true)
+                                return MockResponse().setBody("ok")
+                            }
+                            path == "/files/uploadinfo" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("user_id", "123")
+                                    .put("userkey", "fixture-key")
+                            host == "my.115.com" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("data", JSONObject().put("user_name", "115 测试账号"))
+                            path == "/android/user/space_info" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put(
+                                        "data",
+                                        JSONObject()
+                                            .put("all_total", JSONObject().put("size", 100000))
+                                            .put("all_use", JSONObject().put("size", 100)),
+                                    )
+                            path == "/files" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("cid", r.requestUrl!!.queryParameter("cid") ?: "0")
+                                    .put(
+                                        "count",
+                                        if (r.requestUrl!!.queryParameter("cid") == "77") 0
+                                        else if (uploaded.get()) 4 else 3,
+                                    )
+                                    .put(
+                                        "data",
+                                        JSONArray()
+                                            .put(
+                                                JSONObject()
+                                                    .put("cid", "77")
+                                                    .put("pid", "0")
+                                                    .put("n", "磁力下载")
+                                            )
+                                            .put(file("10", "readme.txt"))
+                                            .put(videoNode)
+                                            .apply {
+                                                if (uploaded.get()) put(file("11", "upload.txt"))
+                                                if (r.requestUrl!!.queryParameter("cid") == "77") {
+                                                    while (length() > 0) remove(0)
+                                                }
+                                            },
+                                    )
+                            path == "/app/chrome/downurl" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put(
+                                        "data",
+                                        JSONObject()
+                                            .put(
+                                                "10",
+                                                JSONObject()
+                                                    .put(
+                                                        "url",
+                                                        JSONObject()
+                                                            .put(
+                                                                "url",
+                                                                "https://cdn.115cdn.com:${server.port}/content.txt",
+                                                            ),
+                                                    ),
+                                            )
+                                            .put(
+                                                "12",
+                                                JSONObject()
+                                                    .put(
+                                                        "url",
+                                                        JSONObject()
+                                                            .put(
+                                                                "url",
+                                                                "https://cdn.115cdn.com:${server.port}/video.mp4",
+                                                            ),
+                                                    ),
+                                            ),
+                                    )
+                            path == "/4.0/initupload.php" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("status", 1)
+                                    .put("bucket", "fixture115")
+                                    .put("object", "fixture-object")
+                                    .put("pickcode", "fixture-pick")
+                                    .put(
+                                        "callback",
+                                        JSONObject()
+                                            .put("callback", "{}")
+                                            .put("callback_var", "{}"),
+                                    )
+                            path == "/3.0/resumeupload.php" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put(
+                                        "callback",
+                                        JSONObject()
+                                            .put("callback", "{}")
+                                            .put("callback_var", "{}"),
+                                    )
+                            path == "/3.0/gettoken.php" ->
+                                JSONObject()
+                                    .put("AccessKeyId", "fixture")
+                                    .put("AccessKeySecret", "fixture-secret")
+                                    .put("SecurityToken", "fixture-token")
+                                    .put(
+                                        "endpoint",
+                                        "https://oss-cn-shenzhen.aliyuncs.com:${server.port}",
+                                    )
+                            host == "115.com" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("sign", "fixture-sign")
+                                    .put("time", 123)
+                            host == "clouddownload.115.com" && r.method == "POST" -> {
+                                val body = r.body.readUtf8()
+                                if (cloudAdds.get() < 2)
+                                    assertTrue(
+                                        "Chosen directory must reach 115: $body",
+                                        body.contains("wp_path_id=77"),
+                                    )
+                                cloudAdds.incrementAndGet()
+                                JSONObject().put("state", true)
+                            }
+                            host == "clouddownload.115.com" ->
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("page_count", 1)
+                                    .put(
+                                        "tasks",
+                                        JSONArray()
+                                            .put(
+                                                JSONObject()
+                                                    .put("info_hash", "fixturehash")
+                                                    .put("name", "测试云下载任务")
+                                                    .put("status", 1)
+                                                    .put("percentDone", 10)
+                                            ),
+                                    )
+                            else -> return MockResponse().setResponseCode(404)
+                        }
+                    return MockResponse()
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(response.toString())
+                }
+            }
+        server.start()
+        val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        val client =
+            oldHttp
+                .newBuilder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .dns(
+                    object : Dns {
+                        override fun lookup(hostname: String) =
+                            listOf(InetAddress.getByName("127.0.0.1"))
+                    }
+                )
+                .build()
+        fun base(host: String) = "https://$host:${server.port}"
+        val api =
+            Pan115Api(
+                client,
+                Pan115Api.Endpoints(
+                    base("webapi.115.com"),
+                    base("proapi.115.com"),
+                    base("115.com"),
+                    base("my.115.com"),
+                    base("uplb.115.com"),
+                    base("clouddownload.115.com"),
+                ),
+            )
+        fun replace(name: String, value: Any) {
+            app.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(app, value)
+        }
+        val stage = File(ins.targetContext.cacheDir, "115-upload-fixture")
+        val target = File(ins.targetContext.cacheDir, "115-download-fixture")
+        try {
+            replace("http", client)
+            replace("api", api)
+            replace(
+                "magnetSearch",
+                MagnetSearchRepository(
+                    mapOf(
+                        MagnetSource.BTSOW to listOf(base("btsow.live")),
+                        MagnetSource.CILIMAO to listOf(base("clm10.xyz")),
+                        MagnetSource.NYAA to listOf(base("nyaa.si")),
+                    ),
+                    client,
+                ),
+            )
+            app.session.clear()
+            app.clearCloudCache()
+            app.session.importCookie("UID=123_A1_fixture; CID=fixture-cid; SEID=fixture-seid")
+            // The 0.1.0 request profile is deliberately rejected by this fixture.
+            client
+                .newCall(
+                    Request.Builder()
+                        .url("https://cdn.115cdn.com:${server.port}/content.txt")
+                        .header("User-Agent", Pan115Api.UA)
+                        .build()
+                )
+                .execute()
+                .use { assertEquals(403, it.code) }
+            app.session.clear()
+            val incomingMagnet = "magnet:?xt=urn:btih:" + "c".repeat(40)
+            val externalIntent =
+                Intent(Intent.ACTION_VIEW, Uri.parse(incomingMagnet))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .setPackage(app.packageName)
+            ActivityScenario.launch<CloudDownloadActivity>(externalIntent).use { scenario ->
+                await("115 云下载")
+                await("登录 115").click()
+                await("使用 CK 登录 115")
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
+                    "UID=123_A1_fixture; CID=fixture-cid; SEID=fixture-seid"
+                await("连接").click()
+                await("账号：115 测试账号")
+                assertEquals(
+                    incomingMagnet,
+                    device.findObject(By.clazz("android.widget.EditText")).text,
+                )
+                assertEquals(0, cloudAdds.get())
+                assertFalse(device.hasObject(By.text("磁力搜索")))
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("readme.txt").click()
+                await("115 HTTPS 文本预览")
+                device.pressBack()
+                await("sample.mp4").click()
+                lateinit var future:
+                    com.google.common.util.concurrent.ListenableFuture<MediaController>
+                ins.runOnMainSync {
+                    future =
+                        MediaController.Builder(
+                                ins.targetContext,
+                                SessionToken(
+                                    ins.targetContext,
+                                    ComponentName(
+                                        ins.targetContext,
+                                        dev.jianpan.playback.PlaybackService::class.java,
+                                    ),
+                                ),
+                            )
+                            .buildAsync()
+                }
+                val controller = future.get(15, java.util.concurrent.TimeUnit.SECONDS)
+                try {
+                    var ready = false
+                    val until = System.currentTimeMillis() + 30000
+                    while (!ready && System.currentTimeMillis() < until) {
+                        ins.runOnMainSync {
+                            ready = controller.isPlaying && controller.videoSize.width == 640
+                        }
+                        if (!ready) Thread.sleep(100)
+                    }
+                    assertTrue("115 original should actually decode", ready)
+                    ins.runOnMainSync {
+                        assertTrue(
+                            controller.currentMediaItem!!.mediaId.endsWith("OPEN115_ORIGINAL")
+                        )
+                        val extras = controller.currentMediaItem!!.requestMetadata.extras!!
+                        assertTrue(extras.getString("mediaAuthId").orEmpty().isNotBlank())
+                        assertFalse(extras.toString().contains("fixture-seid"))
+                    }
+                } finally {
+                    ins.runOnMainSync { controller.release() }
+                }
+                device.pressBack()
+                await("设置").click()
+                await("默认云下载目录").click()
+                await("磁力下载").click()
+                (device.wait(Until.findObject(By.desc("确认选择目录").enabled(true)), 10000)
+                        ?: error("Directory still loading"))
+                    .click()
+                val saveDeadline = System.currentTimeMillis() + 5000
+                while (
+                    app.cloudDownloadDefaults.get(app.session.accountId())?.path != "/77" &&
+                        System.currentTimeMillis() < saveDeadline
+                ) Thread.sleep(50)
+                assertEquals("/77", app.cloudDownloadDefaults.get(app.session.accountId())?.path)
+                await("磁力搜索").click()
+                val tabs =
+                    listOf("首页", "磁力搜索", "传输", "设置").map { label ->
+                        device
+                            .findObjects(By.text(label))
+                            .maxBy { it.visibleBounds.centerY() }
+                            .visibleBounds
+                            .centerX()
+                    }
+                assertTrue(
+                    "Magnet tab must be between home and transfers",
+                    tabs.zipWithNext().all { (a, b) -> a < b },
+                )
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
+                    "Ubuntu Linux"
+                await("搜索").click()
+                await("Ubuntu Linux 测试镜像")
+                await("筛选与排序").click()
+                await("20 GB 及以上").click()
+                await("完成").click()
+                await("已加载结果中没有符合筛选条件的项目，可重置筛选或加载更多。")
+                assertFalse(device.hasObject(By.text("Ubuntu Linux 测试镜像")))
+                await("筛选与排序 · 已启用").click()
+                await("重置筛选").click()
+                await("完成").click()
+                await("Ubuntu Linux 测试镜像")
+                assertEquals(1, searchRequests.get())
+                await("传输").click()
+                await("上传与下载共用队列 · 支持暂停和继续")
+                device.findObjects(By.text("磁力搜索")).maxBy { it.visibleBounds.centerY() }.click()
+                await("Ubuntu Linux 测试镜像")
+                assertEquals(
+                    "Ubuntu Linux",
+                    device.findObject(By.clazz("android.widget.EditText")).text,
+                )
+                assertEquals(1, searchRequests.get())
+                await("保存到 115").click()
+                await("115 云下载")
+                assertTrue(
+                    device
+                        .findObject(By.clazz("android.widget.EditText"))
+                        .text
+                        .contains("0123456789abcdef0123456789abcdef01234567")
+                )
+                await("保存目录：/磁力下载")
+                await("提交任务").click()
+                await("115 已接收任务；任务完成后刷新目标目录查看文件")
+                assertEquals(1, cloudAdds.get())
+                await("关闭").click()
+                val externalMagnet = "magnet:?xt=urn:btih:" + "b".repeat(40)
+                fun openExternal() {
+                    ins.targetContext.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(externalMagnet))
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                            .setPackage(app.packageName)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    await("115 云下载")
+                }
+                openExternal()
+                assertEquals(
+                    externalMagnet,
+                    device.findObject(By.clazz("android.widget.EditText")).text,
+                )
+                await("保存目录：/磁力下载")
+                await("提交任务").click()
+                await("115 已接收任务；任务完成后刷新目标目录查看文件")
+                assertEquals(2, cloudAdds.get())
+                openExternal()
+                assertTrue(
+                    device.wait(
+                        Until.hasObject(By.clazz("android.widget.EditText").text(externalMagnet)),
+                        5000,
+                    )
+                )
+                assertEquals(
+                    "External open must not resubmit automatically",
+                    2,
+                    cloudAdds.get(),
+                )
+                await("关闭").click()
+                await("设置").click()
+                await("CK 登录 / 更换账号")
+                assertFalse(device.hasObject(By.text("账号密码登录")))
+            }
+            val node = api.list("/").first { it.remoteId == "10" }
+            val download =
+                Transfer(
+                    upload = false,
+                    node = node,
+                    local = target.path,
+                    owner = app.session.accountId(),
+                )
+            app.transfers.add(download)
+            try {
+                TransferWorker.enqueue(app, app.transfers, download.id)
+                val until = System.currentTimeMillis() + 20000
+                while (
+                    app.transfers.get(download.id)?.status !in setOf(DONE, ERROR) &&
+                        System.currentTimeMillis() < until
+                ) Thread.sleep(100)
+                val finished = app.transfers.get(download.id)
+                assertEquals(finished?.error, DONE, finished?.status)
+                assertArrayEquals(text, target.readBytes())
+            } finally {
+                TransferWorker.pause(app, app.transfers, download.id)
+                app.transfers.remove(download.id)
+            }
+            stage.writeBytes(text)
+            var checkpoint = ""
+            val uploadTask =
+                Transfer(
+                    upload = true,
+                    node = api.uploadNode("/", "upload.txt", text.size.toLong()),
+                    local = stage.path,
+                )
+            assertThrows(java.io.InterruptedIOException::class.java) {
+                Upload115(api).upload(uploadTask, {}) { state, _ ->
+                    checkpoint = state
+                    if ((JSONObject(state).optJSONArray("parts")?.length() ?: 0) == 1)
+                        throw java.io.InterruptedIOException("fixture pause")
+                }
+            }
+            assertFalse(uploaded.get())
+            Upload115(api).upload(uploadTask.copy(uploadId = checkpoint), {}) { state, _ ->
+                checkpoint = state
+            }
+            assertTrue(checkpoint.contains("fixture-upload"))
+            assertFalse(checkpoint.contains("fixture-secret"))
+            assertEquals(1, partRequests.get())
+            assertTrue(uploaded.get())
+            api.addMagnet("magnet:?xt=urn:btih:" + "a".repeat(40), "/")
+            assertEquals(3, cloudAdds.get())
+            assertEquals("测试云下载任务", api.cloudTasks().single().name)
+            assertTrue(
+                "Media should carry the authorized 115 session",
+                authenticatedMediaRequests.get() >= 2,
+            )
+            val grant = MediaRequestAuth(app.session.header("proapi.115.com"), "cdn.115cdn.com")
+            val tagged =
+                Request.Builder()
+                    .url("https://cdn.115cdn.com:${server.port}/redirect.mp4")
+                    .tag(MediaRequestAuth::class.java, grant)
+                    .build()
+            client.newCall(tagged).execute().use { assertTrue(it.isSuccessful) }
+            assertFalse("CK leaked to OSS or an unrelated redirect", leakedCookie.get())
+        } finally {
+            app.session.clear()
+            app.clearCloudCache()
+            replace("http", oldHttp)
+            replace("api", oldApi)
+            replace("magnetSearch", oldSearch)
+            stage.delete()
+            target.delete()
+            server.shutdown()
+        }
+    }
+}

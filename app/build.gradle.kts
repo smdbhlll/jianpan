@@ -6,6 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val cloud115 = providers.gradleProperty("cloud115").orNull == "true"
+
 val localSigning =
     Properties().apply {
         val file = rootProject.file("signing/release.properties")
@@ -16,11 +18,15 @@ android {
     namespace = "dev.jianpan"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.jianpan"
+        applicationId = if (cloud115) "dev.jianpan.cloud115" else "dev.jianpan"
+        buildConfigField("boolean", "CLOUD115", cloud115.toString())
+        manifestPlaceholders["appLabel"] = if (cloud115) "简盘115" else "简盘"
+        manifestPlaceholders["shareHost"] = if (cloud115) "115.com" else "pan.baidu.com"
+        manifestPlaceholders["legacyShareHost"] = if (cloud115) "115.com" else "yun.baidu.com"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.4"
+        versionCode = if (cloud115) 4 else 10
+        versionName = if (cloud115) "0.1.3" else "0.6.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -39,6 +45,9 @@ android {
                 signingConfig = signingConfigs.getByName("personalRelease")
         }
     }
+    val cloudManifest = if (cloud115) "src/cloud115/AndroidManifest.xml" else "src/baidu/AndroidManifest.xml"
+    sourceSets.getByName("debug").manifest.srcFile(cloudManifest)
+    sourceSets.getByName("release").manifest.srcFile(cloudManifest)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -66,6 +75,8 @@ dependencies {
     implementation("androidx.media3:media3-session:1.10.1")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.lz4:lz4-java:1.8.0")
+    implementation("org.jsoup:jsoup:1.21.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

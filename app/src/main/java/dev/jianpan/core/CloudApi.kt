@@ -1,0 +1,39 @@
+package dev.jianpan.core
+
+import okhttp3.OkHttpClient
+
+/** Provider boundaries keep file identities, uploads and playback protocols separate. */
+interface CloudApi {
+    fun withClient(client: OkHttpClient): CloudApi
+
+    fun reset()
+
+    fun account(): Account
+
+    fun list(path: String): List<Node>
+
+    fun listProgressive(path: String, progress: (List<Node>) -> Unit): List<Node>
+
+    fun search(keyword: String): List<Node>
+
+    fun mkdir(parent: String, name: String)
+
+    fun manage(operation: String, files: List<Node>, destination: String = "", newName: String = "")
+
+    fun downloadSource(file: Node): MediaSource
+
+    fun playbackSource(file: Node, route: PlaybackRoute): MediaSource
+
+    fun share(files: List<Node>, password: String, days: Int): String
+
+    fun openShare(link: ShareLink, password: String = link.password): ShareListing
+
+    fun shareList(share: ShareListing, directory: String): ShareListing
+
+    fun saveShare(share: ShareListing, files: List<Node>, destination: String)
+
+    fun displayPath(path: String) = path
+
+    fun uploadNode(parent: String, name: String, size: Long) =
+        Node(0, childPath(parent, name), name, false, size)
+}

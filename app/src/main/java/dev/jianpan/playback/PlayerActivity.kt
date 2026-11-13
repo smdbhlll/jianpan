@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -40,6 +41,7 @@ import androidx.media3.common.*
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import dev.jianpan.CloudApp
@@ -75,6 +77,10 @@ class PlayerActivity : ComponentActivity() {
     private var hint by mutableStateOf("")
     private var error by mutableStateOf("")
     private var information by mutableStateOf(false)
+    private var trackMenu by mutableStateOf(false)
+    private var tracks by mutableStateOf(Tracks.EMPTY)
+    private var selection by mutableStateOf(TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT)
+    private var canSelectTracks by mutableStateOf(false)
     private var manualOrientation = false
     private val cloudNode by lazy {
         intent.getStringExtra("node")?.let { Node.from(JSONObject(it)) }
@@ -150,6 +156,10 @@ class PlayerActivity : ComponentActivity() {
                 runCatching {
                     val c = future.get()
                     controller = c
+                    tracks = c.currentTracks
+                    selection = c.trackSelectionParameters
+                    canSelectTracks =
+                        c.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
                     ready = true
                     if (
                         exitRequested ||
@@ -173,6 +183,7 @@ class PlayerActivity : ComponentActivity() {
                             }
 
                             override fun onTracksChanged(tracks: Tracks) {
+                                this@PlayerActivity.tracks = tracks
                                 // Track metadata arrives before the first decoded frame, including
                                 // when the media is still buffering.
                                 tracks.groups
@@ -198,6 +209,21 @@ class PlayerActivity : ComponentActivity() {
                                     }
                             }
 
+                            override fun onTrackSelectionParametersChanged(
+                                parameters: TrackSelectionParameters
+                            ) {
+                                selection = parameters
+                            }
+
+                            override fun onAvailableCommandsChanged(
+                                availableCommands: Player.Commands
+                            ) {
+                                canSelectTracks =
+                                    availableCommands.contains(
+                                        Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS
+                                    )
+                            }
+
                             override fun onPlayerError(e: PlaybackException) {
                                 val http =
                                     generateSequence<Throwable>(e) { it.cause }
@@ -207,7 +233,12 @@ class PlayerActivity : ComponentActivity() {
                                         .firstOrNull()
                                 val detail =
                                     if (http != null) "HTTP ${http.responseCode}"
-                                    else e.errorCodeName
+                                    else
+                                        e.errorCodeName +
+                                            VideoDiagnostics.failure(e)
+                                                .takeIf { it.isNotBlank() }
+                                                ?.let { "（$it）" }
+                                                .orEmpty()
                                 if (cloudNode != null && !resolving) {
                                     resumePosition = c.currentPosition.coerceAtLeast(0)
                                     // IO errors (2xxx) are often an expired link or a brief network
@@ -230,7 +261,7 @@ class PlayerActivity : ComponentActivity() {
                                     if (routeIndex + 1 < routes.size) resolveRoute(routeIndex + 1)
                                     else
                                         error =
-                                            "播放线路均不可用。\n${routeErrors.joinToString("\n")}\n可刷新线路重试，或在百度官方页面检查文件与登录状态。"
+                                            "播放线路均不可用。\n${routeErrors.joinToString("\n")}\n可刷新线路重试，或在网盘官方页面检查文件与登录状态。"
                                 } else if (cloudNode == null) error = "播放失败：$detail"
                             }
                         }
@@ -329,6 +360,9 @@ class PlayerActivity : ComponentActivity() {
                                         }
                                         findViewById<View>(R.id.player_info).setOnClickListener {
                                             information = true
+                                        }
+                                        findViewById<View>(R.id.player_tracks).setOnClickListener {
+                                            trackMenu = true
                                         }
                                         findViewById<View>(R.id.player_quality).setOnClickListener {
                                             routeMenu = true
@@ -464,7 +498,7 @@ class PlayerActivity : ComponentActivity() {
                         PlayerAction("仅原画", "依次尝试原文件接口，失败时显示原因") {
                             selectRoutes(
                                 defaultRoutes.filter {
-                                    it != PlaybackRoute.WEB_HLS && it != PlaybackRoute.PCS_HLS
+                                    !it.transcode
                                 }
                             )
                         }
@@ -475,6 +509,16 @@ class PlayerActivity : ComponentActivity() {
                             ) {
                                 selectRoutes(listOf(route))
                             }
+                        }
+                    }
+                if (trackMenu)
+                    PlayerSheet("音轨与字幕", { trackMenu = false }) {
+                        TrackChoices(tracks, selection, canSelectTracks) {
+                            type,
+                            group,
+                            index,
+                            disabled ->
+                            selectTrack(type, group, index, disabled)
                         }
                     }
                 if (error.isNotEmpty())
@@ -519,7 +563,17 @@ class PlayerActivity : ComponentActivity() {
                                     }
                                     .orEmpty()
                             Text(
-                                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n解码：MediaCodec，优先设备硬件能力\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
+                                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n解码：MediaCodec，优先设备硬件能力\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}" +
+                                    if (dev.jianpan.BuildConfig.CLOUD115)
+                                        "\n" +
+                                            VideoDiagnostics.describe(
+                                                this@PlayerActivity,
+                                                HdrMode.parse(
+                                                    getSharedPreferences("settings", 0)
+                                                        .getString("hdrMode", null)
+                                                ),
+                                            )
+                                    else ""
                             )
                         },
                         confirmButton = {
@@ -545,6 +599,31 @@ class PlayerActivity : ComponentActivity() {
         resolveRoute(0)
     }
 
+    private fun selectTrack(
+        type: Int,
+        group: Tracks.Group? = null,
+        index: Int = 0,
+        disabled: Boolean = false,
+    ) {
+        val c = controller ?: return
+        if (!c.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return
+        if (group != null && (group !in c.currentTracks.groups || !group.isTrackSupported(index))) {
+            hint = "轨道已更新或不受支持，请重新选择"
+            return
+        }
+        val builder =
+            c.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(type)
+                .setTrackTypeDisabled(type, disabled)
+        if (group != null)
+            builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+        c.trackSelectionParameters = builder.build()
+        selection = c.trackSelectionParameters
+        trackMenu = false
+        hint = if (type == C.TRACK_TYPE_AUDIO) "音轨设置已更新" else if (disabled) "字幕已关闭" else "字幕设置已更新"
+    }
+
     private fun playPrepared(c: MediaController, data: JSONObject) {
         val route = PlaybackRoute.valueOf(data.getString("route"))
         routeIndex = routes.indexOf(route).coerceAtLeast(0)
@@ -552,6 +631,7 @@ class PlayerActivity : ComponentActivity() {
             Bundle().apply {
                 putString("userAgent", data.getString("userAgent"))
                 putString("referer", data.getString("referer"))
+                putString("mediaAuthId", data.optString("mediaAuthId"))
                 putStringArray("routes", routes.map { it.name }.toTypedArray())
                 putString("cloudPath", cloudNode!!.path)
                 putLong("cloudFileId", cloudNode!!.id)
@@ -623,6 +703,7 @@ class PlayerActivity : ComponentActivity() {
                     Bundle().apply {
                         putString("userAgent", source.userAgent)
                         putString("referer", source.referer)
+                        putString("mediaAuthId", app.mediaAuths.put(source.mediaAuth))
                         putStringArray("routes", routes.map { it.name }.toTypedArray())
                         putString("cloudPath", node.path)
                         putLong("cloudFileId", node.id)
@@ -864,6 +945,73 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun TrackChoices(
+    tracks: Tracks,
+    selection: TrackSelectionParameters,
+    available: Boolean,
+    select: (Int, Tracks.Group?, Int, Boolean) -> Unit,
+) {
+    val resources = LocalContext.current.resources
+    val names = remember(resources) { DefaultTrackNameProvider(resources) }
+    var type by remember { mutableIntStateOf(C.TRACK_TYPE_AUDIO) }
+    Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf(C.TRACK_TYPE_AUDIO to "音轨", C.TRACK_TYPE_TEXT to "字幕").forEach { (value, label) ->
+            FilterChip(
+                selected = type == value,
+                onClick = { type = value },
+                label = { Text(label) },
+            )
+        }
+    }
+    val label = if (type == C.TRACK_TYPE_AUDIO) "音轨" else "字幕"
+    val groups = tracks.groups.filter { it.type == type }
+    val disabled = selection.disabledTrackTypes.contains(type)
+    val automatic = !disabled && selection.overrides.values.none { it.type == type }
+    PlayerAction("自动$label" + if (automatic) "  ✓" else "", enabled = available) {
+        select(type, null, 0, false)
+    }
+    if (type == C.TRACK_TYPE_TEXT)
+        PlayerAction("关闭字幕" + if (disabled) "  ✓" else "", enabled = available) {
+            select(type, null, 0, true)
+        }
+    var number = 0
+    groups.forEach { group ->
+        for (index in 0 until group.length) {
+            number++
+            val format = group.getTrackFormat(index)
+            val supported = group.isTrackSupported(index)
+            val language =
+                format.language
+                    ?.takeIf { it.isNotBlank() && it != "und" }
+                    ?.let {
+                        java.util.Locale.forLanguageTag(it)
+                            .getDisplayLanguage(java.util.Locale.SIMPLIFIED_CHINESE)
+                    }
+                    .orEmpty()
+            val description =
+                listOf(language, format.label.orEmpty())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+            val title = "$label $number" + if (description.isBlank()) "" else " · $description"
+            PlayerAction(
+                title + if (!disabled && group.isTrackSelected(index)) "  ✓" else "",
+                names.getTrackName(format) + if (!supported) " · 当前设备不支持" else "",
+                enabled = available && supported,
+            ) {
+                select(type, group, index, false)
+            }
+        }
+    }
+    if (groups.isEmpty())
+        Text(
+            if (type == C.TRACK_TYPE_TEXT) "当前线路没有提供内嵌字幕轨道" else "当前线路没有提供音频轨道",
+            Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            color = Color.LightGray,
+        )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerSheet(
@@ -893,13 +1041,22 @@ private fun PlayerSheet(
 }
 
 @Composable
-private fun PlayerAction(title: String, detail: String = "", click: () -> Unit) {
+private fun PlayerAction(
+    title: String,
+    detail: String = "",
+    enabled: Boolean = true,
+    click: () -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth()
-            .clickable(onClick = click)
+            .clickable(enabled = enabled, onClick = click)
             .padding(horizontal = 24.dp, vertical = 14.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) Color.White else Color.Gray,
+        )
         if (detail.isNotEmpty())
             Text(detail, style = MaterialTheme.typography.bodySmall, color = Color(0xFFAFB4C3))
     }

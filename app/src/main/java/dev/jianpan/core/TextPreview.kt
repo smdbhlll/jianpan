@@ -42,7 +42,7 @@ fun decodeText(bytes: ByteArray): TextDocument {
 
 class TextPreview(
     private val http: OkHttpClient,
-    private val api: PanApi,
+    private val api: CloudApi,
     private val cache: BoundedCache,
 ) {
     fun read(owner: String, node: Node): TextDocument {
@@ -58,9 +58,7 @@ class TextPreview(
             http
                 .newCall(
                     Request.Builder()
-                        .url(source.url)
-                        .header("User-Agent", source.userAgent)
-                        .header("Referer", source.referer)
+                        .mediaSource(source)
                         .build()
                 )
                 .execute()

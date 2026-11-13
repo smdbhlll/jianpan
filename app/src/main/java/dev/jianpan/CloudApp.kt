@@ -13,16 +13,21 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 
 class CloudApp : Application() {
+    val mediaAuths = MediaAuthRegistry()
+    var magnetSearch = MagnetSearchRepository()
+        private set
+
     lateinit var session: SessionStore
         private set
 
     lateinit var http: OkHttpClient
         private set
 
-    lateinit var api: PanApi
+    lateinit var api: CloudApi
         private set
 
     private val cachePrefs by lazy { getSharedPreferences("settings", 0) }
+    val cloudDownloadDefaults by lazy { CloudDownloadDefaults(this) }
     var cacheLimitMb by mutableIntStateOf(256)
         private set
 
@@ -86,16 +91,22 @@ class CloudApp : Application() {
                 .cookieJar(session)
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
-                .addNetworkInterceptor { chain ->
-                    // Never forward imported cookies through a redirect to an unrelated host.
-                    val request = chain.request()
-                    val b = request.newBuilder()
-                    if (!request.url.isHttps || !SessionStore.trustedHost(request.url.host))
-                        b.removeHeader("Cookie")
-                    chain.proceed(b.build())
+                .apply {
+                    if (BuildConfig.CLOUD115)
+                        addNetworkInterceptor(
+                            Scoped115MediaInterceptor { session.header("proapi.115.com") }
+                        )
+                    else
+                        addNetworkInterceptor { chain ->
+                            val request = chain.request()
+                            val b = request.newBuilder()
+                            if (!request.url.isHttps || !SessionStore.trustedHost(request.url.host))
+                                b.removeHeader("Cookie")
+                            chain.proceed(b.build())
+                        }
                 }
                 .build()
-        api = PanApi(http)
+        api = if (BuildConfig.CLOUD115) Pan115Api(http) else PanApi(http)
         transfers = TransferStore(this)
         TransferWorker.reconcile(this, transfers)
     }

@@ -93,7 +93,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             if (task.status != QUEUED) return@withContext Result.success()
             try {
                 check(task.owner.isNotBlank() && task.owner == app.session.accountId()) {
-                    "请登录创建此任务的百度账号后继续"
+                    "请登录创建此任务的网盘账号后继续"
                 }
                 setForeground(foreground(task.node.name))
                 if (
@@ -203,6 +203,22 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 last = now
             }
         }
+        if (t.node.sha1.matches(Regex("[0-9a-fA-F]{40}"))) {
+            val digest = MessageDigest.getInstance("SHA-1")
+            target.inputStream().use { input ->
+                val bytes = ByteArray(128 * 1024)
+                while (true) {
+                    active()
+                    val n = input.read(bytes)
+                    if (n < 0) break
+                    digest.update(bytes, 0, n)
+                }
+            }
+            if (!hex(digest.digest()).equals(t.node.sha1, true)) {
+                target.reset()
+                throw java.io.IOException("SHA1 校验失败，已清除损坏的断点，请重试")
+            }
+        }
         active()
         if (legacy) check(File(t.local + ".part").renameTo(File(t.local))) { "无法保存下载文件" }
         val size = if (legacy) File(t.local).length() else target.length()
@@ -210,6 +226,16 @@ class TransferWorker(context: Context, params: WorkerParameters) :
     }
 
     private fun upload(t: Transfer) {
+        if (api is Pan115Api) {
+            Upload115(api).upload(t, ::active) { checkpoint, done ->
+                active()
+                updateRunning {
+                    it.copy(uploadId = checkpoint, done = done, total = File(t.local).length())
+                }
+            }
+            return
+        }
+        val api = api as PanApi
         val f = File(t.local)
         require(f.exists()) { "本地待上传文件已不存在，请重新选择" }
         val size = f.length()
@@ -332,9 +358,9 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                     it.copy(
                         status = QUEUED,
                         error = "",
-                        uploadId = "",
-                        parts = 0,
-                        done = if (it.upload) 0 else it.done,
+                        uploadId = if (it.node.provider == "115") it.uploadId else "",
+                        parts = if (it.node.provider == "115") it.parts else 0,
+                        done = if (it.upload && it.node.provider != "115") 0 else it.done,
                         worker = request.id.toString(),
                     )
                 else it.copy(status = QUEUED, error = "", worker = request.id.toString())
@@ -349,23 +375,22 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             val queued = store.state.value.filter { it.status == QUEUED }
             if (queued.isEmpty()) return
             Thread {
-                    runCatching {
-                        val manager = WorkManager.getInstance(context)
-                        queued.forEach { task ->
-                            val info =
-                                runCatching {
-                                        manager.getWorkInfoById(UUID.fromString(task.worker)).get()
-                                    }
-                                    .getOrNull()
-                            if (info == null || info.state.isFinished)
-                                store.update(task.id) {
-                                    if (it.status == QUEUED && it.worker == task.worker)
-                                        it.copy(status = PAUSED)
-                                    else it
-                                }
+                runCatching {
+                    val manager = WorkManager.getInstance(context)
+                    queued.forEach { task ->
+                        val info = runCatching {
+                            manager.getWorkInfoById(UUID.fromString(task.worker)).get()
                         }
+                            .getOrNull()
+                        if (info == null || info.state.isFinished)
+                            store.update(task.id) {
+                                if (it.status == QUEUED && it.worker == task.worker)
+                                    it.copy(status = PAUSED)
+                                else it
+                            }
                     }
                 }
+            }
                 .start()
         }
 

@@ -103,4 +103,4 @@ class BoundedCache(private val directory: File, limit: Long) {
 }
 
 fun fileCacheKey(owner: String, kind: String, node: Node) =
-    "$owner:$kind:${node.id}:${node.path}:${node.modified}:${node.size}:${node.md5}"
+    "$owner:$kind:${node.provider}:${node.remoteId}:${node.path}:${node.modified}:${node.size}:${node.md5}:${node.sha1}"

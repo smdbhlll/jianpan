@@ -13,11 +13,20 @@ enum class PlaybackRoute(val label: String) {
     WEB_DOWNLOAD("网页直连"),
     PCS_ORIGINAL("PCS 原画"),
     WEB_HLS("流畅转码"),
-    PCS_HLS("备用转码");
+    PCS_HLS("备用转码"),
+    OPEN115_ORIGINAL("115 原文件"),
+    OPEN115_HLS("115 流畅转码");
+
+    val transcode
+        get() = this in setOf(WEB_HLS, PCS_HLS, OPEN115_HLS)
 
     companion object {
         fun forFile(file: Node, compatible: Boolean = false): List<PlaybackRoute> =
-            if (!file.video) listOf(ORIGINAL, WEB_DOWNLOAD, PCS_ORIGINAL)
+            if (file.provider == "115") {
+                if (!file.video) listOf(OPEN115_ORIGINAL)
+                else if (compatible) listOf(OPEN115_HLS, OPEN115_ORIGINAL)
+                else listOf(OPEN115_ORIGINAL, OPEN115_HLS)
+            } else if (!file.video) listOf(ORIGINAL, WEB_DOWNLOAD, PCS_ORIGINAL)
             else if (compatible)
                 listOf(WEB_HLS, PCS_HLS, ORIGINAL, VIDEO, WEB_DOWNLOAD, PCS_ORIGINAL)
             else listOf(ORIGINAL, VIDEO, WEB_DOWNLOAD, PCS_ORIGINAL, WEB_HLS, PCS_HLS)
@@ -57,16 +66,14 @@ class PlaybackResolver(client: OkHttpClient) {
             }
         }
         throw IOException(
-            "可用播放线路均未通过验证。\n" + failures.joinToString("\n") + "\n请确认登录有效，或在百度官方页面检查文件是否可播放。"
+            "可用播放线路均未通过验证。\n" + failures.joinToString("\n") + "\n请确认登录有效，或在网盘官方页面检查文件是否可播放。"
         )
     }
 
     fun validate(source: MediaSource) {
         val b =
             Request.Builder()
-                .url(source.url)
-                .header("User-Agent", source.userAgent)
-                .header("Referer", source.referer)
+                .mediaSource(source)
         if (source.mime != "application/x-mpegURL") b.header("Range", "bytes=0-4095")
         probeClient.newCall(b.build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")

@@ -1,0 +1,585 @@
+package dev.jianpan.core
+
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+
+/** Cookie-session adapter. No credentials, borrowed application IDs or search services. */
+class Pan115Api(
+    val client: OkHttpClient,
+    private val endpoints: Endpoints = Endpoints(),
+    private val names: ConcurrentHashMap<String, String> = ConcurrentHashMap(),
+    private val pacing: RequestPacing = RequestPacing(),
+) : CloudApi {
+    class RequestPacing {
+        private var last = 0L
+
+        @Synchronized
+        fun acquire() {
+            val remaining = 350_000_000L - (System.nanoTime() - last)
+            if (remaining > 0) Thread.sleep(remaining / 1_000_000, (remaining % 1_000_000).toInt())
+            last = System.nanoTime()
+        }
+    }
+
+    data class Endpoints(
+        val web: String = "https://webapi.115.com",
+        val pro: String = "https://proapi.115.com",
+        val main: String = "https://115.com",
+        val my: String = "https://my.115.com",
+        val upload: String = "https://uplb.115.com",
+        val offline: String = "https://clouddownload.115.com",
+    )
+
+    override fun withClient(client: OkHttpClient) = Pan115Api(client, endpoints, names, pacing)
+
+    override fun reset() {
+        names.clear()
+    }
+
+    override fun displayPath(path: String) =
+        if (path == "/") "/"
+        else path.split('/').filter { it.isNotEmpty() }.joinToString("/", "/") { names[it] ?: it }
+
+    fun json(
+        url: String,
+        query: Map<String, String> = emptyMap(),
+        form: Map<String, String>? = null,
+    ): JSONObject {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        pacing.acquire()
+        val u =
+            url.toHttpUrl()
+                .newBuilder()
+                .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
+                .build()
+        val b = Request.Builder().url(u).header("User-Agent", UA).header("Referer", REFERER)
+        form?.let {
+            b.post(FormBody.Builder().apply { it.forEach { (k, v) -> add(k, v) } }.build())
+        }
+        return client.newCall(b.build()).execute().use { r ->
+            if (r.code == 401) throw PanException(-6, "115 CK 已失效，请重新导入")
+            if (!r.isSuccessful) throw IOException("115 返回 HTTP ${r.code}")
+            val body = r.body ?: throw IOException("115 返回空响应")
+            if (body.contentLength() > 16 * 1024 * 1024) throw IOException("115 响应过大")
+            val raw = body.string().trim()
+            if (!raw.startsWith('{')) throw IOException("115 返回登录或验证页面，请检查 CK")
+            checked115(JSONObject(raw))
+        }
+    }
+
+    override fun account(): Account {
+        val info = json(endpoints.web + "/files/uploadinfo")
+        val id =
+            info.optString("user_id").ifBlank {
+                info.optJSONObject("data")?.optString("user_id").orEmpty()
+            }
+        if (!id.matches(Regex("[0-9]+"))) throw PanException(-6, "无法确认 115 账号，请检查 CK")
+        val profile = runCatching {
+            json(endpoints.my + "/", mapOf("ct" to "ajax", "ac" to "nav")).optJSONObject("data")
+        }
+            .getOrNull()
+        val user = profile?.optJSONObject("user_info") ?: profile ?: info
+        val space = runCatching {
+            json(endpoints.pro + "/android/user/space_info").optJSONObject("data")
+        }
+            .getOrNull()
+        fun spaceSize(key: String) = space?.optJSONObject(key)?.optLong("size") ?: 0L
+        return Account(
+            user.optString("user_name").ifBlank {
+                user.optString("uname").ifBlank { "115 用户 $id" }
+            },
+            user.optString("user_face").ifBlank { user.optString("face") },
+            user.optInt("is_vip", info.optInt("is_vip")),
+            spaceSize("all_use"),
+            spaceSize("all_total"),
+            "115:$id",
+        )
+    }
+
+    override fun list(path: String) = listProgressive(path) {}
+
+    override fun listProgressive(path: String, progress: (List<Node>) -> Unit) =
+        paged(path, null, progress)
+
+    override fun search(keyword: String) = paged("/", keyword) {}
+
+    private fun paged(
+        parent: String,
+        keyword: String?,
+        progress: (List<Node>) -> Unit,
+    ): List<Node> {
+        val result = linkedMapOf<String, Node>()
+        var offset = 0
+        repeat(5000) {
+            val q =
+                mutableMapOf(
+                    "cid" to directoryId(parent),
+                    "limit" to "200",
+                    "offset" to "$offset",
+                    "show_dir" to "1",
+                    "o" to "file_name",
+                    "asc" to "1",
+                    "custom_order" to "1",
+                )
+            if (keyword != null) q["search_value"] = keyword
+            val j = json(endpoints.web + if (keyword == null) "/files" else "/files/search", q)
+            if (keyword == null && j.has("cid") && j.optString("cid") != directoryId(parent))
+                throw IOException("115 返回了其他目录，已停止加载，请刷新")
+            j.optJSONArray("path")?.let { a ->
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { p ->
+                    val id = p.optString("cid").ifBlank { p.optString("file_id") }
+                    val name = p.optString("name").ifBlank { p.optString("file_name") }
+                    if (id.isNotBlank() && name.isNotBlank()) names[id] = name
+                }
+            }
+            val data = j.optJSONArray("data") ?: throw IOException("115 未返回文件列表")
+            var added = 0
+            for (i in 0 until data.length()) {
+                val raw = data.getJSONObject(i)
+                val actualParent =
+                    if (keyword == null) parent
+                    else
+                        raw.optString("parent_id")
+                            .ifBlank { raw.optString(if (raw.has("fid")) "cid" else "pid", "0") }
+                            .let { if (it == "0") "/" else "/$it" }
+                val n = node(raw, actualParent)
+                names[n.remoteId] = n.name
+                if (result.put(n.remoteId, n) == null) added++
+            }
+            progress(result.values.toList())
+            offset += data.length()
+            val count = j.optInt("count", -1)
+            if (data.length() > 0 && added == 0) throw IOException("115 返回重复分页，未把不完整目录写入缓存，请刷新")
+            if (count >= 0 && offset >= count && result.size < count)
+                throw IOException("115 分页有遗漏，未把不完整目录写入缓存，请刷新")
+            if (count >= 0 && offset >= count || count < 0 && data.length() < 200)
+                return result.values.toList()
+            if (data.length() == 0 || added == 0) throw IOException("115 分页中断，未把不完整目录写入缓存，请刷新")
+            if (keyword != null && offset >= 10000) throw IOException("搜索结果超过 10000 条，请缩小关键词范围")
+        }
+        throw IOException("目录过大，请进入子目录")
+    }
+
+    override fun mkdir(parent: String, name: String) {
+        json(
+            endpoints.web + "/files/add",
+            form = mapOf("pid" to directoryId(parent), "cname" to validName(name)),
+        )
+    }
+
+    override fun manage(
+        operation: String,
+        files: List<Node>,
+        destination: String,
+        newName: String,
+    ) {
+        require(files.isNotEmpty() && files.all { it.provider == "115" }) { "文件来源不一致" }
+        val ids = files.map { it.remoteId }
+        when (operation) {
+            "rename" -> {
+                require(files.size == 1)
+                json(
+                    endpoints.web + "/files/batch_rename",
+                    form = mapOf("files_new_name[${ids.single()}]" to validName(newName)),
+                )
+                names[ids.single()] = newName
+            }
+            "delete" ->
+                json(endpoints.web + "/rb/delete", form = mapOf("fid" to ids.joinToString(",")))
+            "move",
+            "copy" -> {
+                val form = mutableMapOf("pid" to directoryId(destination))
+                ids.forEachIndexed { i, id -> form["fid[$i]"] = id }
+                json(endpoints.web + "/files/$operation", form = form)
+            }
+            else -> error("不支持此操作")
+        }
+    }
+
+    override fun uploadNode(parent: String, name: String, size: Long) =
+        Node(
+            0,
+            childPath(parent, validName(name)),
+            name,
+            false,
+            size,
+            provider = "115",
+            remoteId = "",
+        )
+
+    private fun rawDownload(file: Node): MediaSource {
+        require(file.provider == "115" && file.pickCode.isNotBlank()) { "未获得 115 文件提取码，请刷新目录" }
+        val cipher = Cipher115()
+        val payload = JSONObject().put("pickcode", file.pickCode)
+        val uid =
+            client.cookieJar
+                .loadForRequest((endpoints.pro + "/").toHttpUrl())
+                .firstOrNull { it.name == "UID" }
+                ?.value
+                ?.substringBefore('_')
+                .orEmpty()
+        if (uid.matches(Regex("[0-9]+"))) payload.put("user_id", uid)
+        val j =
+            json(
+                endpoints.pro + "/app/chrome/downurl",
+                query = mapOf("t" to "${System.currentTimeMillis() / 1000}"),
+                form = mapOf("data" to cipher.encrypt(payload.toString())),
+            )
+        val data =
+            if (j.opt("data") is String) JSONObject(cipher.decrypt(j.getString("data")))
+            else j.optJSONObject("data") ?: throw IOException("115 未返回原文件地址")
+        val entry =
+            data.optJSONObject(file.remoteId)
+                ?: data.takeIf { it.has("url") }
+                ?: throw IOException("115 未返回指定文件的地址")
+        val url =
+            entry.optJSONObject("url")?.optString("url").orEmpty().ifBlank {
+                entry.optString("url")
+            }
+        val safe = mediaUrl(url)
+        val cookie =
+            client.cookieJar.loadForRequest((endpoints.pro + "/").toHttpUrl()).joinToString("; ") {
+                "${it.name}=${it.value}"
+            }
+        return MediaSource(
+            safe,
+            userAgent = UA,
+            referer = REFERER,
+            fixedUserAgent = true,
+            cookie = cookie,
+            cookieHost = safe.toHttpUrl().host,
+        )
+    }
+
+    override fun downloadSource(file: Node) =
+        OriginalAccess(client).prepare(rawDownload(file), file.size, false)
+
+    override fun playbackSource(file: Node, route: PlaybackRoute): MediaSource =
+        when (route) {
+            PlaybackRoute.OPEN115_ORIGINAL -> rawDownload(file)
+            PlaybackRoute.OPEN115_HLS -> {
+                val j =
+                    try {
+                        json(endpoints.web + "/files/video", mapOf("pickcode" to file.pickCode))
+                    } catch (e: PanException) {
+                        throw e
+                    } catch (e: IOException) {
+                        JSONObject()
+                    }
+                val data = j.optJSONObject("data") ?: j
+                val array = data.optJSONArray("video_url")
+                var url = ""
+                var best = -1
+                if (array != null)
+                    for (i in 0 until array.length()) {
+                        val v = array.getJSONObject(i)
+                        val def = v.optInt("definition")
+                        // Avoid selecting 4K entitlement/upgrade clips in automatic fallback.
+                        if (def in 1..4 && def > best) {
+                            url = v.optString("url")
+                            best = def
+                        }
+                    }
+                if (url.isBlank())
+                    url = data.optString("video_url").takeIf { it.startsWith("https://") }.orEmpty()
+                if (url.isBlank()) {
+                    require(file.pickCode.matches(Regex("[A-Za-z0-9]+"))) { "115 文件提取码无效" }
+                    url = endpoints.main + "/api/video/m3u8/${file.pickCode}.m3u8?definition=4"
+                }
+                mediaUrl(url).let { safe ->
+                    val cookie =
+                        client.cookieJar
+                            .loadForRequest((endpoints.web + "/").toHttpUrl())
+                            .joinToString("; ") { "${it.name}=${it.value}" }
+                    MediaSource(
+                        safe,
+                        "application/x-mpegURL",
+                        UA,
+                        REFERER,
+                        true,
+                        cookie,
+                        safe.toHttpUrl().host,
+                    )
+                }
+            }
+            else -> throw IOException("此线路不适用于 115")
+        }
+
+    override fun share(files: List<Node>, password: String, days: Int): String {
+        require(files.isNotEmpty())
+        val j =
+            json(
+                endpoints.web + "/share/send",
+                form = mapOf("file_ids" to files.joinToString(",") { it.remoteId }),
+            )
+        val d = j.optJSONObject("data") ?: j
+        val code = d.optString("share_code")
+        if (code.isBlank()) throw IOException("115 未确认分享创建成功")
+        if (password.isNotBlank() || days > 0)
+            json(
+                endpoints.web + "/share/updateshare",
+                form =
+                    mapOf(
+                        "share_code" to code,
+                        "receive_code" to password,
+                        "share_duration" to if (days == 0) "-1" else "$days",
+                    ),
+            )
+        return "https://115.com/s/$code?password=${password.ifBlank { d.optString("receive_code") }}"
+    }
+
+    override fun openShare(link: ShareLink, password: String): ShareListing =
+        shareList(ShareListing(link.copy(password = password), link.shortId, "", emptyList()), "0")
+
+    override fun shareList(share: ShareListing, directory: String): ShareListing {
+        val found = linkedMapOf<String, Node>()
+        var offset = 0
+        repeat(5000) {
+            val j =
+                json(
+                    endpoints.web + "/share/snap",
+                    mapOf(
+                        "share_code" to share.link.shortId,
+                        "receive_code" to share.link.password,
+                        "cid" to directory,
+                        "limit" to "200",
+                        "offset" to "$offset",
+                    ),
+                )
+            val data = j.optJSONObject("data") ?: throw IOException("115 未返回分享信息")
+            val a = data.optJSONArray("list") ?: throw IOException("115 未返回分享文件列表")
+            for (i in 0 until a.length()) {
+                val n = node(a.getJSONObject(i), "/")
+                found[n.remoteId] = n
+            }
+            offset += a.length()
+            if (offset >= data.optInt("count", Int.MAX_VALUE) || a.length() < 200)
+                return share.copy(nodes = found.values.toList(), directory = directory)
+        }
+        throw IOException("分享目录过大")
+    }
+
+    override fun saveShare(share: ShareListing, files: List<Node>, destination: String) {
+        require(files.isNotEmpty()) { "请先选择文件" }
+        json(
+            endpoints.web + "/share/receive",
+            form =
+                mapOf(
+                    "share_code" to share.link.shortId,
+                    "receive_code" to share.link.password,
+                    "file_id" to files.joinToString(",") { it.remoteId },
+                    "cid" to directoryId(destination),
+                ),
+        )
+    }
+
+    fun addMagnet(text: String, destination: String) {
+        val magnet = MagnetLink.parse(text)
+        val auth = json(endpoints.main + "/", mapOf("ct" to "clouddownload", "ac" to "space"))
+        val form =
+            mapOf(
+                "url" to magnet,
+                "wp_path_id" to directoryId(destination),
+                "sign" to auth.getString("sign"),
+                "time" to auth.get("time").toString(),
+            )
+        json(endpoints.offline + "/lixianssp/", mapOf("ac" to "add_task_url"), form)
+    }
+
+    fun cloudTasks(): List<CloudTask115> {
+        val all = mutableListOf<CloudTask115>()
+        for (page in 1..100) {
+            val j =
+                json(
+                    endpoints.offline + "/",
+                    mapOf(
+                        "ct" to "lixian",
+                        "ac" to "task_lists",
+                        "page" to "$page",
+                        "page_size" to "30",
+                    ),
+                )
+            val a =
+                j.optJSONArray("tasks")
+                    ?: j.optJSONObject("data")?.optJSONArray("tasks")
+                    ?: throw IOException("115 未返回云下载任务")
+            for (i in 0 until a.length()) {
+                val t = a.getJSONObject(i)
+                all.add(
+                    CloudTask115(
+                        t.optString("info_hash"),
+                        t.optString("name"),
+                        t.optInt("status"),
+                        t.optDouble("percentDone"),
+                        t.optLong("size"),
+                    )
+                )
+            }
+            if (page >= j.optInt("page_count", 1)) return all
+        }
+        throw IOException("云下载任务过多，请在官方端清理历史任务")
+    }
+
+    fun uploadInfo() = json(endpoints.web + "/files/uploadinfo")
+
+    fun uploadOrigin() = endpoints.upload
+
+    companion object {
+        const val UA =
+            "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.61 Safari/537.36 115Browser/23.9.3.6"
+        const val UPLOAD_UA = "Mozilla/5.0 115Browser/36.2.28"
+        const val REFERER = "https://115.com/"
+
+        fun directoryId(path: String): String =
+            if (path == "/") "0"
+            else
+                cloudPath(path).substringAfterLast('/').also {
+                    require(it.matches(Regex("[0-9]+"))) { "请选择 115 目录，或输入数字目录 ID" }
+                }
+
+        fun checked115(j: JSONObject): JSONObject {
+            val code = j.optInt("errno", j.optInt("errNo", j.optInt("code", j.optInt("errcode"))))
+            val failed = j.has("state") && j.opt("state")?.toString() in listOf("false", "0")
+            if (code != 0 || failed) {
+                val message =
+                    j.optString("message").ifBlank {
+                        j.optString("error").ifBlank { j.optString("msg", "请求未成功") }
+                    }
+                if (code in setOf(99, 911, 40101004, 40140116) || message.contains("登录"))
+                    throw PanException(
+                        if (code == 911) 911 else -6,
+                        if (code == 911) "115 要求安全验证，请先在官方端完成验证" else "115 CK 已失效，请重新导入",
+                    )
+                throw IOException("115：$message（$code）")
+            }
+            return j
+        }
+
+        fun node(j: JSONObject, parent: String): Node {
+            val dir =
+                if (j.has("file_category")) j.optInt("file_category") == 0
+                else !j.has("fid") && !j.has("file_id")
+            val id = j.optString(if (dir) "cid" else "fid").ifBlank { j.optString("file_id") }
+            require(id.matches(Regex("[0-9]+"))) { "115 返回无效文件 ID" }
+            val name =
+                j.optString("n").ifBlank { j.optString("fn").ifBlank { j.optString("file_name") } }
+            val thumbnail =
+                j.optString("thumb")
+                    .ifBlank { j.optString("thumb_url") }
+                    .takeIf { it.startsWith("https://") }
+                    .orEmpty()
+            return Node(
+                id.toLongOrNull() ?: 0,
+                childPath(parent, id),
+                name,
+                dir,
+                j.optLong("s", j.optLong("file_size")),
+                j.optLong("te", j.optLong("user_utime", j.optLong("t"))),
+                thumbnail = thumbnail,
+                provider = "115",
+                remoteId = id,
+                pickCode = j.optString("pc").ifBlank { j.optString("pick_code") },
+                sha1 = j.optString("sha").ifBlank { j.optString("sha1") },
+            )
+        }
+
+        fun mediaUrl(value: String): String {
+            val raw = value.toHttpUrl()
+            val url =
+                if (!raw.isHttps && raw.scheme == "http" && raw.port == 80)
+                    raw.newBuilder().scheme("https").port(443).build()
+                else raw
+            require(url.isHttps && url.username.isBlank() && url.password.isBlank()) {
+                "115 未提供安全的 HTTPS 媒体地址"
+            }
+            require(
+                listOf(
+                        "115.com",
+                        "115cdn.com",
+                        "115cdn.net",
+                        "115vod.com",
+                        "115-vod.com",
+                        "115rc.com",
+                        "aliyuncs.com",
+                    )
+                    .any { url.host == it || url.host.endsWith(".$it") }
+            ) {
+                "115 返回未知媒体域名"
+            }
+            return url.toString()
+        }
+    }
+}
+
+data class CloudTask115(
+    val hash: String,
+    val name: String,
+    val status: Int,
+    val percent: Double,
+    val size: Long,
+)
+
+object MagnetLink {
+    private val bareHash = Regex("(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})")
+    private val inText = Regex("magnet:\\?[^\\s<>\"'，。；）]+", RegexOption.IGNORE_CASE)
+
+    fun looksLikeMagnet(text: String) =
+        text.contains("magnet:?", true) || bareHash.matches(text.trim())
+
+    fun fromText(text: String): String {
+        val value = text.trim()
+        require(value.length <= 32768) { "传入的链接文字过长" }
+        if (bareHash.matches(value)) return parse("magnet:?xt=urn:btih:$value")
+        val links = inText.findAll(value).map { it.value }.distinct().toList()
+        require(links.size == 1) { if (links.isEmpty()) "未找到有效磁力链接或 BTIH 哈希" else "请一次导入一条磁力链接" }
+        return parse(links.single())
+    }
+
+    fun hash(link: String): String =
+        parse(link)
+            .substringAfter('?')
+            .split('&')
+            .mapNotNull { part ->
+                val p = part.split('=', limit = 2)
+                if (p.size == 2 && p[0].equals("xt", true))
+                    java.net.URLDecoder.decode(p[1], "UTF-8")
+                else null
+            }
+            .first {
+                Regex("urn:btih:(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})", RegexOption.IGNORE_CASE)
+                    .matches(it)
+            }
+            .substringAfterLast(':')
+            .lowercase(java.util.Locale.ROOT)
+
+    fun parse(text: String): String {
+        val link = text.trim()
+        require(
+            link.length <= 16384 &&
+                !link.any { it == '\n' || it == '\r' } &&
+                link.startsWith("magnet:?", true)
+        ) {
+            "请粘贴单条完整 magnet 磁力链接"
+        }
+        val parts = link.substringAfter('?').split('&')
+        val xt = parts.mapNotNull { part ->
+            val p = part.split('=', limit = 2)
+            if (p.size == 2 && p[0].equals("xt", true)) java.net.URLDecoder.decode(p[1], "UTF-8")
+            else null
+        }
+        require(
+            xt.any {
+                Regex("urn:btih:(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})", RegexOption.IGNORE_CASE)
+                    .matches(it)
+            }
+        ) {
+            "磁力链接缺少有效的 BTIH 哈希"
+        }
+        return link
+    }
+}

@@ -1,0 +1,119 @@
+package dev.jianpan.ui
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.jianpan.BuildConfig
+import dev.jianpan.CloudBlue
+import dev.jianpan.CookieDialog
+import dev.jianpan.MainActivity
+import dev.jianpan.core.MagnetLink
+
+/** A separate translucent task: adding a magnet never brings the file browser to the front. */
+class CloudDownloadActivity : ComponentActivity() {
+    private val model: CloudModel by viewModels()
+    private var incoming by mutableStateOf("")
+    private var requestVersion by mutableIntStateOf(0)
+    private var validationError by mutableStateOf("")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!BuildConfig.CLOUD115) {
+            finish()
+            return
+        }
+        if (forwardShare(intent)) return
+        enableEdgeToEdge()
+        if (savedInstanceState == null) accept(intent)
+        else {
+            incoming = savedInstanceState.getString("magnet").orEmpty()
+            requestVersion = savedInstanceState.getInt("requestVersion")
+            validationError = savedInstanceState.getString("validationError").orEmpty()
+        }
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = CloudBlue)) {
+                BackHandler { finishAndRemoveTask() }
+                var login by rememberSaveable { mutableStateOf(false) }
+                if (validationError.isNotBlank()) {
+                    AlertDialog(
+                        onDismissRequest = { finishAndRemoveTask() },
+                        title = { Text("磁力链接无效") },
+                        text = { Text(validationError) },
+                        confirmButton = {
+                            TextButton(onClick = { finishAndRemoveTask() }) { Text("关闭") }
+                        },
+                    )
+                } else
+                    key(requestVersion) {
+                        CloudDownloadDialog(model, incoming, login = { login = true }) {
+                            finishAndRemoveTask()
+                        }
+                    }
+                if (login)
+                    CookieDialog({ login = false }) { cookie ->
+                        login = false
+                        model.loginCookie(cookie)
+                    }
+                if (model.error.isNotBlank())
+                    AlertDialog(
+                        onDismissRequest = { model.error = "" },
+                        title = { Text("操作提示") },
+                        text = { Text(model.error) },
+                        confirmButton = {
+                            TextButton(onClick = { model.error = "" }) { Text("知道了") }
+                        },
+                    )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (forwardShare(intent)) return
+        accept(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.syncSession()
+    }
+
+    private fun forwardShare(intent: Intent): Boolean {
+        val value = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        if (intent.action != Intent.ACTION_SEND || MagnetLink.looksLikeMagnet(value)) return false
+        startActivity(
+            Intent(intent)
+                .setClass(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        finishAndRemoveTask()
+        return true
+    }
+
+    private fun accept(intent: Intent) {
+        val text =
+            intent.dataString
+                ?: intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT)
+                ?: intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        validationError = ""
+        runCatching { MagnetLink.fromText(text) }
+            .onSuccess { incoming = it }
+            .onFailure { validationError = it.message ?: "无法读取磁力链接" }
+        requestVersion++
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("magnet", incoming)
+        outState.putInt("requestVersion", requestVersion)
+        outState.putString("validationError", validationError)
+        super.onSaveInstanceState(outState)
+    }
+}

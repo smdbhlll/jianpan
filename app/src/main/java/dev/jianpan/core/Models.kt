@@ -19,6 +19,10 @@ data class Node(
     val category: Int = 0,
     val thumbnail: String = "",
     val md5: String = "",
+    val provider: String = "baidu",
+    val remoteId: String = id.toString(),
+    val pickCode: String = "",
+    val sha1: String = "",
 ) {
     val extension
         get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -86,6 +90,10 @@ data class Node(
             .put("server_mtime", modified)
             .put("category", category)
             .put("md5", md5)
+            .put("provider", provider)
+            .put("remoteId", remoteId)
+            .put("pickCode", pickCode)
+            .put("sha1", sha1)
             .put("thumbs", JSONObject().put("url3", thumbnail))
 
     companion object {
@@ -102,6 +110,10 @@ data class Node(
                     it.optString("url3", it.optString("url2", it.optString("url1")))
                 } ?: "",
                 j.optString("md5"),
+                provider = j.optString("provider", "baidu"),
+                remoteId = j.optString("remoteId", j.optLong("fs_id").toString()),
+                pickCode = j.optString("pickCode"),
+                sha1 = j.optString("sha1"),
             )
     }
 }
@@ -128,7 +140,13 @@ data class MediaSource(
     val mime: String? = null,
     val userAgent: String = PanApi.NETDISK_UA,
     val referer: String = PanApi.MEDIA_REFERER,
-)
+    val fixedUserAgent: Boolean = false,
+    val cookie: String = "",
+    val cookieHost: String = "",
+) {
+    val mediaAuth
+        get() = cookie.takeIf { it.isNotBlank() }?.let { MediaRequestAuth(it, cookieHost) }
+}
 
 class PanException(val code: Int, message: String) : Exception(message)
 
@@ -216,6 +234,22 @@ fun JSONArray.strings() = (0 until length()).map { getString(it) }
 data class ShareLink(val url: String, val shortId: String, val password: String) {
     companion object {
         fun parse(text: String): ShareLink {
+            val share115 = Regex("https?://115\\.com/s/([A-Za-z0-9]+)(?:\\?[^\\s<>]*)?").find(text)
+            if (share115 != null) {
+                val url = share115.value.trimEnd('。', '，', ',', ')', '）')
+                val password =
+                    Regex("[?&]password=([A-Za-z0-9]+)").find(url)?.groupValues?.get(1)
+                        ?: Regex("(?:提取码|访问码|密码)[：: ]*([A-Za-z0-9]{4})")
+                            .find(text)
+                            ?.groupValues
+                            ?.get(1)
+                            .orEmpty()
+                return ShareLink(
+                    url.replaceFirst("http://", "https://"),
+                    share115.groupValues[1],
+                    password,
+                )
+            }
             val raw =
                 Regex(
                         "https?://(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|share/(?:init|link)[^\\s<>]*)(?:\\?[^\\s<>]*)?",

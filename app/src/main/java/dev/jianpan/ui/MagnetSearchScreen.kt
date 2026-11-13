@@ -1,0 +1,204 @@
+package dev.jianpan.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.jianpan.core.*
+import kotlinx.coroutines.*
+
+@Composable
+fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit, add: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val snackbar = remember { SnackbarHostState() }
+    var filters by remember { mutableStateOf(false) }
+    fun search(reset: Boolean) {
+        keyboard?.hide()
+        state.submit(reset)
+    }
+    with(state) {
+        val visible = visibleResults
+        Surface(
+            Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "搜索并保存到 115 网盘",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = add) { Text("添加磁力") }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MagnetSource.entries.forEach { item ->
+                        FilterChip(
+                            selected = source == item,
+                            label = { Text(item.label) },
+                            onClick = {
+                                state.changeSource(item)
+                            },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(200) },
+                    label = { Text("搜索关键词") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { search(true) }),
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { filters = true }, modifier = Modifier.weight(1f)) {
+                        Text(if (filtersActive) "筛选与排序 · 已启用" else "筛选与排序")
+                    }
+                    if (busy)
+                        TextButton(onClick = { state.cancel() }) {
+                            Text("取消")
+                        }
+                    Button(onClick = { search(true) }, enabled = query.isNotBlank()) { Text("搜索") }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (submitted.isNotBlank())
+                    Text(
+                        "$submitted · ${source.label} · 显示 ${visible.size} / 已加载 ${results.size} 条",
+                        fontSize = 12.sp,
+                    )
+                if (filtersActive) Text("仅筛选已加载结果；缺少对应日期或大小的结果不参与该项筛选。", fontSize = 12.sp)
+                if (error.isNotBlank()) {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { search(page == 0) }, enabled = !busy) { Text("重试") }
+                }
+                if (notice.isNotBlank()) Text(notice, fontSize = 12.sp)
+                if (!busy && page > 0 && results.isEmpty())
+                    Text("没有找到结果，可更换关键词或来源", modifier = Modifier.padding(vertical = 16.dp))
+                else if (!busy && results.isNotEmpty() && visible.isEmpty())
+                    Text(
+                        "已加载结果中没有符合筛选条件的项目，可重置筛选或加载更多。",
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(visible, key = { it.hash }) { item ->
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(item.title, maxLines = 4)
+                                Text(
+                                    listOf(
+                                            item.size,
+                                            item.date,
+                                            item.seeders?.let { "做种 $it" }.orEmpty(),
+                                        )
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · "),
+                                    fontSize = 12.sp,
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(item.magnet))
+                                            scope.launch { snackbar.showSnackbar("已复制磁力链接") }
+                                        }
+                                    ) {
+                                        Text("复制磁力")
+                                    }
+                                    TextButton(onClick = { save(item.magnet) }) { Text("保存到 115") }
+                                }
+                            }
+                        }
+                    }
+                    if (next)
+                        item {
+                            OutlinedButton(
+                                onClick = { search(false) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("加载更多")
+                            }
+                        }
+                }
+                SnackbarHost(snackbar)
+            }
+        }
+        if (filters)
+            AlertDialog(
+                onDismissRequest = { filters = false },
+                title = { Text("筛选与排序") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        MagnetFilterOptions("排序", MagnetSortMode.entries, sortMode, { it.label }) {
+                            sortMode = it
+                        }
+                        MagnetFilterOptions(
+                            "更新日期",
+                            MagnetDateRange.entries,
+                            dateRange,
+                            { it.label },
+                        ) {
+                            dateRange = it
+                        }
+                        MagnetFilterOptions(
+                            "文件大小",
+                            MagnetSizeRange.entries,
+                            sizeRange,
+                            { it.label },
+                        ) {
+                            sizeRange = it
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { filters = false }) { Text("完成") } },
+                dismissButton = { TextButton(onClick = { resetFilters() }) { Text("重置筛选") } },
+            )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> MagnetFilterOptions(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    choose: (T) -> Unit,
+) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { value ->
+            FilterChip(
+                selected == value,
+                onClick = { choose(value) },
+                label = { Text(label(value)) },
+            )
+        }
+    }
+}

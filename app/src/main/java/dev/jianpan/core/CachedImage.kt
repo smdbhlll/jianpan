@@ -6,6 +6,7 @@ import coil.decode.ImageSource
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.request.Options
+import dev.jianpan.BuildConfig
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -30,8 +31,16 @@ class CachedImageFactory(private val http: OkHttpClient, private val cache: Boun
                                 .newCall(
                                     Request.Builder()
                                         .url(data.url)
-                                        .header("Referer", PanApi.MEDIA_REFERER)
-                                        .header("User-Agent", PanApi.DESKTOP_UA)
+                                        .header(
+                                            "Referer",
+                                            if (BuildConfig.CLOUD115) Pan115Api.REFERER
+                                            else PanApi.MEDIA_REFERER,
+                                        )
+                                        .header(
+                                            "User-Agent",
+                                            if (BuildConfig.CLOUD115) Pan115Api.UA
+                                            else PanApi.DESKTOP_UA,
+                                        )
                                         .build()
                                 )
                                 .execute()

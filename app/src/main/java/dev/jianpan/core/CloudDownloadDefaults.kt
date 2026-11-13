@@ -1,0 +1,31 @@
+package dev.jianpan.core
+
+import android.content.Context
+import androidx.compose.runtime.*
+import org.json.JSONObject
+
+data class CloudDestination(val path: String, val label: String)
+
+/** Directory IDs belong to one account and must never carry over to another account. */
+class CloudDownloadDefaults(context: Context) {
+    private val prefs = context.getSharedPreferences("cloudDownloadDefaults", Context.MODE_PRIVATE)
+    private var revision by mutableIntStateOf(0)
+
+    fun get(owner: String): CloudDestination? {
+        revision
+        if (owner.isBlank()) return null
+        return runCatching {
+            val value = JSONObject(prefs.getString(owner, null) ?: return null)
+            CloudDestination(cloudPath(value.getString("path")), value.getString("label"))
+        }
+            .getOrNull()
+    }
+
+    fun set(owner: String, path: String, label: String) {
+        require(owner.isNotBlank()) { "请先登录 115" }
+        val valid = cloudPath(path)
+        val value = JSONObject().put("path", valid).put("label", label.ifBlank { valid })
+        prefs.edit().putString(owner, value.toString()).apply()
+        revision++
+    }
+}

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import dev.jianpan.BuildConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -102,7 +103,7 @@ class SessionStore(context: Context) : CookieJar {
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!trustedHost(url.host)) return
+        if (!cookieHost(url.host)) return
         cookies.forEach { c ->
             this.cookies.removeAll {
                 it.name == c.name && it.domain == c.domain && it.path == c.path
@@ -114,7 +115,7 @@ class SessionStore(context: Context) : CookieJar {
 
     @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> =
-        if (url.isHttps && trustedHost(url.host))
+        if (url.isHttps && cookieHost(url.host))
             cookies
                 .filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
                 .sortedWith(
@@ -140,10 +141,18 @@ class SessionStore(context: Context) : CookieJar {
                 else null
             }
         val unique = parsed.distinctBy { it.first }
-        require(unique.any { it.first == "BDUSS" }) { "CK 需包含 BDUSS；建议粘贴网盘页面的完整 Cookie" }
+        if (BuildConfig.CLOUD115) {
+            require(
+                listOf("UID", "CID", "SEID").all { field -> unique.any { it.first == field } }
+            ) {
+                "115 CK 需包含 UID、CID、SEID，请粘贴完整 Cookie"
+            }
+        } else require(unique.any { it.first == "BDUSS" }) { "CK 需包含 BDUSS；建议粘贴网盘页面的完整 Cookie" }
         cookies.clear()
         prefs.edit().remove("account").commit()
-        for (domain in listOf("baidu.com", "baidupcs.com")) for ((name, value) in unique) {
+        for (domain in
+            (if (BuildConfig.CLOUD115) listOf("115.com")
+            else listOf("baidu.com", "baidupcs.com"))) for ((name, value) in unique) {
             cookies.add(
                 Cookie.Builder()
                     .name(name)
@@ -182,12 +191,18 @@ class SessionStore(context: Context) : CookieJar {
     }
 
     @Synchronized
-    fun loggedIn() = cookies.any { it.name == "BDUSS" && it.expiresAt > System.currentTimeMillis() }
+    fun loggedIn() = cookies.any {
+        it.name == (if (BuildConfig.CLOUD115) "UID" else "BDUSS") &&
+            it.expiresAt > System.currentTimeMillis()
+    }
 
     fun header(host: String = "pan.baidu.com") =
         loadForRequest(HttpUrl.Builder().scheme("https").host(host).build()).joinToString("; ") {
             "${it.name}=${it.value}"
         }
+
+    private fun cookieHost(h: String) =
+        if (BuildConfig.CLOUD115) h == "115.com" || h.endsWith(".115.com") else trustedHost(h)
 
     companion object {
         fun trustedHost(h: String) =

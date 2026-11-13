@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jianpan.CloudApp
 import dev.jianpan.core.*
+import dev.jianpan.playback.HdrMode
 import dev.jianpan.playback.PlaybackService
 import dev.jianpan.playback.PlayerActivity
 import dev.jianpan.transfer.*
@@ -31,6 +32,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = app.getSharedPreferences("settings", 0)
     private val gate = Mutex()
+    private var verifiedOwner = app.session.accountId()
+    val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
     var page by mutableIntStateOf(0)
     var path by mutableStateOf("/")
     var files by mutableStateOf<List<Node>>(emptyList())
@@ -68,7 +71,17 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     var filter by mutableIntStateOf(0)
     var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
-    var shareSelected by mutableStateOf<Set<Long>>(emptySet())
+    var shareSelected by mutableStateOf<Set<String>>(emptySet())
+    var hdrMode by mutableStateOf(HdrMode.parse(prefs.getString("hdrMode", null)))
+        private set
+
+    fun updateHdrMode(value: HdrMode) {
+        PlaybackService.endPlayback(app)
+        hdrMode = value
+        prefs.edit().putString("hdrMode", value.name).apply()
+        message = "已设置${value.label}，请重新打开视频"
+    }
+
     var autoBackground by mutableStateOf(prefs.getBoolean("autoBackground", false))
     private var browseJob: Job? = null
     private var browseVersion = 0
@@ -163,6 +176,24 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
+    /** A standalone cloud-download window can log in or change accounts while home is stopped. */
+    fun syncSession() {
+        if (restoringSession || busy) return
+        val owner = app.session.accountId()
+        val loggedIn = app.session.loggedIn()
+        if (verifiedOwner == owner && hasSession == loggedIn) return
+        browseJob?.cancel()
+        ++browseVersion
+        account = null
+        files = emptyList()
+        selected = emptySet()
+        path = "/"
+        closeSearch()
+        verifiedOwner = owner
+        hasSession = loggedIn
+        if (loggedIn) verify()
+    }
+
     fun verify() {
         hasSession = app.session.loggedIn()
         restoringSession = hasSession
@@ -191,6 +222,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     }
                     if (!app.session.loggedIn()) return@coroutineScope
                     account = connected
+                    verifiedOwner = app.session.accountId()
                     saveAccount(connected)
                     if (listing != null && owner == app.session.accountId()) listing.await()
                     else loadDirectory(path, false, ++browseVersion)
@@ -230,6 +262,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 api.reset()
                 val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
                 account = connected
+                verifiedOwner = app.session.accountId()
                 hasSession = true
                 saveAccount(connected)
                 path = "/"
@@ -429,7 +462,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             }
             reload()
             selected = emptySet()
-            message = "操作已完成"
+            message = if (dev.jianpan.BuildConfig.CLOUD115) "115 已接收操作，目录已刷新" else "操作已完成"
         }
 
     private suspend fun reload() {
@@ -455,8 +488,14 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun openShare(text: String, password: String) = runTask {
         val link = ShareLink.parse(text)
+        require(
+            java.net.URI(link.url).host ==
+                (if (dev.jianpan.BuildConfig.CLOUD115) "115.com" else "pan.baidu.com")
+        ) {
+            "请打开当前网盘的分享链接"
+        }
         shareListing = io { api.openShare(link, password.ifBlank { link.password }) }
-        shareSelected = shareListing!!.nodes.map { it.id }.toSet()
+        shareSelected = shareListing!!.nodes.map { it.remoteId }.toSet()
     }
 
     fun shareDirectory(dir: String) = runTask {
@@ -468,7 +507,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun saveShare(destination: String) = runTask {
         val s = shareListing ?: return@runTask
-        io { api.saveShare(s, s.nodes.filter { it.id in shareSelected }, destination) }
+        io { api.saveShare(s, s.nodes.filter { it.remoteId in shareSelected }, destination) }
         shareListing = null
         shareInput = ""
         message = "分享资源已保存到 $destination"
@@ -555,7 +594,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun upload(uris: List<Uri>) = runTask {
-        require(account != null) { "请先登录百度账号" }
+        require(account != null) { "请先登录网盘账号" }
         val destination = path
         io {
             uris.forEach { uri ->
@@ -592,7 +631,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     app.contentResolver.openInputStream(uri)?.use { input ->
                         stage.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
                     } ?: error("无法读取所选文件")
-                    val node = Node(0, childPath(destination, name), name, false, stage.length())
+                    val node = api.uploadNode(destination, name, stage.length())
                     app.transfers.add(
                         Transfer(
                             id = id,
@@ -623,7 +662,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 )
                     TransferWorker.enqueue(app, app.transfers, t.id, retry = t.status == ERROR)
                 else {
-                    error = "请登录创建此任务的百度账号后继续"
+                    error = "请登录创建此任务的网盘账号后继续"
                 }
             "remove" -> {
                 TransferWorker.pause(app, app.transfers, t.id)
@@ -695,6 +734,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             .filter { it.status == RUNNING || it.status == QUEUED }
             .forEach { TransferWorker.pause(app, app.transfers, it.id) }
         app.session.clear()
+        verifiedOwner = ""
+        app.mediaAuths.clear()
         api.reset()
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()

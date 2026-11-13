@@ -6,14 +6,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <application android:name=".CloudApp" android:theme="@style/Theme.CloudDrive" android:label="简盘" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false">
+    <application android:name=".CloudApp" android:theme="@style/Theme.CloudDrive" android:label="${appLabel}" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" /><data android:scheme="http" /><data android:host="pan.baidu.com" /><data android:host="yun.baidu.com" /><data android:pathPrefix="/s/" /><data android:pathPrefix="/share/" />
+                <data android:scheme="https" /><data android:scheme="http" /><data android:host="${shareHost}" /><data android:host="${legacyShareHost}" /><data android:pathPrefix="/s/" /><data android:pathPrefix="/share/" />
             </intent-filter>
-            <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="text/plain" /></intent-filter>
         </activity>
         <activity android:name=".ui.LoginActivity" android:exported="false" />
         <activity android:name=".playback.PlayerActivity" android:theme="@style/Theme.CloudDrive.Player" android:exported="false" android:resizeableActivity="true" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">

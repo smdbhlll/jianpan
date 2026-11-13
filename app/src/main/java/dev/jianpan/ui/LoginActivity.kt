@@ -21,6 +21,10 @@ class LoginActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (dev.jianpan.BuildConfig.CLOUD115) {
+            finish()
+            return
+        }
         val root =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -165,6 +169,10 @@ class LoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (!this::web.isInitialized) {
+            super.onDestroy()
+            return
+        }
         web.stopLoading()
         web.destroy()
         super.onDestroy()

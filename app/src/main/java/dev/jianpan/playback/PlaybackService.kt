@@ -7,17 +7,22 @@ import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import dev.jianpan.BuildConfig
 import dev.jianpan.CloudApp
+import dev.jianpan.core.MediaCallFactory
+import dev.jianpan.core.Pan115Api
 import dev.jianpan.core.PanApi
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -37,7 +42,14 @@ class PlaybackService : MediaSessionService() {
                         mediaItem.requestMetadata.extras?.getString("userAgent")
                             ?: PanApi.NETDISK_UA
                     val http =
-                        OkHttpDataSource.Factory(app.http)
+                        OkHttpDataSource.Factory(
+                                MediaCallFactory(
+                                    app.http,
+                                    app.mediaAuths.get(
+                                        mediaItem.requestMetadata.extras?.getString("mediaAuthId")
+                                    ),
+                                )
+                            )
                             .setUserAgent(ua)
                             .setDefaultRequestProperties(
                                 mapOf(
@@ -53,7 +65,17 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         val player =
-            ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+            ExoPlayer.Builder(
+                    this,
+                    if (BuildConfig.CLOUD115)
+                        HdrRenderersFactory(
+                            this,
+                            HdrMode.parse(
+                                getSharedPreferences("settings", 0).getString("hdrMode", null)
+                            ),
+                        )
+                    else DefaultRenderersFactory(this).setEnableDecoderFallback(true),
+                )
                 .setSeekBackIncrementMs(10_000)
                 .setSeekForwardIncrementMs(10_000)
                 .setMediaSourceFactory(factory)
@@ -65,14 +87,57 @@ class PlaybackService : MediaSessionService() {
                 .build(),
             true,
         )
+        if (BuildConfig.CLOUD115) {
+            VideoDiagnostics.reset()
+            player.addAnalyticsListener(
+                object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        VideoDiagnostics.state.value =
+                            VideoDiagnostics.state.value.copy(decoder = decoderName)
+                    }
+
+                    override fun onRenderedFirstFrame(
+                        eventTime: AnalyticsListener.EventTime,
+                        output: Any,
+                        renderTimeMs: Long,
+                    ) {
+                        VideoDiagnostics.state.value =
+                            VideoDiagnostics.state.value.copy(rendered = true)
+                    }
+
+                    override fun onVideoCodecError(
+                        eventTime: AnalyticsListener.EventTime,
+                        videoCodecError: Exception,
+                    ) {
+                        VideoDiagnostics.state.value =
+                            VideoDiagnostics.state.value.copy(
+                                codecError =
+                                    VideoDiagnostics.failure(videoCodecError).ifBlank {
+                                        videoCodecError.javaClass.simpleName
+                                    }
+                            )
+                    }
+                }
+            )
+        }
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         // Notification artwork uses the same authenticated profile as file thumbnails.
         // Media3 loads it asynchronously, independently of media preparation.
         val artworkHttp =
             OkHttpDataSource.Factory(app.http)
-                .setUserAgent(PanApi.DESKTOP_UA)
-                .setDefaultRequestProperties(mapOf("Referer" to PanApi.MEDIA_REFERER))
+                .setUserAgent(if (BuildConfig.CLOUD115) Pan115Api.UA else PanApi.DESKTOP_UA)
+                .setDefaultRequestProperties(
+                    mapOf(
+                        "Referer" to
+                            if (BuildConfig.CLOUD115) Pan115Api.REFERER else PanApi.MEDIA_REFERER
+                    )
+                )
         val artworkLoader =
             DataSourceBitmapLoader.Builder(this)
                 .setDataSourceFactory(DefaultDataSource.Factory(this, artworkHttp))
