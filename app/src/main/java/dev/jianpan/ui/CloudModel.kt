@@ -68,8 +68,37 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     var history by mutableStateOf(loadHistory())
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
-    var sort by mutableIntStateOf(prefs.getInt("sort", 0))
-    var sortDescending by mutableStateOf(prefs.getBoolean("sortDescending", sort != 0))
+    private val sortPreferences
+        get() = FolderSortPreferences(prefs)
+
+    private var defaultOrder by mutableStateOf(sortPreferences.defaultOrder())
+    private var resolvedSort by
+        mutableStateOf(sortPreferences.resolve(app.session.accountId(), path))
+    private val activeOrder
+        get() = if (searching) defaultOrder else resolvedSort.order
+
+    val sort
+        get() = activeOrder.mode
+
+    val sortDescending
+        get() = activeOrder.descending
+
+    val onlyCurrentFolderSort
+        get() = !searching && resolvedSort.source == path
+
+    val sortIncludesChildren
+        get() = onlyCurrentFolderSort && resolvedSort.descendants
+
+    val sortSourceDescription
+        get() =
+            when {
+                searching -> "使用账号默认排序"
+                onlyCurrentFolderSort ->
+                    if (sortIncludesChildren) "独立设置 · 同时应用于所有层级子文件夹" else "独立设置 · 重启后保留"
+                resolvedSort.source != null -> "继承自 ${api.displayPath(resolvedSort.source!!)}"
+                else -> "使用账号默认排序；开启后可独立设置"
+            }
+
     var searchResults by mutableStateOf<List<Node>>(emptyList())
     var searchLoading by mutableStateOf(false)
     private var searchJob: Job? = null
@@ -160,7 +189,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO) { block() }
 
     private fun restoreAccount(): Account? = runCatching {
         if (!app.session.loggedIn() || app.session.accountId().isBlank()) return@runCatching null
@@ -218,8 +247,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         closeSearch()
         listStates.clear()
         history = loadHistory()
-        sort = prefs.getInt("sort", 0)
-        sortDescending = prefs.getBoolean("sortDescending", sort != 0)
+        restoreSort()
         downloadTree = prefs.getString("downloadTree", "").orEmpty()
         downloadFolderName = prefs.getString("downloadFolderName", "尚未选择目录").orEmpty()
         autoBackground = prefs.getBoolean("autoBackground", false)
@@ -274,6 +302,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                         files = emptyList()
                         listStates.clear()
                         path = "/"
+                        restoreSort()
                         closeSearch()
                     }
                     if (!app.session.loggedIn()) return@coroutineScope
@@ -310,6 +339,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         runTask {
             restoringSession = true
             var imported = false
+            var authenticated = false
             try {
                 browseJob?.cancelAndJoin()
                 app.stopAccountWork()
@@ -325,17 +355,19 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 account = connected
                 verifiedOwner = app.session.accountId()
                 hasSession = true
+                authenticated = true
                 saveAccount(connected)
                 path = "/"
-                searching = false
-                query = ""
+                restoreSort()
+                closeSearch()
                 loadDirectory(path, true, ++browseVersion)
                 message = "登录成功"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (profileId != app.profile.id) throw e
-                if (imported) {
+                // A listing failure after authentication must not discard valid credentials.
+                if (imported && !authenticated) {
                     session.clear()
                     api.reset()
                     account = null
@@ -397,6 +429,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         val version = ++browseVersion
         browseJob?.cancel()
         path = valid
+        restoreSort()
         files = app.directoryCache.peek(app.session.accountId(), valid)?.files.orEmpty()
         closeSearch()
         selected = emptySet()
@@ -490,12 +523,38 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         if (searchMode) displayedSearch else displayedFiles
 
     fun changeSort(value: Int) {
-        if (sort == value) sortDescending = !sortDescending
-        else {
-            sort = value
-            sortDescending = value != 0
+        val order = activeOrder.select(value)
+        // Editing an inherited rule creates a local override, never changes the ancestor.
+        if (!searching && resolvedSort.source != null) {
+            sortPreferences.setFolder(app.session.accountId(), path, order)
+        } else {
+            sortPreferences.setDefault(order)
         }
-        prefs.edit().putInt("sort", sort).putBoolean("sortDescending", sortDescending).apply()
+        restoreSort()
+    }
+
+    private fun restoreSort() {
+        defaultOrder = sortPreferences.defaultOrder()
+        resolvedSort = sortPreferences.resolve(app.session.accountId(), path)
+    }
+
+    fun setOnlyCurrentFolderSort(enabled: Boolean) {
+        if (searching || enabled == onlyCurrentFolderSort) return
+        val owner = app.session.accountId()
+        if (enabled) {
+            if (owner.isBlank()) {
+                error = "请先登录后设置文件夹排序"
+                return
+            }
+            sortPreferences.setFolder(owner, path, activeOrder)
+        } else sortPreferences.clearFolder(owner, path)
+        restoreSort()
+    }
+
+    fun setSortIncludesChildren(enabled: Boolean) {
+        if (!onlyCurrentFolderSort) return
+        sortPreferences.setChildren(app.session.accountId(), path, enabled)
+        restoreSort()
     }
 
     fun toggle(f: Node) {
@@ -504,13 +563,16 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun selection() = (if (searching) searchResults else files).filter { it.path in selected }
 
-    fun mkdir(name: String) = runTask {
-        io {
-            api.mkdir(path, name)
-            app.directoryCache.invalidate(app.session.accountId(), listOf(path))
+    fun mkdir(name: String) {
+        val parent = path
+        runTask {
+            io {
+                api.mkdir(parent, name)
+                app.directoryCache.invalidate(app.session.accountId(), listOf(parent))
+            }
+            reload()
+            message = "文件夹已创建"
         }
-        reload()
-        message = "文件夹已创建"
     }
 
     fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "") =
@@ -618,13 +680,17 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         }
         pendingDownloads = null
         runTask {
+            val downloadApi = api
+            val owner = app.session.accountId()
+            val context = currentCoroutineContext()
             io { DocumentDownloads.checkWritable(app, Uri.parse(tree)) }
             val entries = io {
                 val out = linkedMapOf<String, Pair<Node, String>>()
                 fun collect(node: Node, relative: String) {
+                    context.ensureActive()
                     if (node.directory) {
                         DocumentDownloads.createDirectory(app, Uri.parse(tree), relative)
-                        api.list(node.path).forEach {
+                        downloadApi.list(node.path).forEach {
                             collect(it, "$relative/${validName(it.name)}")
                         }
                     } else out.putIfAbsent(node.path, node to relative)
@@ -642,7 +708,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                         local = "",
                         treeUri = tree,
                         relativePath = relative,
-                        owner = app.session.accountId(),
+                        owner = owner,
                     )
                 io {
                     app.transfers.add(task)
@@ -654,62 +720,78 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun upload(uris: List<Uri>) = runTask {
-        require(account != null) { "请先登录网盘账号" }
+    fun upload(uris: List<Uri>) {
         val destination = path
-        io {
-            uris.forEach { uri ->
-                runCatching {
-                    app.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-                var name = "上传文件"
-                var size = 0L
-                app.contentResolver
-                    .query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                        null,
-                        null,
-                        null,
-                    )
-                    ?.use { c ->
-                        if (c.moveToFirst()) {
-                            name = c.getString(0)
-                            size = if (c.isNull(1)) 0 else c.getLong(1)
-                        }
-                    }
-                validName(name)
-                val id = UUID.randomUUID().toString()
-                val stage = File(app.filesDir, "uploads/$id").apply { parentFile?.mkdirs() }
-                if (size > 0)
-                    check(stage.parentFile!!.usableSpace > size + 32L * 1024 * 1024) {
-                        "设备存储空间不足，无法准备上传"
-                    }
-                try {
-                    app.contentResolver.openInputStream(uri)?.use { input ->
-                        stage.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
-                    } ?: error("无法读取所选文件")
-                    val node = api.uploadNode(destination, name, stage.length())
-                    app.transfers.add(
-                        Transfer(
-                            id = id,
-                            upload = true,
-                            node = node,
-                            local = stage.absolutePath,
-                            owner = app.session.accountId(),
+        runTask {
+            require(account != null) { "请先登录网盘账号" }
+            val uploadApi = api
+            val owner = app.session.accountId()
+            val context = currentCoroutineContext()
+            io {
+                uris.forEach { uri ->
+                    context.ensureActive()
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
                         )
-                    )
-                    TransferWorker.enqueue(app, app.transfers, id)
-                } catch (e: Exception) {
-                    stage.delete()
-                    throw e
+                    }
+                    var name = "上传文件"
+                    var size = 0L
+                    app.contentResolver
+                        .query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null,
+                        )
+                        ?.use { c ->
+                            if (c.moveToFirst()) {
+                                name = c.getString(0)
+                                size = if (c.isNull(1)) 0 else c.getLong(1)
+                            }
+                        }
+                    validName(name)
+                    val id = UUID.randomUUID().toString()
+                    val stage = File(app.filesDir, "uploads/$id").apply { parentFile?.mkdirs() }
+                    if (size > 0)
+                        check(stage.parentFile!!.usableSpace > size + 32L * 1024 * 1024) {
+                            "设备存储空间不足，无法准备上传"
+                        }
+                    try {
+                        app.contentResolver.openInputStream(uri)?.use { input ->
+                            stage.outputStream().use { output ->
+                                val buffer = ByteArray(128 * 1024)
+                                while (true) {
+                                    context.ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        } ?: error("无法读取所选文件")
+                        context.ensureActive()
+                        val node = uploadApi.uploadNode(destination, name, stage.length())
+                        context.ensureActive()
+                        app.transfers.add(
+                            Transfer(
+                                id = id,
+                                upload = true,
+                                node = node,
+                                local = stage.absolutePath,
+                                owner = owner,
+                            )
+                        )
+                        TransferWorker.enqueue(app, app.transfers, id)
+                    } catch (e: Exception) {
+                        stage.delete()
+                        throw e
+                    }
                 }
             }
+            message = "已加入 ${uris.size} 个上传任务"
         }
-        message = "已加入 ${uris.size} 个上传任务"
     }
 
     fun transferAction(t: Transfer, action: String) {
@@ -808,6 +890,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         files = emptyList()
         selected = emptySet()
         path = "/"
+        restoreSort()
         searching = false
         query = ""
         shareListing = null

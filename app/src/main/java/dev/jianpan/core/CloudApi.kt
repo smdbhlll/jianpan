@@ -24,6 +24,10 @@ interface CloudApi {
 
     fun playbackSource(file: Node, route: PlaybackRoute): MediaSource
 
+    fun playbackProgress(file: Node): RemotePlaybackProgress? = null
+
+    fun savePlaybackProgress(file: Node, positionSeconds: Long, completed: Boolean): Boolean = false
+
     fun share(files: List<Node>, password: String, days: Int): String
 
     fun openShare(link: ShareLink, password: String = link.password): ShareListing

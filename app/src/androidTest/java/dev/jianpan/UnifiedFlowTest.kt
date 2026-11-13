@@ -50,9 +50,19 @@ class UnifiedFlowTest {
     }
 
     private fun tab(label: String) {
-        val item = device.wait(Until.findObject(By.text(label)), 10000) ?: error("未显示底栏 $label")
-        item.parent.click()
-        device.waitForIdle()
+        // Wait for the tab transition to finish instead of trusting a single injected tap.
+        repeat(3) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+            val item =
+                device.wait(Until.findObjects(By.text(label)), 10000)?.maxByOrNull {
+                    it.visibleBounds.bottom
+                } ?: error("未显示底栏 $label")
+            item.parent.click()
+            if (device.wait(Until.hasObject(By.selected(true).hasDescendant(By.text(label))), 1500))
+                return
+        }
+        device.dumpWindowHierarchy(File(app.getExternalFilesDir(null), "unified-tab-failure.xml"))
+        error("底栏未切换到 $label")
     }
 
     @Test
@@ -117,6 +127,7 @@ class UnifiedFlowTest {
                         list.scroll(Direction.DOWN, .65f)
                     }
                     await(name).click()
+                    assertTrue("账号菜单应在切换后关闭", device.wait(Until.gone(By.desc("账号列表")), 5000))
                     await(name)
                 }
                 val running =

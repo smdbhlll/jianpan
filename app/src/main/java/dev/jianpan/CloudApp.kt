@@ -28,6 +28,8 @@ class CloudApp : Application() {
     private val sessions = mutableMapOf<String, SessionStore>()
     private val connections = mutableMapOf<String, Pair<OkHttpClient, CloudApi>>()
     val mediaAuths = MediaAuthRegistry()
+    val playbackHints = PlaybackHints()
+    val playbackHistory by lazy { dev.jianpan.playback.PlaybackHistory(this) }
     var magnetSearch = MagnetSearchRepository()
         private set
 
@@ -49,6 +51,8 @@ class CloudApp : Application() {
         cachePrefs.edit().putString("themeMode", mode.name).apply()
     }
 
+    val magnetMetadata by lazy { MagnetMetadataResolver(File(cacheDir, "magnet-metadata")) }
+    val cloudSubmissions by lazy { dev.jianpan.transfer.CloudSubmissionStore(this) }
     val cloudDownloadDefaults by lazy { CloudDownloadDefaults(this) }
     var cacheLimitMb by mutableIntStateOf(256)
         private set
@@ -123,6 +127,7 @@ class CloudApp : Application() {
         connectProfile()
         transfers = TransferStore(this)
         TransferWorker.reconcile(this, transfers)
+        dev.jianpan.transfer.CloudSubmissionWorker.reconcile(this)
     }
 
     /** Calls keep the old cookie jar, and switching cancels its in-flight requests. */

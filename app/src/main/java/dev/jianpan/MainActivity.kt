@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -63,8 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-
-val CloudRed = Color(0xFFD44848)
 
 class MainActivity : ComponentActivity() {
     private val model: CloudModel by viewModels()
@@ -126,11 +125,30 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
+    // Key the remembered dialog state itself, not only the rendered children.
+    var accountLogin by remember { mutableStateOf(false) }
+    key(model.app.profile.id) {
+        CloudScreenContent(model, incoming, consume, accountLogin) { accountLogin = it }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CloudScreenContent(
+    model: CloudModel,
+    incoming: String?,
+    consume: () -> Unit,
+    accountLogin: Boolean,
+    requestAccountLogin: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var more by remember { mutableStateOf(false) }
-    var filterDialog by remember { mutableStateOf(false) }
-    var sortDialog by remember { mutableStateOf(false) }
+    var morePage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(model.page, model.path, model.searching) {
+        more = false
+        morePage = null
+    }
     val barState = rememberTopAppBarState()
     val scrollBehavior =
         TopAppBarDefaults.enterAlwaysScrollBehavior(
@@ -142,7 +160,6 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
         barState.contentOffset = 0f
     }
     var cookieDialog by remember { mutableStateOf(false) }
-    var accountSwitcher by remember { mutableStateOf(false) }
     var cloudDownload by rememberSaveable { mutableStateOf<String?>(null) }
     var cloudRequestVersion by rememberSaveable { mutableIntStateOf(0) }
     fun openCloudDownload(link: String) {
@@ -185,6 +202,12 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
     fun doLogin() {
         if (model.is115) cookieDialog = true
         else login.launch(Intent(context, LoginActivity::class.java))
+    }
+    LaunchedEffect(accountLogin) {
+        if (accountLogin) {
+            doLogin()
+            requestAccountLogin(false)
+        }
     }
     fun action(name: String, nodes: List<Node>) {
         when (name) {
@@ -281,74 +304,198 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                                         }
                                     Box {
                                         IconButton(
-                                            onClick = { more = true },
+                                            onClick = {
+                                                morePage = null
+                                                more = true
+                                            },
                                             modifier =
                                                 Modifier.semantics { contentDescription = "更多操作" },
                                         ) {
                                             CloudIcon("more")
                                         }
-                                        DropdownMenu(
+                                        CloudDropdownMenu(
                                             expanded = more,
                                             onDismissRequest = { more = false },
+                                            pageKey = morePage,
                                         ) {
-                                            if (model.account != null) {
-                                                DropdownMenuItem(
-                                                    text = { Text("刷新文件") },
-                                                    onClick = {
-                                                        more = false
-                                                        model.refresh()
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("筛选文件类型") },
-                                                    onClick = {
-                                                        more = false
-                                                        filterDialog = true
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
+                                            when (morePage) {
+                                                "sort" -> {
+                                                    CloudMenuBack("排序方式") { morePage = null }
+                                                    Row(
+                                                        Modifier.fillMaxWidth()
+                                                            .toggleable(
+                                                                value = model.onlyCurrentFolderSort,
+                                                                role = Role.Switch,
+                                                                onValueChange =
+                                                                    model::setOnlyCurrentFolderSort,
+                                                            )
+                                                            .padding(
+                                                                horizontal = 16.dp,
+                                                                vertical = 4.dp,
+                                                            ),
+                                                        verticalAlignment =
+                                                            Alignment.CenterVertically,
+                                                        horizontalArrangement =
+                                                            Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Text("仅当前文件夹", Modifier.weight(1f))
+                                                        Switch(
+                                                            model.onlyCurrentFolderSort,
+                                                            onCheckedChange = null,
+                                                        )
+                                                    }
+                                                    if (model.onlyCurrentFolderSort) {
+                                                        Row(
+                                                            Modifier.fillMaxWidth()
+                                                                .toggleable(
+                                                                    value =
+                                                                        model.sortIncludesChildren,
+                                                                    role = Role.Switch,
+                                                                    onValueChange =
+                                                                        model::
+                                                                            setSortIncludesChildren,
+                                                                )
+                                                                .padding(
+                                                                    horizontal = 16.dp,
+                                                                    vertical = 4.dp,
+                                                                ),
+                                                            verticalAlignment =
+                                                                Alignment.CenterVertically,
+                                                            horizontalArrangement =
+                                                                Arrangement.spacedBy(8.dp),
+                                                        ) {
+                                                            Text("同时应用于子文件夹", Modifier.weight(1f))
+                                                            Switch(
+                                                                model.sortIncludesChildren,
+                                                                onCheckedChange = null,
+                                                            )
+                                                        }
+                                                    }
+                                                    CloudMenuNote(model.sortSourceDescription)
+                                                    HorizontalDivider(
+                                                        color =
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                    )
+                                                    listOf("按名称", "按修改时间", "按大小").forEachIndexed {
+                                                        i,
+                                                        label ->
+                                                        CloudMenuChoice(
+                                                            label +
+                                                                if (model.sort == i)
+                                                                    (if (model.sortDescending) " ↓"
+                                                                    else " ↑")
+                                                                else "",
+                                                            model.sort == i,
+                                                        ) {
+                                                            model.changeSort(i)
+                                                        }
+                                                    }
+                                                    CloudMenuNote("再次点击已选项切换升降序")
+                                                }
+                                                "filter" -> {
+                                                    CloudMenuBack("筛选文件类型") { morePage = null }
+                                                    listOf("全部", "视频", "音频", "图片", "其他")
+                                                        .forEachIndexed { i, label ->
+                                                            CloudMenuChoice(
+                                                                label,
+                                                                model.filter == i,
+                                                            ) {
+                                                                model.filter = i
+                                                                more = false
+                                                            }
+                                                        }
+                                                }
+                                                else -> {
+                                                    if (model.page == 0 && model.account != null) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("刷新文件") },
+                                                            leadingIcon = {
+                                                                CloudIcon(
+                                                                    "refresh",
+                                                                    CloudMuted,
+                                                                    20.dp,
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                more = false
+                                                                model.refresh()
+                                                            },
+                                                        )
+                                                        CloudMenuLink(
+                                                            "筛选文件类型",
+                                                            listOf("全部", "视频", "音频", "图片", "其他")[
+                                                                model.filter],
+                                                        ) {
+                                                            morePage = "filter"
+                                                        }
+                                                        CloudMenuLink(
                                                             "排序方式 " +
                                                                 if (model.sortDescending) "↓"
-                                                                else "↑"
+                                                                else "↑",
+                                                            listOf("按名称", "按修改时间", "按大小")[
+                                                                model.sort] +
+                                                                if (model.onlyCurrentFolderSort)
+                                                                    " · 仅当前文件夹"
+                                                                else "",
+                                                        ) {
+                                                            morePage = "sort"
+                                                        }
+                                                        DropdownMenuItem(
+                                                            text = { Text("新建文件夹") },
+                                                            leadingIcon = {
+                                                                CloudIcon(
+                                                                    "folder",
+                                                                    CloudMuted,
+                                                                    20.dp,
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                more = false
+                                                                newFolder = true
+                                                            },
                                                         )
-                                                    },
-                                                    onClick = {
-                                                        more = false
-                                                        sortDialog = true
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("新建文件夹") },
-                                                    onClick = {
-                                                        more = false
-                                                        newFolder = true
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("上传文件") },
-                                                    onClick = {
-                                                        more = false
-                                                        upload.launch(arrayOf("*/*"))
-                                                    },
-                                                )
+                                                        DropdownMenuItem(
+                                                            text = { Text("上传文件") },
+                                                            leadingIcon = {
+                                                                CloudIcon(
+                                                                    "upload",
+                                                                    CloudMuted,
+                                                                    20.dp,
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                more = false
+                                                                upload.launch(arrayOf("*/*"))
+                                                            },
+                                                        )
+                                                    }
+                                                    if (model.is115 && model.account != null)
+                                                        DropdownMenuItem(
+                                                            text = { Text("115 云下载") },
+                                                            leadingIcon = {
+                                                                CloudIcon(
+                                                                    "download",
+                                                                    CloudMuted,
+                                                                    20.dp,
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                more = false
+                                                                openCloudDownload("")
+                                                            },
+                                                        )
+                                                    DropdownMenuItem(
+                                                        text = { Text("打开分享链接") },
+                                                        leadingIcon = {
+                                                            CloudIcon("share", CloudMuted, 20.dp)
+                                                        },
+                                                        onClick = {
+                                                            more = false
+                                                            openLink = ""
+                                                        },
+                                                    )
+                                                }
                                             }
-                                            if (model.is115 && model.account != null)
-                                                DropdownMenuItem(
-                                                    text = { Text("115 云下载") },
-                                                    onClick = {
-                                                        more = false
-                                                        openCloudDownload("")
-                                                    },
-                                                )
-                                            DropdownMenuItem(
-                                                text = { Text("打开分享链接") },
-                                                onClick = {
-                                                    more = false
-                                                    openLink = ""
-                                                },
-                                            )
                                         }
                                     }
                                 },
@@ -432,7 +579,10 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                                                 )
                                             )
                                         },
-                                        { accountSwitcher = true },
+                                        { provider ->
+                                            model.addAccount(provider)
+                                            requestAccountLogin(true)
+                                        },
                                     )
                                 3 ->
                                     MagnetSearchScreen(
@@ -490,62 +640,12 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                         },
                     )
                 if (model.error.isNotBlank())
-                    AlertDialog(
+                    CloudDialog(
                         onDismissRequest = { model.error = "" },
                         title = { Text("操作提示") },
                         text = { Text(model.error) },
                         confirmButton = {
                             TextButton(onClick = { model.error = "" }) { Text("知道了") }
-                        },
-                    )
-                if (filterDialog)
-                    AlertDialog(
-                        onDismissRequest = { filterDialog = false },
-                        title = { Text("筛选文件类型") },
-                        text = {
-                            Column {
-                                listOf("全部", "视频", "音频", "图片", "其他").forEachIndexed { i, label ->
-                                    TextButton(
-                                        onClick = {
-                                            model.filter = i
-                                            filterDialog = false
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(if (model.filter == i) "$label ✓" else label)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { filterDialog = false }) { Text("关闭") }
-                        },
-                    )
-                if (sortDialog)
-                    AlertDialog(
-                        onDismissRequest = { sortDialog = false },
-                        title = { Text("排序方式") },
-                        text = {
-                            Column {
-                                listOf("按名称", "按时间", "按大小").forEachIndexed { i, label ->
-                                    TextButton(
-                                        onClick = {
-                                            model.changeSort(i)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            label +
-                                                if (model.sort == i)
-                                                    (if (model.sortDescending) " ↓" else " ↑")
-                                                else ""
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { sortDialog = false }) { Text("关闭") }
                         },
                     )
                 cloudDownload?.let { value ->
@@ -560,20 +660,6 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                         cookieDialog = false
                         model.loginCookie(ck)
                     }
-                if (accountSwitcher)
-                    AccountSwitchDialog(
-                        model,
-                        close = { accountSwitcher = false },
-                        add = { provider ->
-                            accountSwitcher = false
-                            model.addAccount(provider)
-                            doLogin()
-                        },
-                        select = { id ->
-                            accountSwitcher = false
-                            model.switchProfile(id)
-                        },
-                    )
                 if (newFolder)
                     InputDialog("新建文件夹", "名称", "", { newFolder = false }) { name ->
                         newFolder = false
@@ -586,7 +672,7 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                     }
                 }
                 deletion?.let { list ->
-                    AlertDialog(
+                    CloudDialog(
                         onDismissRequest = { deletion = null },
                         title = { Text("删除 ${list.size} 个项目？") },
                         text = { Text("所选文件和文件夹将从网盘删除。请确认选择内容。") },
@@ -732,25 +818,27 @@ private fun FilesScreen(
                 ) {
                     Text("全选")
                 }
-                IconButton(
-                    onClick = { selectionMenu = true },
-                    modifier = Modifier.semantics { contentDescription = "已选文件操作" },
-                ) {
-                    CloudIcon("more")
+                Box {
+                    IconButton(
+                        onClick = { selectionMenu = true },
+                        modifier = Modifier.semantics { contentDescription = "已选文件操作" },
+                    ) {
+                        CloudIcon("more")
+                    }
+                    FileActionsMenu(
+                        model.selection(),
+                        selectionMenu,
+                        { selectionMenu = false },
+                        action = { name ->
+                            selectionMenu = false
+                            action(name, model.selection())
+                        },
+                        select = { selectionMenu = false },
+                    )
                 }
             }
         }
-        if (selectionMenu && model.selected.isNotEmpty())
-            FileActionsSheet(
-                model,
-                model.selection(),
-                { selectionMenu = false },
-                action = { name ->
-                    selectionMenu = false
-                    action(name, model.selection())
-                },
-                select = { selectionMenu = false },
-            )
+
         val files = model.sortedFiles(false)
         val listState = model.listState(false)
         if (files.isEmpty() && (model.busy || model.listingLoading))
@@ -837,13 +925,12 @@ private fun SearchPanel(model: CloudModel, close: () -> Unit) {
             ) {
                 CloudIcon("back")
             }
-            OutlinedTextField(
+            CloudTextField(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
                 placeholder = { Text("搜索整个网盘的文件名") },
                 modifier = Modifier.weight(1f).focusRequester(focus),
-                shape = RoundedCornerShape(18.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions =
                     KeyboardActions(
@@ -1043,7 +1130,7 @@ private fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
             }
     }
     remove?.let { t ->
-        AlertDialog(
+        CloudDialog(
             onDismissRequest = { remove = null },
             title = { Text("移除传输记录？") },
             text = {
@@ -1070,23 +1157,49 @@ private fun SettingsScreen(
     login: () -> Unit,
     cookie: () -> Unit,
     chooseDownloadFolder: () -> Unit,
-    openAccounts: () -> Unit,
+    addAccount: (CloudProvider) -> Unit,
 ) {
+    var accounts by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
-    var cacheLimit by remember { mutableStateOf(false) }
-    var hdrDialog by remember { mutableStateOf(false) }
     var cloudFolder by remember { mutableStateOf(false) }
-    var themeDialog by remember { mutableStateOf(false) }
+    val owner = model.app.session.accountId()
+    var filterExpanded by rememberSaveable(owner) { mutableStateOf(false) }
+    BackHandler(filterExpanded) { filterExpanded = false }
     LaunchedEffect(Unit) { model.readCacheUsage() }
     LazyColumn(
         Modifier.fillMaxSize().widthIn(max = 900.dp),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item { AccountCard(model, openAccounts) }
+        item {
+            Box {
+                AccountCard(model) { accounts = true }
+                AccountSwitchMenu(
+                    model,
+                    accounts,
+                    { accounts = false },
+                    add = { provider ->
+                        accounts = false
+                        addAccount(provider)
+                    },
+                    select = { id ->
+                        accounts = false
+                        model.switchProfile(id)
+                    },
+                )
+            }
+        }
         item {
             SettingsCard("外观") {
-                SettingAction("主题模式", model.app.themeMode.label, { themeDialog = true })
+                SettingChoice(
+                    "主题模式",
+                    model.app.themeMode.label,
+                    ThemeMode.entries,
+                    model.app.themeMode,
+                    { it.label },
+                ) {
+                    model.app.setTheme(it)
+                }
             }
         }
         item {
@@ -1096,57 +1209,106 @@ private fun SettingsScreen(
                     SettingAction("账号密码登录", "百度官方页面处理密码和安全验证", login)
                     SettingAction("CK / Cookie 登录", "备用登录方式", cookie)
                 }
-                if (model.account != null)
-                    SettingAction("刷新账号信息", "会员状态和空间使用情况", { model.verify() })
+                if (model.hasSession) SettingAction("刷新账号信息", "会员状态和空间使用情况", { model.verify() })
             }
         }
-        if (model.is115)
+        if (model.is115 && model.hasSession && owner.isNotBlank())
             item {
-                val default = model.app.cloudDownloadDefaults.get(model.app.session.accountId())
+                val default = model.app.cloudDownloadDefaults.get(owner)
+                val filter = model.app.cloudDownloadDefaults.filter(owner)
                 SettingsCard("云下载") {
                     SettingAction(
                         "默认云下载目录",
                         default?.label ?: "未设置（使用当前目录或根目录）",
-                        {
-                            if (model.account != null && model.hasSession) cloudFolder = true
-                            else model.error = "请先登录 115 后选择默认云下载目录"
-                        },
+                        { cloudFolder = true },
                     )
-                    SettingText("外部磁力链接", "独立窗口添加下载，关闭后返回原应用")
+                    SettingAction(
+                        "磁力文件过滤",
+                        if (filterExpanded) "收起过滤设置"
+                        else if (filter.enabled) "已启用 · 点击编辑规则" else "未启用 · 点击设置规则",
+                        { filterExpanded = !filterExpanded },
+                    )
+                    if (filterExpanded) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            CloudFilterSettings(model) {
+                                filterExpanded = false
+                                model.message = "过滤设置已保存"
+                            }
+                        }
+                    }
                 }
             }
         item {
             SettingsCard("播放") {
                 Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
+                    Modifier.fillMaxWidth()
+                        .toggleable(
+                            value = model.autoBackground,
+                            role = Role.Switch,
+                            onValueChange = model::updateAutoBackground,
+                        )
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("默认后台播放")
                         Text("仅音频模式会自动开启后台播放", fontSize = 12.sp, color = CloudMuted)
                     }
-                    Switch(model.autoBackground, { model.updateAutoBackground(it) })
+                    Switch(model.autoBackground, onCheckedChange = null)
                 }
-                SettingText("默认播放器", "ExoPlayer · MediaCodec 解码")
                 if (model.is115)
-                    SettingAction("HDR / 杜比视界", model.hdrMode.label, { hdrDialog = true })
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(
+                                value = model.app.playbackHistory.sync115,
+                                role = Role.Switch,
+                                onValueChange = model.app.playbackHistory::updateSync115,
+                            )
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("与 115 同步播放进度")
+                            Text("同一账号多端续播；同步失败时保留本机记录", fontSize = 12.sp, color = CloudMuted)
+                        }
+                        Switch(model.app.playbackHistory.sync115, onCheckedChange = null)
+                    }
+                if (model.is115)
+                    SettingChoice(
+                        "HDR / 杜比视界",
+                        model.hdrMode.label,
+                        dev.jianpan.playback.HdrMode.entries,
+                        model.hdrMode,
+                        { it.label },
+                        "系统 SDR 映射需要 Android 12 及设备支持。切换会结束当前播放，重新打开视频生效。",
+                    ) {
+                        model.updateHdrMode(it)
+                    }
             }
         }
         item {
             SettingsCard("缓存") {
-                SettingAction("缓存大小上限", "${model.app.cacheLimitMb} MB", { cacheLimit = true })
+                SettingChoice(
+                    "缓存大小上限",
+                    "${model.app.cacheLimitMb} MB",
+                    listOf(64, 128, 256, 512, 1024),
+                    model.app.cacheLimitMb,
+                    { "$it MB" },
+                ) {
+                    model.changeCacheLimit(it)
+                }
                 SettingAction(
                     "清理缓存",
                     "已用 ${bytes(model.cacheBytes)} · 缩略图、目录与文本预览",
                     { model.clearCache() },
                 )
-                SettingText("缓存范围", "下载文件和登录信息单独保存；清理缓存后继续保留")
             }
         }
         item {
-            SettingsCard("存储与隐私") {
+            SettingsCard("存储与历史") {
                 SettingAction("下载位置", model.downloadFolderName, chooseDownloadFolder)
-                SettingText("登录状态", "使用 Android Keystore 加密保存在本机")
                 val context = LocalContext.current
                 if (!model.is115)
                     SettingAction(
@@ -1175,50 +1337,13 @@ private fun SettingsScreen(
                 )
             }
         }
-        item {
-            SettingsCard("关于") {
-                SettingText(
-                    "简盘融合版",
-                    "${BuildConfig.VERSION_NAME} · 百度网盘 / 115 网盘",
-                )
-                SettingText("播放手势", "长按倍速，左右滑动调整；左侧亮度，右侧音量")
-            }
-        }
-        if (model.account != null)
+        if (model.hasSession)
             item {
                 OutlinedButton(onClick = { logout = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("退出登录", color = CloudRed)
                 }
             }
     }
-    if (themeDialog)
-        AlertDialog(
-            onDismissRequest = { themeDialog = false },
-            title = { Text("主题模式") },
-            text = {
-                Column {
-                    ThemeMode.entries.forEach { mode ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .selectable(
-                                    selected = model.app.themeMode == mode,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        model.app.setTheme(mode)
-                                        themeDialog = false
-                                    },
-                                )
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = model.app.themeMode == mode, onClick = null)
-                            Text(mode.label, Modifier.padding(start = 12.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { themeDialog = false }) { Text("关闭") } },
-        )
     if (cloudFolder) {
         val owner = model.app.session.accountId()
         val default = model.app.cloudDownloadDefaults.get(owner)
@@ -1233,54 +1358,8 @@ private fun SettingsScreen(
             model.message = "默认云下载目录已保存"
         }
     }
-    if (hdrDialog)
-        AlertDialog(
-            onDismissRequest = { hdrDialog = false },
-            title = { Text("HDR / 杜比视界") },
-            text = {
-                Column {
-                    Text(
-                        "原生模式保留片源色彩。系统 SDR 映射需要 Android 12 及设备解码器支持；切换后会结束当前播放，重新打开视频生效。",
-                        fontSize = 13.sp,
-                    )
-                    dev.jianpan.playback.HdrMode.entries.forEach { mode ->
-                        TextButton(
-                            onClick = {
-                                model.updateHdrMode(mode)
-                                hdrDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(mode.label + if (model.hdrMode == mode) " ✓" else "")
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { hdrDialog = false }) { Text("关闭") } },
-        )
-    if (cacheLimit)
-        AlertDialog(
-            onDismissRequest = { cacheLimit = false },
-            title = { Text("缓存大小上限") },
-            text = {
-                Column {
-                    listOf(64, 128, 256, 512, 1024).forEach { mb ->
-                        TextButton(
-                            onClick = {
-                                cacheLimit = false
-                                model.changeCacheLimit(mb)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("$mb MB" + if (model.app.cacheLimitMb == mb) " ✓" else "")
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { cacheLimit = false }) { Text("关闭") } },
-        )
     if (logout)
-        AlertDialog(
+        CloudDialog(
             onDismissRequest = { logout = false },
             title = { Text("退出当前账号？") },
             text = { Text("传输将暂停，登录状态会从本机清除。") },
@@ -1416,10 +1495,27 @@ private fun SettingAction(title: String, subtitle: String, onClick: () -> Unit) 
 }
 
 @Composable
-private fun SettingText(title: String, value: String) {
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text(title)
-        Text(value, fontSize = 12.sp, color = CloudMuted, modifier = Modifier.padding(top = 3.dp))
+private fun <T> SettingChoice(
+    title: String,
+    subtitle: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    note: String = "",
+    choose: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        SettingAction(title, subtitle) { expanded = true }
+        CloudDropdownMenu(expanded, { expanded = false }) {
+            options.forEach { option ->
+                CloudMenuChoice(label(option), option == selected) {
+                    expanded = false
+                    choose(option)
+                }
+            }
+            if (note.isNotBlank()) CloudMenuNote(note)
+        }
     }
 }
 
@@ -1494,28 +1590,29 @@ private fun FileItem(
                     color = CloudMuted,
                 )
             }
-            IconButton(
-                onClick = { menu = true },
-                modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
-            ) {
-                CloudIcon("more", CloudMuted)
+            Box {
+                IconButton(
+                    onClick = { menu = true },
+                    modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
+                ) {
+                    CloudIcon("more", CloudMuted)
+                }
+                FileActionsMenu(
+                    listOf(node),
+                    menu,
+                    { menu = false },
+                    action = { name ->
+                        menu = false
+                        if (name == "play") model.play(node) else action(name)
+                    },
+                    select = {
+                        menu = false
+                        select()
+                    },
+                )
             }
         }
     }
-    if (menu)
-        FileActionsSheet(
-            model,
-            listOf(node),
-            { menu = false },
-            action = { name ->
-                menu = false
-                if (name == "play") model.play(node) else action(name)
-            },
-            select = {
-                menu = false
-                select()
-            },
-        )
 }
 
 @Composable
@@ -1563,6 +1660,24 @@ fun CloudIcon(
                 circle(19f, 19f, 2.5f)
                 path(7f, 11f, 17f, 6f)
                 path(7f, 13f, 17f, 18f)
+            }
+            "chevron" -> {
+                path(9f, 5f, 16f, 12f, 9f, 19f)
+            }
+            "refresh" -> {
+                drawArc(
+                    color,
+                    35f,
+                    290f,
+                    false,
+                    topLeft = Offset(4 * unit, 4 * unit),
+                    size = androidx.compose.ui.geometry.Size(16 * unit, 16 * unit),
+                    style = stroke,
+                )
+                path(16f, 3f, 20f, 7f, 15f, 7f)
+            }
+            "filter" -> {
+                path(3f, 4f, 21f, 4f, 14f, 12f, 14f, 19f, 10f, 21f, 10f, 12f, 3f, 4f)
             }
             "back" -> {
                 path(15f, 4f, 7f, 12f, 15f, 20f)
@@ -1695,7 +1810,7 @@ fun CookieDialog(
     connect: (String) -> Unit,
 ) {
     var value by remember { mutableStateOf("") }
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = close,
         title = {
             Text(if (provider == CloudProvider.CLOUD115) "使用 CK 登录 115" else "使用 CK / Cookie 登录")
@@ -1703,7 +1818,7 @@ fun CookieDialog(
         properties =
             DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     if (provider == CloudProvider.CLOUD115)
                         "粘贴完整 115 Cookie，需包含 UID、CID、SEID，可包含 KID。仅使用本机加密保存的会话。"
@@ -1711,7 +1826,7 @@ fun CookieDialog(
                     fontSize = 13.sp,
                     color = CloudMuted,
                 )
-                OutlinedTextField(
+                CloudTextField(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text("Cookie") },
@@ -1723,7 +1838,9 @@ fun CookieDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { connect(value) }) { Text("连接") } },
+        confirmButton = {
+            TextButton(enabled = value.isNotBlank(), onClick = { connect(value) }) { Text("连接") }
+        },
         dismissButton = { TextButton(onClick = close) { Text("取消") } },
     )
 }
@@ -1736,20 +1853,26 @@ private fun InputDialog(
     close: () -> Unit,
     done: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf(initial) }
-    AlertDialog(
+    var value by rememberSaveable { mutableStateOf(initial) }
+    val nameError = remember(value) { runCatching { validName(value) }.exceptionOrNull()?.message }
+    CloudDialog(
         onDismissRequest = close,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
+            CloudTextField(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
                 label = { Text(label) },
+                isError = value.isNotBlank() && nameError != null,
+                supportingText =
+                    if (value.isNotBlank() && nameError != null) ({ Text(nameError) }) else null,
                 modifier = Modifier.fillMaxWidth(),
             )
         },
-        confirmButton = { TextButton(onClick = { done(value) }) { Text("确定") } },
+        confirmButton = {
+            TextButton(enabled = nameError == null, onClick = { done(value.trim()) }) { Text("确定") }
+        },
         dismissButton = { TextButton(onClick = close) { Text("取消") } },
     )
 }
@@ -1769,8 +1892,10 @@ fun DestinationDialog(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var loadedPath by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(path) {
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(path, retry) {
         loading = true
+        loadedPath = null
         error = ""
         folders = emptyList()
         try {
@@ -1779,7 +1904,6 @@ fun DestinationDialog(
             check(owner == model.app.session.accountId()) { "账号已变化，请重新选择目录" }
             folders = result
             loadedPath = path
-            input = path
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1788,22 +1912,27 @@ fun DestinationDialog(
             loading = false
         }
     }
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = close,
         title = { Text(title) },
         text = {
-            Column {
-                OutlinedTextField(
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CloudTextField(
                     value = input,
                     onValueChange = { input = it },
                     singleLine = true,
                     label = { Text(if (model.is115) "115 目录 ID 路径" else "网盘目录") },
+                    supportingText =
+                        if (input.trim() != path) ({ Text("点击“前往”加载输入的目录") }) else null,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
                         TextButton(
                             onClick = {
                                 runCatching { cloudPath(input) }
-                                    .onSuccess { path = it }
+                                    .onSuccess {
+                                        input = it
+                                        if (path == it) retry++ else path = it
+                                    }
                                     .onFailure { error = it.message.orEmpty() }
                             }
                         ) {
@@ -1812,17 +1941,43 @@ fun DestinationDialog(
                     },
                 )
                 Row {
-                    TextButton(onClick = { path = "/" }) { Text("根目录") }
+                    TextButton(
+                        onClick = {
+                            path = "/"
+                            input = path
+                        }
+                    ) {
+                        Text("根目录")
+                    }
                     if (path != "/")
-                        TextButton(onClick = { path = parentPath(path) }) { Text("上级目录") }
+                        TextButton(
+                            onClick = {
+                                path = parentPath(path)
+                                input = path
+                            }
+                        ) {
+                            Text("上级目录")
+                        }
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (error.isNotBlank()) Text(error, color = CloudRed, fontSize = 12.sp)
+                if (error.isNotBlank()) {
+                    Text(error, color = CloudRed, fontSize = 12.sp)
+                    TextButton(onClick = { retry++ }, enabled = !loading) { Text("重试加载目录") }
+                }
+                if (!loading && error.isBlank() && folders.isEmpty())
+                    Text(
+                        "此目录没有子文件夹，可直接选择。",
+                        color = CloudMuted,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
                 LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     items(folders, key = { it.path }) { n ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable { path = n.path }
+                                .clickable {
+                                    path = n.path
+                                    input = path
+                                }
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1846,7 +2001,7 @@ fun DestinationDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !loading && error.isBlank() && loadedPath == path,
+                enabled = !loading && error.isBlank() && loadedPath == path && input.trim() == path,
                 modifier = Modifier.semantics { contentDescription = "确认选择目录" },
                 onClick = {
                     if (owner.isNotBlank() && owner == model.app.session.accountId()) done(path)
@@ -1869,19 +2024,19 @@ private fun OpenShareDialog(
 ) {
     var value by remember { mutableStateOf(initial) }
     var pwd by remember { mutableStateOf("") }
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = close,
         title = { Text(if (model.is115) "打开 115 分享" else "打开百度网盘分享") },
         text = {
-            Column {
-                OutlinedTextField(
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CloudTextField(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text("分享链接") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                 )
-                OutlinedTextField(
+                CloudTextField(
                     value = pwd,
                     onValueChange = { pwd = it.take(4) },
                     label = { Text("提取码（可留空）") },
@@ -1899,10 +2054,11 @@ private fun OpenShareDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = value.isNotBlank() && !model.busy,
                 onClick = {
                     close()
                     model.openShare(value, pwd)
-                }
+                },
             ) {
                 Text("打开并读取")
             }
@@ -1926,13 +2082,13 @@ private fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () ->
     var days by remember { mutableIntStateOf(7) }
     var result by remember { mutableStateOf("") }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = close,
         title = { Text("创建分享") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("已选 ${nodes.size} 个项目")
-                OutlinedTextField(
+                CloudTextField(
                     value = pwd,
                     onValueChange = { pwd = it.take(4) },
                     singleLine = true,
@@ -1945,18 +2101,17 @@ private fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () ->
                     color = CloudMuted,
                     modifier = Modifier.padding(top = 10.dp),
                 )
-                Row {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1 to "1天", 7 to "7天", 30 to "30天", 0 to "永久").forEach { (d, s) ->
                         FilterChip(
                             selected = days == d,
                             onClick = { days = d },
                             label = { Text(s) },
-                            modifier = Modifier.padding(end = 4.dp),
                         )
                     }
                 }
                 if (result.isNotBlank())
-                    OutlinedTextField(
+                    CloudTextField(
                         value = result,
                         onValueChange = {},
                         readOnly = true,
@@ -1968,11 +2123,12 @@ private fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () ->
         confirmButton = {
             if (result.isBlank())
                 TextButton(
+                    enabled = !model.busy,
                     onClick = {
                         model.share(nodes, pwd.ifBlank { PanApi.randomSharePassword() }, days) {
                             result = it
                         }
-                    }
+                    },
                 ) {
                     Text("生成分享")
                 }
@@ -1992,7 +2148,7 @@ private fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () ->
 
 @Composable
 private fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) {
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = close,
         title = { Text("文件信息") },
         text = {
@@ -2073,11 +2229,11 @@ private fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
 private fun ShareBrowserDialog(model: CloudModel) {
     val share = model.shareListing ?: return
     var destination by remember { mutableStateOf(model.path) }
-    AlertDialog(
+    CloudDialog(
         onDismissRequest = { model.shareListing = null },
         title = { Text("分享资源") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     share.link.url,
                     maxLines = 1,
@@ -2133,7 +2289,7 @@ private fun ShareBrowserDialog(model: CloudModel) {
                         }
                     }
                 }
-                OutlinedTextField(
+                CloudTextField(
                     value = destination,
                     onValueChange = { destination = it },
                     singleLine = true,
@@ -2142,7 +2298,15 @@ private fun ShareBrowserDialog(model: CloudModel) {
                 )
             }
         },
-        confirmButton = { Button(onClick = { model.saveShare(destination) }) { Text("保存已选") } },
+        confirmButton = {
+            Button(
+                enabled =
+                    !model.busy && model.shareSelected.isNotEmpty() && destination.isNotBlank(),
+                onClick = { model.saveShare(destination) },
+            ) {
+                Text("保存已选")
+            }
+        },
         dismissButton = { TextButton(onClick = { model.shareListing = null }) { Text("关闭") } },
     )
 }
@@ -2172,11 +2336,23 @@ private fun SearchScreen(
                     ) {
                         Text("全选")
                     }
-                    IconButton(
-                        onClick = { selectionMenu = true },
-                        modifier = Modifier.semantics { contentDescription = "已选文件操作" },
-                    ) {
-                        CloudIcon("more")
+                    Box {
+                        IconButton(
+                            onClick = { selectionMenu = true },
+                            modifier = Modifier.semantics { contentDescription = "已选文件操作" },
+                        ) {
+                            CloudIcon("more")
+                        }
+                        FileActionsMenu(
+                            model.selection(),
+                            selectionMenu,
+                            { selectionMenu = false },
+                            action = { name ->
+                                selectionMenu = false
+                                action(name, model.selection())
+                            },
+                            select = { selectionMenu = false },
+                        )
                     }
                 }
             if (model.searchLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -2205,17 +2381,6 @@ private fun SearchScreen(
                 }
         }
     }
-    if (selectionMenu && model.selected.isNotEmpty())
-        FileActionsSheet(
-            model,
-            model.selection(),
-            { selectionMenu = false },
-            action = { name ->
-                selectionMenu = false
-                action(name, model.selection())
-            },
-            select = { selectionMenu = false },
-        )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2263,148 +2428,54 @@ private fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, star
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FileActionsSheet(
-    model: CloudModel,
+private fun FileActionsMenu(
     nodes: List<Node>,
+    expanded: Boolean,
     close: () -> Unit,
     action: (String) -> Unit,
     select: () -> Unit,
 ) {
     val single = nodes.singleOrNull()
-    ModalBottomSheet(
-        onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = CloudBg,
-        sheetMaxWidth = 640.dp,
-    ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color =
-                        if (single?.directory == true) MaterialTheme.colorScheme.tertiaryContainer
-                        else MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-                        CloudIcon(
-                            if (single?.directory == true) "folder"
-                            else if (single?.video == true) "video"
-                            else if (single?.audio == true) "audio"
-                            else if (single?.image == true) "image" else "file",
-                            if (single?.directory == true) Color(0xFFD99400) else CloudBlue,
-                            28.dp,
-                        )
-                        if (single != null && single.thumbnail.isNotBlank())
-                            AsyncImage(
-                                model = remember(single) { model.app.imageRequest(single) },
-                                imageLoader = model.app.imageLoader,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                    }
-                }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+    CloudDropdownMenu(expanded && nodes.isNotEmpty(), close) {
+        Text(
+            single?.name ?: "已选 ${nodes.size} 项",
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        val operations =
+            buildList<Triple<String, String, String>> {
+                add(Triple("download", "download", "下载"))
+                add(Triple("share", "share", "分享"))
+                if (single != null && (single.video || single.audio))
+                    add(Triple("play", "video", "播放"))
+                if (single?.text == true) add(Triple("preview", "file", "预览文本"))
+                if (single?.video == true) add(Triple("compatible", "video", "兼容播放"))
+                if (single != null) add(Triple("rename", "rename", "重命名"))
+                add(Triple("move", "move", "移动"))
+                add(Triple("copy", "copy", "复制"))
+                if (single != null) add(Triple("info", "info", "详细信息"))
+                add(Triple("select", "check", "多选"))
+                add(Triple("delete", "delete", "删除"))
+            }
+        operations.forEach { (id, icon, label) ->
+            if (id == "delete") HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(
+                text = {
                     Text(
-                        single?.name ?: ("已选 " + nodes.size + " 个项目"),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        label,
+                        color =
+                            if (id == "delete") CloudRed else MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(
-                        if (single?.directory == true) "文件夹"
-                        else if (single != null) bytes(single.size) else "批量管理",
-                        color = CloudMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 5.dp),
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = { action("download") },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(15.dp),
-                ) {
-                    CloudIcon("download", MaterialTheme.colorScheme.onPrimary, 20.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("下载")
-                }
-                FilledTonalButton(
-                    onClick = { action("share") },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    colors =
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = CloudBlue,
-                        ),
-                ) {
-                    CloudIcon("share", CloudBlue, 20.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("分享")
-                }
-            }
-            val operations =
-                buildList<Triple<String, String, String>> {
-                    if (single != null && (single.video || single.audio))
-                        add(Triple("play", "video", "播放"))
-                    if (single?.text == true) add(Triple("preview", "file", "预览文本"))
-                    if (single?.video == true) add(Triple("compatible", "video", "兼容播放"))
-                    if (single != null) add(Triple("rename", "rename", "重命名"))
-                    add(Triple("move", "move", "移动"))
-                    add(Triple("copy", "copy", "复制"))
-                    add(Triple("delete", "delete", "删除"))
-                    if (single != null) add(Triple("info", "info", "详细信息"))
-                    add(Triple("select", "check", "多选"))
-                }
-            operations.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-                    row.forEach { (id, icon, label) ->
-                        Column(
-                            Modifier.weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { if (id == "select") select() else action(id) }
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            CloudIcon(
-                                icon,
-                                if (id == "delete") CloudRed
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                25.dp,
-                            )
-                            Text(
-                                label,
-                                fontSize = 12.sp,
-                                color =
-                                    if (id == "delete") CloudRed
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 9.dp),
-                            )
-                        }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-            TextButton(
-                onClick = close,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text("取消", color = CloudMuted)
-            }
+                },
+                leadingIcon = {
+                    CloudIcon(icon, if (id == "delete") CloudRed else CloudMuted, 20.dp)
+                },
+                onClick = { if (id == "select") select() else action(id) },
+            )
         }
     }
 }

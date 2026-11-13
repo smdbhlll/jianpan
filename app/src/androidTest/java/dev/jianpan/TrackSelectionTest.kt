@@ -99,6 +99,21 @@ class TrackSelectionTest {
                         )
                         c.seekTo(5000)
                     }
+                    scenario.onActivity {
+                        it.findViewById<PlayerView>(R.id.cloud_player).apply {
+                            controllerShowTimeoutMs = 0
+                            showController()
+                        }
+                        it.findViewById<android.view.View>(R.id.player_speed).performClick()
+                    }
+                    (device.wait(Until.findObject(By.text("1.5×")), 5000)
+                            ?: error("Missing speed menu"))
+                        .click()
+                    eventually("Playback speed must change") {
+                        kotlin.math.abs(c.playbackParameters.speed - 1.5f) < .01f
+                    }
+                    assertTrue(device.wait(Until.gone(By.text("播放速度")), 5000))
+                    ins.runOnMainSync { c.setPlaybackSpeed(1f) }
                     fun menu(subtitles: Boolean = false) {
                         scenario.onActivity {
                             it.findViewById<PlayerView>(R.id.cloud_player).apply {
@@ -108,10 +123,9 @@ class TrackSelectionTest {
                             it.findViewById<android.view.View>(R.id.player_tracks).performClick()
                         }
                         assertTrue(device.wait(Until.hasObject(By.text("音轨与字幕")), 5000))
-                        if (subtitles)
-                            (device.wait(Until.findObject(By.text("字幕")), 5000)
-                                    ?: error("Missing subtitle tab"))
-                                .click()
+                        (device.wait(Until.findObject(By.text(if (subtitles) "字幕" else "音轨")), 5000)
+                                ?: error("Missing track submenu"))
+                            .click()
                     }
                     fun choose(prefix: String) {
                         repeat(3) {
@@ -129,8 +143,8 @@ class TrackSelectionTest {
                                 ?: error("Missing $prefix"))
                             .click()
                         assertTrue(
-                            "Track sheet must close after selection",
-                            device.wait(Until.gone(By.text("音轨与字幕")), 5000),
+                            "Track menu must close after selection",
+                            device.wait(Until.gone(By.desc("返回上级菜单")), 5000),
                         )
                     }
                     fun selected(type: Int, language: String) =
@@ -168,6 +182,29 @@ class TrackSelectionTest {
                                 it.text.toString().contains("Subtitle EN sample")
                             }
                     }
+                    scenario.onActivity { activity ->
+                        val subtitle =
+                            activity.findViewById<PlayerView>(R.id.cloud_player).subtitleView!!
+                        val style =
+                            subtitle.javaClass
+                                .getDeclaredField("style")
+                                .apply { isAccessible = true }
+                                .get(subtitle) as androidx.media3.ui.CaptionStyleCompat
+                        assertEquals(android.graphics.Color.TRANSPARENT, style.backgroundColor)
+                        assertEquals(android.graphics.Color.TRANSPARENT, style.windowColor)
+                        assertEquals(android.graphics.Color.WHITE, style.foregroundColor)
+                        assertEquals(
+                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            style.edgeType,
+                        )
+                        assertEquals(
+                            false,
+                            subtitle.javaClass
+                                .getDeclaredField("applyEmbeddedStyles")
+                                .apply { isAccessible = true }
+                                .get(subtitle),
+                        )
+                    }
                     menu(true)
                     choose("字幕 2")
                     eventually("Chinese subtitles must replace English cues") {
@@ -176,6 +213,10 @@ class TrackSelectionTest {
                                 it.text.toString().contains("Subtitle EN sample")
                             }
                     }
+                    scenario.onActivity {
+                        it.findViewById<PlayerView>(R.id.cloud_player).hideController()
+                    }
+                    assertTrue(device.wait(Until.gone(By.text("字幕设置已更新")), 3000))
                     device.executeShellCommand(
                         "screencap -p /data/local/tmp/jianpan-multi-subtitles.png"
                     )

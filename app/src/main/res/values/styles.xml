@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.CloudDrive" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item><item name="android:colorAccent">#4A67D6</item>
-        <item name="android:navigationBarColor">#F7F8FC</item><item name="android:statusBarColor">#F7F8FC</item>
+        <item name="android:fontFamily">sans</item><item name="android:colorAccent">#2563EB</item>
+        <item name="android:navigationBarColor">#F5F7FB</item><item name="android:statusBarColor">#F5F7FB</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
     <style name="Theme.CloudDrive.Dark" parent="android:style/Theme.Material.NoActionBar">

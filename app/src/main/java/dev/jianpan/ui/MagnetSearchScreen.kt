@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +17,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.jianpan.CloudDropdownMenu
+import dev.jianpan.CloudIcon
+import dev.jianpan.CloudMenuBack
+import dev.jianpan.CloudMenuChoice
+import dev.jianpan.CloudMenuLink
+import dev.jianpan.CloudTextField
 import dev.jianpan.core.*
 import kotlinx.coroutines.*
 
@@ -28,6 +33,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit, add: ()
     val keyboard = LocalSoftwareKeyboardController.current
     val snackbar = remember { SnackbarHostState() }
     var filters by remember { mutableStateOf(false) }
+    var filterPage by remember { mutableStateOf<String?>(null) }
     fun search(reset: Boolean) {
         keyboard?.hide()
         state.submit(reset)
@@ -61,18 +67,78 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit, add: ()
                         )
                     }
                 }
-                OutlinedTextField(
+                CloudTextField(
                     value = query,
                     onValueChange = { query = it.take(200) },
                     label = { Text("搜索关键词") },
+                    leadingIcon = {
+                        CloudIcon("search", MaterialTheme.colorScheme.onSurfaceVariant, 20.dp)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search(true) }),
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { filters = true }, modifier = Modifier.weight(1f)) {
-                        Text(if (filtersActive) "筛选与排序 · 已启用" else "筛选与排序")
+                    Box(Modifier.weight(1f)) {
+                        TextButton(
+                            onClick = {
+                                keyboard?.hide()
+                                filterPage = null
+                                filters = true
+                            }
+                        ) {
+                            Text(if (filtersActive) "筛选与排序 · 已启用" else "筛选与排序")
+                        }
+                        CloudDropdownMenu(
+                            expanded = filters,
+                            onDismissRequest = { filters = false },
+                            pageKey = filterPage,
+                        ) {
+                            if (filterPage != null)
+                                CloudMenuBack(filterPage!!) { filterPage = null }
+                            when (filterPage) {
+                                "排序" ->
+                                    MagnetFilterOptions(
+                                        MagnetSortMode.entries,
+                                        sortMode,
+                                        { it.label },
+                                    ) {
+                                        sortMode = it
+                                        filterPage = null
+                                    }
+                                "更新日期" ->
+                                    MagnetFilterOptions(
+                                        MagnetDateRange.entries,
+                                        dateRange,
+                                        { it.label },
+                                    ) {
+                                        dateRange = it
+                                        filterPage = null
+                                    }
+                                "文件大小" ->
+                                    MagnetFilterOptions(
+                                        MagnetSizeRange.entries,
+                                        sizeRange,
+                                        { it.label },
+                                    ) {
+                                        sizeRange = it
+                                        filterPage = null
+                                    }
+                                else -> {
+                                    CloudMenuLink("排序", sortMode.label) { filterPage = "排序" }
+                                    CloudMenuLink("更新日期", dateRange.label) { filterPage = "更新日期" }
+                                    CloudMenuLink("文件大小", sizeRange.label) { filterPage = "文件大小" }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("重置筛选") },
+                                        onClick = { resetFilters() },
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (busy)
                         TextButton(onClick = { state.cancel() }) {
@@ -145,60 +211,17 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit, add: ()
                 SnackbarHost(snackbar)
             }
         }
-        if (filters)
-            AlertDialog(
-                onDismissRequest = { filters = false },
-                title = { Text("筛选与排序") },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        MagnetFilterOptions("排序", MagnetSortMode.entries, sortMode, { it.label }) {
-                            sortMode = it
-                        }
-                        MagnetFilterOptions(
-                            "更新日期",
-                            MagnetDateRange.entries,
-                            dateRange,
-                            { it.label },
-                        ) {
-                            dateRange = it
-                        }
-                        MagnetFilterOptions(
-                            "文件大小",
-                            MagnetSizeRange.entries,
-                            sizeRange,
-                            { it.label },
-                        ) {
-                            sizeRange = it
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { filters = false }) { Text("完成") } },
-                dismissButton = { TextButton(onClick = { resetFilters() }) { Text("重置筛选") } },
-            )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> MagnetFilterOptions(
-    title: String,
     options: List<T>,
     selected: T,
     label: (T) -> String,
     choose: (T) -> Unit,
 ) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(top = 12.dp),
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { value ->
-            FilterChip(
-                selected == value,
-                onClick = { choose(value) },
-                label = { Text(label(value)) },
-            )
-        }
+    options.forEach { value ->
+        CloudMenuChoice(label(value), selected == value) { choose(value) }
     }
 }

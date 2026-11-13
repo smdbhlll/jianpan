@@ -149,7 +149,7 @@ class ExternalMagnetRoutingTest {
         ins.targetContext.startActivity(view(magnet).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         await("115 云下载")
         assertFalse(device.hasObject(By.text("磁力搜索")))
-        await("关闭").click()
+        await("取消").click()
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 10000))
         assertEquals("com.android.settings", device.currentPackageName)
         device.pressHome()

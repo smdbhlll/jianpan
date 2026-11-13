@@ -46,6 +46,15 @@ class Cloud115FlowTest {
                 error("未显示 $text: ${dump.readText()}")
             }
 
+    private fun eventually(label: String, condition: () -> Boolean) {
+        val until = System.currentTimeMillis() + 15000
+        while (System.currentTimeMillis() < until) {
+            if (condition()) return
+            Thread.sleep(80)
+        }
+        error(label)
+    }
+
     @Test
     fun ckOnlyUiAndEncryptedSessionStayOn115Domains() {
         app.ensureProvider(CloudProvider.CLOUD115)
@@ -615,13 +624,14 @@ class Cloud115FlowTest {
                 await("搜索").click()
                 await("Ubuntu Linux 测试镜像")
                 await("筛选与排序").click()
+                await("文件大小").click()
                 await("20 GB 及以上").click()
-                await("完成").click()
+                device.pressBack()
                 await("已加载结果中没有符合筛选条件的项目，可重置筛选或加载更多。")
                 assertFalse(device.hasObject(By.text("Ubuntu Linux 测试镜像")))
                 await("筛选与排序 · 已启用").click()
                 await("重置筛选").click()
-                await("完成").click()
+                device.pressBack()
                 await("Ubuntu Linux 测试镜像")
                 assertEquals(1, searchRequests.get())
                 await("传输").click()
@@ -641,10 +651,9 @@ class Cloud115FlowTest {
                         .text
                         .contains("0123456789abcdef0123456789abcdef01234567")
                 )
-                await("保存目录：/磁力下载")
-                await("提交任务").click()
-                await("115 已接收任务；任务完成后刷新目标目录查看文件")
-                assertEquals(1, cloudAdds.get())
+                assertTrue(device.wait(Until.hasObject(By.desc("保存目录：/磁力下载")), 10000))
+                await("确认下载").click()
+                eventually("First cloud task should be accepted") { cloudAdds.get() == 1 }
                 await("关闭").click()
                 val externalMagnet = "magnet:?xt=urn:btih:" + "b".repeat(40)
                 fun openExternal() {
@@ -661,10 +670,10 @@ class Cloud115FlowTest {
                     externalMagnet,
                     device.findObject(By.clazz("android.widget.EditText")).text,
                 )
-                await("保存目录：/磁力下载")
-                await("提交任务").click()
-                await("115 已接收任务；任务完成后刷新目标目录查看文件")
-                assertEquals(2, cloudAdds.get())
+                assertTrue(device.wait(Until.hasObject(By.desc("保存目录：/磁力下载")), 10000))
+                await("确认下载").click()
+                assertTrue(device.wait(Until.gone(By.text("115 云下载")), 5000))
+                eventually("External cloud task should be accepted") { cloudAdds.get() == 2 }
                 openExternal()
                 assertTrue(
                     device.wait(
@@ -677,7 +686,7 @@ class Cloud115FlowTest {
                     2,
                     cloudAdds.get(),
                 )
-                await("关闭").click()
+                await("取消").click()
                 await("设置").click()
                 await("CK 登录 / 更换账号")
                 assertFalse(device.hasObject(By.text("账号密码登录")))
@@ -735,27 +744,37 @@ class Cloud115FlowTest {
             val savedOwner = app.session.accountId()
             ActivityScenario.launch<CloudDownloadActivity>(externalIntent).use { scenario ->
                 await("115 云下载")
-                await("提交任务").click()
-                assertTrue(device.wait(Until.hasObject(By.textContains("播放会话可能仍有效")), 15000))
-                assertEquals(
-                    incomingMagnet,
-                    device.findObject(By.clazz("android.widget.EditText")).text,
-                )
+                await("确认下载").click()
+                assertTrue(device.wait(Until.gone(By.text("115 云下载")), 5000))
+                eventually("Rejected submission must be retained") {
+                    app.cloudSubmissions.state.value.any {
+                        it.owner == savedOwner &&
+                            it.magnet == incomingMagnet &&
+                            it.status == CLOUD_REVIEW
+                    }
+                }
                 assertTrue(app.session.loggedIn())
                 assertEquals(savedOwner, app.session.accountId())
                 assertEquals(1, cloudRejections.get())
                 assertEquals(3, cloudAdds.get())
-                scenario.recreate()
-                await("115 云下载")
-                assertEquals(
-                    incomingMagnet,
-                    device.findObject(By.clazz("android.widget.EditText")).text,
-                )
-                assertEquals(1, cloudRejections.get())
-                await("刷新云下载任务").click()
-                await("测试云下载任务")
-                assertEquals(1, cloudRejections.get())
             }
+            ActivityScenario.launch<CloudDownloadActivity>(
+                    Intent(app, CloudDownloadActivity::class.java).putExtra("showTasks", true)
+                )
+                .use {
+                    await("115 云下载")
+                    val list =
+                        device.findObjects(By.scrollable(true)).maxBy { it.visibleBounds.height() }
+                    repeat(8) {
+                        if (!device.hasObject(By.text("刷新云下载任务"))) list.scroll(Direction.DOWN, .5f)
+                    }
+                    await("刷新云下载任务").click()
+                    repeat(5) {
+                        if (!device.hasObject(By.text("测试云下载任务"))) list.scroll(Direction.DOWN, .5f)
+                    }
+                    await("测试云下载任务")
+                    assertEquals(1, cloudRejections.get())
+                }
             assertTrue(
                 "Media should carry the authorized 115 session",
                 authenticatedMediaRequests.get() >= 2,

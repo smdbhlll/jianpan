@@ -13,6 +13,44 @@ import org.junit.Test
 
 class OriginalAccessTest {
     @Test
+    fun playbackReusesValidatedCdnAndAvoidsSecondRedirect() {
+        MockWebServer().use { server ->
+            val seen = java.util.concurrent.CopyOnWriteArrayList<RecordedRequest>()
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(r: RecordedRequest): MockResponse {
+                        seen.add(r)
+                        return if (r.path == "/original")
+                            MockResponse().setResponseCode(302).setHeader("Location", "/cdn")
+                        else
+                            MockResponse()
+                                .setHeader("Content-Type", "video/mp4")
+                                .setBody("media-payload")
+                    }
+                }
+            val http = OkHttpClient()
+            val source =
+                MediaSource(
+                    server.url("/original").toString(),
+                    userAgent = "accepted",
+                    referer = "https://pan.baidu.com/disk/main",
+                )
+            val accepted = OriginalAccess(http).prepare(source, reuseRedirect = true)
+            assertEquals(server.url("/cdn").toString(), accepted.url)
+            http.newCall(okhttp3.Request.Builder().mediaSource(accepted).build()).execute().use {
+                assertEquals("media-payload", it.body!!.string())
+            }
+            assertEquals(3, seen.size)
+            assertEquals(1, seen.count { it.path == "/original" })
+            assertEquals("bytes=0-4095", seen.first().getHeader("Range"))
+            seen.forEach {
+                assertEquals("accepted", it.getHeader("User-Agent"))
+                assertEquals(source.referer, it.getHeader("Referer"))
+            }
+        }
+    }
+
+    @Test
     fun originalProfileSurvivesProbeRedirectAndDownloadResume() {
         val server = MockWebServer()
         val headers = mutableListOf<RecordedRequest>()

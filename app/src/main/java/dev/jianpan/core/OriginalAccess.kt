@@ -48,6 +48,7 @@ class OriginalAccess(client: OkHttpClient) {
         source: MediaSource,
         expectedSize: Long = 0,
         mediaOnly: Boolean = true,
+        reuseRedirect: Boolean = false,
     ): MediaSource {
         require(source.mime != "application/x-mpegURL") { "转码播放列表不能作为原文件" }
         val profiles =
@@ -66,8 +67,10 @@ class OriginalAccess(client: OkHttpClient) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val candidate = source.copy(userAgent = ua)
             try {
-                probe(candidate, expectedSize, mediaOnly)
-                return candidate
+                val finalUrl = probe(candidate, expectedSize, mediaOnly)
+                return if (reuseRedirect && candidate.mediaAuth == null)
+                    candidate.copy(url = finalUrl)
+                else candidate
             } catch (e: HttpAccessException) {
                 failure = e
                 if (e.status !in setOf(401, 403)) break
@@ -78,18 +81,13 @@ class OriginalAccess(client: OkHttpClient) {
         throw failure
     }
 
-    private fun probe(source: MediaSource, expectedSize: Long, mediaOnly: Boolean) {
+    private fun probe(source: MediaSource, expectedSize: Long, mediaOnly: Boolean): String =
         client
-            .newCall(
-                Request.Builder()
-                    .mediaSource(source)
-                    .header("Range", "bytes=0-4095")
-                    .build()
-            )
+            .newCall(Request.Builder().mediaSource(source).header("Range", "bytes=0-4095").build())
             .execute()
             .use { r ->
                 if (!r.isSuccessful) throw HttpAccessException(r.code)
                 inspectOriginalResponse(r, expectedSize, mediaOnly)
+                r.request.url.toString()
             }
-    }
 }

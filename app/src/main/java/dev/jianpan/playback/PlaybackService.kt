@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -27,6 +28,7 @@ import dev.jianpan.core.PanApi
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var recorder: PlaybackRecorder? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -78,7 +80,14 @@ class PlaybackService : MediaSessionService() {
                 .setSeekBackIncrementMs(10_000)
                 .setSeekForwardIncrementMs(10_000)
                 .setMediaSourceFactory(factory)
+                .setLoadControl(
+                    DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(50_000, 120_000, 800, 3_000)
+                        .setBackBuffer(10_000, true)
+                        .build()
+                )
                 .build()
+        recorder = PlaybackRecorder(player, app.playbackHistory)
         player.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -155,6 +164,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        recorder?.close()
+        recorder = null
         session?.let {
             it.player.release()
             it.release()
@@ -171,6 +182,8 @@ class PlaybackService : MediaSessionService() {
             val appContext = context.applicationContext
             val stop = {
                 activeService?.let { service ->
+                    service.recorder?.close()
+                    service.recorder = null
                     service.session?.let { current ->
                         val player = current.player
                         player.playWhenReady = false

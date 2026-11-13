@@ -57,7 +57,17 @@ class PlaybackResolver(client: OkHttpClient) {
                     if (candidate.mime == "application/x-mpegURL") {
                         validate(candidate)
                         candidate
-                    } else OriginalAccess(probeClient).prepare(candidate)
+                    } else
+                        OriginalAccess(probeClient)
+                            .prepare(
+                                candidate,
+                                reuseRedirect =
+                                    routes[i] !in
+                                        setOf(
+                                            PlaybackRoute.OPEN115_ORIGINAL,
+                                            PlaybackRoute.OPEN115_HLS,
+                                        ),
+                            )
                 return PlaybackChoice(i, accepted, failures)
             } catch (e: InterruptedException) {
                 throw e
@@ -71,9 +81,7 @@ class PlaybackResolver(client: OkHttpClient) {
     }
 
     fun validate(source: MediaSource) {
-        val b =
-            Request.Builder()
-                .mediaSource(source)
+        val b = Request.Builder().mediaSource(source)
         if (source.mime != "application/x-mpegURL") b.header("Range", "bytes=0-4095")
         probeClient.newCall(b.build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")

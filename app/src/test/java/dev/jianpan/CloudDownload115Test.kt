@@ -22,6 +22,33 @@ class CloudDownload115Test {
     }
 
     @Test
+    fun selectedSubmissionUsesOriginalIndicesAndNeverFallsBackToWholeMagnet() {
+        MockWebServer().use { server ->
+            val wire = Cloud115WireFixture()
+            val api = api(server, wire)
+            server.enqueue(
+                MockResponse()
+                    .setBody(wire.encryptedResponse(JSONObject().put("state", true)).toString())
+            )
+            api.addSelectedMagnet(TorrentFixture.magnet, "/77", listOf(3, 0))
+            val payload = wire.decodeRequest(server.takeRequest().body.readUtf8())
+            assertEquals("add_task_bt", payload.getString("ac"))
+            assertEquals(TorrentFixture.hash, payload.getString("info_hash"))
+            assertEquals("0,3", payload.getString("wanted"))
+            assertEquals("77", payload.getString("wp_path_id"))
+            assertFalse(payload.has("url"))
+            assertThrows(IllegalArgumentException::class.java) {
+                api.addSelectedMagnet(magnet, "/", emptyList())
+            }
+            server.enqueue(MockResponse().setBody("{\"state\":false,\"errno\":911}"))
+            assertThrows(CloudDownloadException::class.java) {
+                api.addSelectedMagnet(magnet, "/", listOf(0))
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
     fun encryptedTaskResponsesAndPaginationAreActuallyDecoded() {
         MockWebServer().use { server ->
             val wire = Cloud115WireFixture()

@@ -55,7 +55,16 @@ class ReleaseSixTest {
         get() = UiDevice.getInstance(ins)
 
     private fun await(text: String) =
-        device.wait(Until.findObject(By.text(text)), 10000) ?: error("未显示：$text")
+        device.wait(Until.findObject(By.text(text)), 10000)
+            ?: run {
+                device.dumpWindowHierarchy(
+                    java.io.File(app.getExternalFilesDir(null), "release-six-failure.xml")
+                )
+                device.takeScreenshot(
+                    java.io.File(app.getExternalFilesDir(null), "release-six-failure.png")
+                )
+                error("未显示：$text")
+            }
 
     private fun desc(text: String) =
         device.wait(Until.findObject(By.desc(text)), 10000) ?: error("未显示：$text")
@@ -129,7 +138,7 @@ class ReleaseSixTest {
     }
 
     @Test
-    fun actionSheetSortDirectionsAndDedicatedSearchPreserveBrowser() {
+    fun actionMenuSortDirectionsAndDedicatedSearchPreserveBrowser() {
         val result = Node(99, "/别处/报告.txt", "报告.txt", false, 30)
         Fixture { r, _ ->
             if (r.requestUrl!!.encodedPath == "/api/search")
@@ -174,7 +183,7 @@ class ReleaseSixTest {
                     await("下载")
                     await("分享")
                     device.executeShellCommand("screencap -p /data/local/tmp/v06-file-sheet.png")
-                    await("取消").click()
+                    device.pressBack()
                     desc("更多操作").click()
                     await("排序方式 ↑").click()
                     await("按名称 ↑").click()
@@ -193,7 +202,7 @@ class ReleaseSixTest {
                     await("按大小").click()
                     await("按大小 ↓").click()
                     await("按大小 ↑")
-                    await("关闭").click()
+                    device.pressBack()
                     scenario.onActivity { a ->
                         ViewModelProvider(a)[CloudModel::class.java].listState()
                             .requestScrollToItem(25, 13)
@@ -218,7 +227,7 @@ class ReleaseSixTest {
                     await("已选 1 项")
                     desc("已选文件操作").click()
                     await("下载")
-                    await("取消").click()
+                    device.pressBack()
                     device.pressBack() // clear selection
                     desc("关闭搜索").click()
                     await("首页")
@@ -475,8 +484,8 @@ class ReleaseSixTest {
             when (r.requestUrl!!.encodedPath) {
                 "/api/filemetas" -> {
                     requested.countDown()
-                    check(gate.await(10, TimeUnit.SECONDS))
-                    json("""{"errno":0,"info":[{"dlink":"$base/video.mp4"}]}""")
+                    if (!gate.await(30, TimeUnit.SECONDS)) MockResponse().setResponseCode(504)
+                    else json("""{"errno":0,"info":[{"dlink":"$base/video.mp4"}]}""")
                 }
                 "/video.mp4" ->
                     MockResponse()
@@ -524,6 +533,7 @@ class ReleaseSixTest {
                                         it.requestUrl!!.encodedPath == "/video.mp4"
                                     },
                                 )
+                                gate.countDown()
                                 lateinit var future:
                                     com.google.common.util.concurrent.ListenableFuture<
                                         MediaController
@@ -543,7 +553,6 @@ class ReleaseSixTest {
                                             .buildAsync()
                                 }
                                 controller = future.get(10, TimeUnit.SECONDS)
-                                gate.countDown()
                                 eventually("应实际解码并按轨道方向旋转") {
                                     var good = false
                                     scenario.onActivity { a ->

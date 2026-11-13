@@ -21,6 +21,24 @@ class CloudDownloadDefaults(context: Context) {
             .getOrNull()
     }
 
+    fun filter(owner: String): MagnetFileFilter {
+        revision
+        if (owner.isBlank()) return MagnetFileFilter()
+        return runCatching {
+                MagnetFileFilter.from(JSONObject(prefs.getString("filter:$owner", "{}")!!))
+            }
+            .getOrDefault(MagnetFileFilter())
+    }
+
+    fun setFilter(owner: String, filter: MagnetFileFilter) {
+        require(owner.isNotBlank())
+        if (filter.enabled) filter.validate()
+        check(prefs.edit().putString("filter:$owner", filter.json().toString()).commit()) {
+            "过滤规则保存失败"
+        }
+        revision++
+    }
+
     fun set(owner: String, path: String, label: String) {
         require(owner.isNotBlank()) { "请先登录 115" }
         val valid = cloudPath(path)

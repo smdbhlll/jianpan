@@ -11,9 +11,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.jianpan.CloudApp
+import dev.jianpan.CloudDialog
 import dev.jianpan.CloudTheme
 import dev.jianpan.CookieDialog
 import dev.jianpan.MainActivity
+import dev.jianpan.ThemeMode
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.MagnetLink
 
@@ -37,11 +39,11 @@ class CloudDownloadActivity : ComponentActivity() {
             validationError = savedInstanceState.getString("validationError").orEmpty()
         }
         setContent {
-            CloudTheme {
+            CloudTheme(mode = ThemeMode.SYSTEM) {
                 BackHandler { finishAndRemoveTask() }
                 var login by rememberSaveable { mutableStateOf(false) }
                 if (validationError.isNotBlank()) {
-                    AlertDialog(
+                    CloudDialog(
                         onDismissRequest = { finishAndRemoveTask() },
                         title = { Text("磁力链接无效") },
                         text = { Text(validationError) },
@@ -51,7 +53,12 @@ class CloudDownloadActivity : ComponentActivity() {
                     )
                 } else
                     key(requestVersion) {
-                        CloudDownloadDialog(model, incoming, login = { login = true }) {
+                        CloudDownloadDialog(
+                            model,
+                            incoming,
+                            login = { login = true },
+                            external = true,
+                        ) {
                             finishAndRemoveTask()
                         }
                     }
@@ -61,7 +68,7 @@ class CloudDownloadActivity : ComponentActivity() {
                         model.loginCookie(cookie)
                     }
                 if (model.error.isNotBlank())
-                    AlertDialog(
+                    CloudDialog(
                         onDismissRequest = { model.error = "" },
                         title = { Text("操作提示") },
                         text = { Text(model.error) },
@@ -101,6 +108,12 @@ class CloudDownloadActivity : ComponentActivity() {
     }
 
     private fun accept(intent: Intent) {
+        if (intent.getBooleanExtra("showTasks", false)) {
+            incoming = ""
+            validationError = ""
+            requestVersion++
+            return
+        }
         val text =
             intent.dataString
                 ?: intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT)

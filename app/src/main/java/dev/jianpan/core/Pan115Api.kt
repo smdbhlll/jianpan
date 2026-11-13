@@ -51,6 +51,53 @@ class Pan115Api(
         if (path == "/") "/"
         else path.split('/').filter { it.isNotEmpty() }.joinToString("/", "/") { names[it] ?: it }
 
+    override fun playbackProgress(file: Node): RemotePlaybackProgress? {
+        if (!file.video || file.pickCode.isBlank()) return null
+        val response =
+            json(
+                endpoints.web + "/files/history",
+                mapOf("pick_code" to file.pickCode, "fetch" to "one", "category" to "1"),
+            )
+        if (response.opt("state")?.toString() !in listOf("true", "1"))
+            throw IOException("115 未确认播放进度读取结果")
+        val data = response.optJSONObject("data") ?: return null
+        if (data.optString("file_id").let { it.isNotBlank() && it != file.remoteId }) return null
+        val seconds = data.optString("time").toLongOrNull() ?: return null
+        if (seconds !in 0..31_536_000L) return null
+        // Refuse a response for a different file, even if the server returned success.
+        if (data.optString("pick_code").let { it.isNotBlank() && it != file.pickCode }) return null
+        val timestamp = data.optLong("update_time", data.optLong("add_time", 0))
+        return RemotePlaybackProgress(
+            seconds * 1000,
+            timestamp.coerceIn(0, Long.MAX_VALUE / 1000) * 1000,
+            data.optInt("watch_end", 0) == 1,
+        )
+    }
+
+    override fun savePlaybackProgress(
+        file: Node,
+        positionSeconds: Long,
+        completed: Boolean,
+    ): Boolean {
+        if (!file.video || file.pickCode.isBlank()) return false
+        require(positionSeconds in 0..31_536_000L)
+        val result =
+            json(
+                endpoints.web + "/files/history",
+                form =
+                    mapOf(
+                        "pick_code" to file.pickCode,
+                        "op" to "update",
+                        "category" to "1",
+                        "time" to positionSeconds.toString(),
+                        "watch_end" to if (completed) "1" else "0",
+                    ),
+            )
+        if (result.opt("state")?.toString() !in listOf("true", "1"))
+            throw IOException("115 未确认播放进度已保存")
+        return true
+    }
+
     fun json(
         url: String,
         query: Map<String, String> = emptyMap(),
@@ -405,9 +452,35 @@ class Pan115Api(
             throw CloudDownloadException("115 未明确确认接收云下载任务；请先刷新任务核对，避免重复提交")
     }
 
+    fun addSelectedMagnet(text: String, destination: String, indices: List<Int>) {
+        require(
+            indices.isNotEmpty() &&
+                indices.size <= 20000 &&
+                indices.distinct().size == indices.size &&
+                indices.all { it in 0 until 20000 }
+        ) {
+            "没有有效的待下载文件"
+        }
+        val result =
+            cloudRequest(
+                "add_task_bt",
+                mapOf(
+                    "info_hash" to magnetInfoHash(text),
+                    "wanted" to indices.sorted().joinToString(","),
+                    "wp_path_id" to directoryId(destination),
+                ),
+            )
+        val data = result.optJSONObject("data")
+        if (
+            result.opt("state")?.toString() !in listOf("true", "1") &&
+                data?.opt("state")?.toString() !in listOf("true", "1")
+        )
+            throw CloudDownloadException("115 未明确确认选文件任务；请先刷新任务核对，避免重复提交")
+    }
+
     /** SSP is an RSA-wrapped app protocol. Never send a plain web form to this endpoint. */
     private fun cloudRequest(action: String, arguments: Map<String, String>): JSONObject {
-        val submitting = action == "add_task_url"
+        val submitting = action in setOf("add_task_url", "add_task_bt")
         val operation = if (submitting) "提交云下载" else "读取云下载任务"
         val uncertain = if (submitting) "；任务结果未确认，请先刷新任务核对，避免重复提交" else ""
         val payload = JSONObject(arguments + mapOf("ac" to action, "app_ver" to CLOUD_VERSION))
