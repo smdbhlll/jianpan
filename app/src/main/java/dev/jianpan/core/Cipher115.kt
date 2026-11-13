@@ -16,14 +16,17 @@ import javax.crypto.spec.SecretKeySpec
 import net.jpountz.lz4.LZ4Factory
 
 /** Independent JVM implementation of the wire format; keys below are protocol public material. */
-class Cipher115(private val seed: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) }) {
+class Cipher115(
+    private val seed: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) },
+    private val publicKey: RSAPublicKeySpec = RSAPublicKeySpec(modulus, exponent),
+) {
     init {
         require(seed.size == 16)
     }
 
     fun encrypt(text: String): String {
         val payload = seed + xor(xor(text.toByteArray(), derived(seed, 4)).reversedArray(), longKey)
-        val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(modulus, exponent))
+        val key = KeyFactory.getInstance("RSA").generatePublic(publicKey)
         val out = ByteArrayOutputStream()
         for (start in payload.indices step 117) {
             val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
@@ -42,7 +45,7 @@ class Cipher115(private val seed: ByteArray = ByteArray(16).also { SecureRandom(
         for (start in data.indices step 128) {
             val value =
                 BigInteger(1, data.copyOfRange(start, start + 128))
-                    .modPow(exponent, modulus)
+                    .modPow(publicKey.publicExponent, publicKey.modulus)
                     .toByteArray()
             val full = ByteArray(128)
             val significant =

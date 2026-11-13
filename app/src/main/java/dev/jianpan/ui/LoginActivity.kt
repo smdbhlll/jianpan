@@ -8,10 +8,12 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import dev.jianpan.CloudApp
+import dev.jianpan.applyCloudWindowTheme
 import dev.jianpan.core.PanApi
 
 /** Credentials and all CAPTCHA/SMS prompts remain inside Baidu's own HTTPS page. No JS bridge. */
 class LoginActivity : ComponentActivity() {
+    private val loginProfile by lazy { (application as CloudApp).profile.id }
     private lateinit var web: WebView
     private lateinit var hint: TextView
     private val loginUrl =
@@ -20,8 +22,10 @@ class LoginActivity : ComponentActivity() {
         "https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain"
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyCloudWindowTheme()
         super.onCreate(savedInstanceState)
-        if (dev.jianpan.BuildConfig.CLOUD115) {
+        loginProfile
+        if ((application as CloudApp).is115) {
             finish()
             return
         }
@@ -130,10 +134,17 @@ class LoginActivity : ComponentActivity() {
         }
         setContentView(root)
         web.settings.userAgentString = PanApi.DESKTOP_UA
-        web.loadUrl(
+        val target =
             intent.getStringExtra("shareUrl")?.takeIf { it.startsWith("https://pan.baidu.com/") }
                 ?: loginUrl
-        )
+        val prefs = getSharedPreferences("web_login_profile", 0)
+        if (prefs.getString("profile", null) != loginProfile) {
+            // WebView has one process-wide CookieManager; never reuse another profile's login.
+            CookieManager.getInstance().removeAllCookies {
+                prefs.edit().putString("profile", loginProfile).apply()
+                if (!isFinishing) web.loadUrl(target)
+            }
+        } else web.loadUrl(target)
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -145,12 +156,19 @@ class LoginActivity : ComponentActivity() {
     }
 
     private fun finishLogin() {
+        if ((application as CloudApp).profile.id != loginProfile) {
+            finish()
+            return
+        }
         val manager = CookieManager.getInstance()
         val raw =
             listOf("https://pan.baidu.com", "https://baidu.com", "https://passport.baidu.com")
                 .mapNotNull { manager.getCookie(it) }
                 .joinToString("; ")
-        runCatching { (application as CloudApp).session.importCookie(raw) }
+        runCatching {
+            (application as CloudApp).stopAccountWork()
+            (application as CloudApp).session.importCookie(raw)
+        }
             .onSuccess {
                 dev.jianpan.playback.PlaybackService.endPlayback(this)
                 setResult(RESULT_OK)

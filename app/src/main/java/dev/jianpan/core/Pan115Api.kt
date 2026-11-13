@@ -1,11 +1,15 @@
 package dev.jianpan.core
 
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONObject
 
 /** Cookie-session adapter. No credentials, borrowed application IDs or search services. */
@@ -14,6 +18,7 @@ class Pan115Api(
     private val endpoints: Endpoints = Endpoints(),
     private val names: ConcurrentHashMap<String, String> = ConcurrentHashMap(),
     private val pacing: RequestPacing = RequestPacing(),
+    private val cloudCipher: () -> Cipher115 = { Cipher115(ByteArray(16)) },
 ) : CloudApi {
     class RequestPacing {
         private var last = 0L
@@ -35,7 +40,8 @@ class Pan115Api(
         val offline: String = "https://clouddownload.115.com",
     )
 
-    override fun withClient(client: OkHttpClient) = Pan115Api(client, endpoints, names, pacing)
+    override fun withClient(client: OkHttpClient) =
+        Pan115Api(client, endpoints, names, pacing, cloudCipher)
 
     override fun reset() {
         names.clear()
@@ -380,30 +386,138 @@ class Pan115Api(
 
     fun addMagnet(text: String, destination: String) {
         val magnet = MagnetLink.parse(text)
-        val auth = json(endpoints.main + "/", mapOf("ct" to "clouddownload", "ac" to "space"))
-        val form =
-            mapOf(
-                "url" to magnet,
-                "wp_path_id" to directoryId(destination),
-                "sign" to auth.getString("sign"),
-                "time" to auth.get("time").toString(),
+        val folder = directoryId(destination)
+        val result =
+            cloudRequest(
+                "add_task_url",
+                mapOf(
+                    "url" to magnet,
+                    "wp_path_id" to folder,
+                ),
             )
-        json(endpoints.offline + "/lixianssp/", mapOf("ac" to "add_task_url"), form)
+        val data = result.optJSONObject("data")
+        if (
+            result.opt("state")?.toString() !in listOf("true", "1") &&
+                data?.opt("state")?.toString() !in listOf("true", "1") &&
+                result.optString("info_hash").isBlank() &&
+                data?.optString("info_hash").isNullOrBlank()
+        )
+            throw CloudDownloadException("115 未明确确认接收云下载任务；请先刷新任务核对，避免重复提交")
+    }
+
+    /** SSP is an RSA-wrapped app protocol. Never send a plain web form to this endpoint. */
+    private fun cloudRequest(action: String, arguments: Map<String, String>): JSONObject {
+        val submitting = action == "add_task_url"
+        val operation = if (submitting) "提交云下载" else "读取云下载任务"
+        val uncertain = if (submitting) "；任务结果未确认，请先刷新任务核对，避免重复提交" else ""
+        val payload = JSONObject(arguments + mapOf("ac" to action, "app_ver" to CLOUD_VERSION))
+        val cipher = cloudCipher()
+        val form = FormBody.Builder().add("data", cipher.encrypt(payload.toString())).build()
+        val body =
+            object : RequestBody() {
+                override fun contentType() = form.contentType()
+
+                override fun contentLength() = form.contentLength()
+
+                override fun isOneShot() = true
+
+                override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
+            }
+        val request =
+            Request.Builder()
+                .url(endpoints.offline.trimEnd('/') + "/lixianssp/")
+                .header("User-Agent", CLOUD_UA)
+                .header("Referer", REFERER)
+                .post(body)
+                .build()
+        // A task-creating POST must not be silently repeated after a lost response or redirect.
+        val transport =
+            client
+                .newBuilder()
+                .retryOnConnectionFailure(false)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .build()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        pacing.acquire()
+        try {
+            return transport.newCall(request).execute().use { response ->
+                if (response.code in 300..399)
+                    throw CloudDownloadException(
+                        "${operation}被重定向到其他页面；请在 115 官方端确认云下载登录和验证状态$uncertain"
+                    )
+                if (response.code in setOf(401, 403))
+                    throw CloudDownloadException(
+                        "115 拒绝${operation}（HTTP ${response.code}）；播放可用不代表云下载鉴权已通过，请在官方端确认后按需更新该账号 CK"
+                    )
+                if (!response.isSuccessful)
+                    throw CloudDownloadException("${operation}返回 HTTP ${response.code}$uncertain")
+                val source =
+                    response.body?.source()
+                        ?: throw CloudDownloadException("${operation}返回空响应$uncertain")
+                if (source.request(2 * 1024 * 1024L + 1))
+                    throw CloudDownloadException("${operation}响应过大$uncertain")
+                val raw = source.readUtf8().trim().trimStart('\uFEFF')
+                if (!raw.startsWith('{'))
+                    throw CloudDownloadException(
+                        "115 云下载返回登录或验证页面；播放会话可能仍有效，请在官方端确认云下载状态$uncertain"
+                    )
+                val result =
+                    try {
+                        JSONObject(raw)
+                    } catch (_: Exception) {
+                        throw CloudDownloadException("${operation}响应格式无效$uncertain")
+                    }
+                checkCloudResult(result)
+                val data = result.opt("data")
+                if (data is String && data.isNotBlank()) {
+                    val decoded =
+                        try {
+                            JSONObject(cipher.decrypt(data))
+                        } catch (_: Exception) {
+                            throw CloudDownloadException("${operation}返回无法解析的加密数据$uncertain")
+                        }
+                    checkCloudResult(decoded)
+                    result.put("data", decoded)
+                } else if (data is JSONObject) checkCloudResult(data)
+                result
+            }
+        } catch (e: CloudDownloadException) {
+            throw e
+        } catch (e: InterruptedIOException) {
+            throw CloudDownloadException("${operation}超时或连接中断$uncertain", e)
+        } catch (e: IOException) {
+            throw CloudDownloadException("${operation}网络连接失败$uncertain", e)
+        }
+    }
+
+    private fun checkCloudResult(result: JSONObject) {
+        try {
+            checked115(result)
+        } catch (e: PanException) {
+            throw CloudDownloadException(
+                if (e.code == 911) "115 要求云下载安全验证，请先在官方端完成验证，再重试；不会退出当前播放账号"
+                else "115 云下载会话未通过验证；播放会话可能仍有效，请在官方端确认云下载状态后按需更新该账号 CK",
+                e,
+            )
+        } catch (e: IOException) {
+            throw CloudDownloadException("云下载未成功：${e.message}", e)
+        }
     }
 
     fun cloudTasks(): List<CloudTask115> {
         val all = mutableListOf<CloudTask115>()
         for (page in 1..100) {
-            val j =
-                json(
-                    endpoints.offline + "/",
+            val response =
+                cloudRequest(
+                    "task_lists",
                     mapOf(
-                        "ct" to "lixian",
-                        "ac" to "task_lists",
                         "page" to "$page",
                         "page_size" to "30",
                     ),
                 )
+            val j = response.optJSONObject("data") ?: response
             val a =
                 j.optJSONArray("tasks")
                     ?: j.optJSONObject("data")?.optJSONArray("tasks")
@@ -433,6 +547,9 @@ class Pan115Api(
         const val UA =
             "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.61 Safari/537.36 115Browser/23.9.3.6"
         const val UPLOAD_UA = "Mozilla/5.0 115Browser/36.2.28"
+        const val CLOUD_VERSION = "36.2.28"
+        const val CLOUD_UA =
+            "Mozilla/5.0 115disk/$CLOUD_VERSION 115Browser/$CLOUD_VERSION 115wangpan_android/$CLOUD_VERSION"
         const val REFERER = "https://115.com/"
 
         fun directoryId(path: String): String =
@@ -448,7 +565,9 @@ class Pan115Api(
             if (code != 0 || failed) {
                 val message =
                     j.optString("message").ifBlank {
-                        j.optString("error").ifBlank { j.optString("msg", "请求未成功") }
+                        j.optString("error").ifBlank {
+                            j.optString("error_msg").ifBlank { j.optString("msg", "请求未成功") }
+                        }
                     }
                 if (code in setOf(99, 911, 40101004, 40140116) || message.contains("登录"))
                     throw PanException(
@@ -515,6 +634,9 @@ class Pan115Api(
         }
     }
 }
+
+class CloudDownloadException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
 
 data class CloudTask115(
     val hash: String,

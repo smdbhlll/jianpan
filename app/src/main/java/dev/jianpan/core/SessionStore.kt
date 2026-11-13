@@ -4,7 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import dev.jianpan.BuildConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,8 +15,12 @@ import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 
-class SessionStore(context: Context) : CookieJar {
-    private val prefs = context.getSharedPreferences("private_session", Context.MODE_PRIVATE)
+class SessionStore(
+    context: Context,
+    val provider: CloudProvider = CloudProvider.BAIDU,
+    storageName: String = "private_session",
+) : CookieJar {
+    private val prefs = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
     private val cookies = mutableListOf<Cookie>()
     private var loadFailure = false
 
@@ -141,7 +144,7 @@ class SessionStore(context: Context) : CookieJar {
                 else null
             }
         val unique = parsed.distinctBy { it.first }
-        if (BuildConfig.CLOUD115) {
+        if (provider == CloudProvider.CLOUD115) {
             require(
                 listOf("UID", "CID", "SEID").all { field -> unique.any { it.first == field } }
             ) {
@@ -151,7 +154,7 @@ class SessionStore(context: Context) : CookieJar {
         cookies.clear()
         prefs.edit().remove("account").commit()
         for (domain in
-            (if (BuildConfig.CLOUD115) listOf("115.com")
+            (if (provider == CloudProvider.CLOUD115) listOf("115.com")
             else listOf("baidu.com", "baidupcs.com"))) for ((name, value) in unique) {
             cookies.add(
                 Cookie.Builder()
@@ -192,7 +195,7 @@ class SessionStore(context: Context) : CookieJar {
 
     @Synchronized
     fun loggedIn() = cookies.any {
-        it.name == (if (BuildConfig.CLOUD115) "UID" else "BDUSS") &&
+        it.name == (if (provider == CloudProvider.CLOUD115) "UID" else "BDUSS") &&
             it.expiresAt > System.currentTimeMillis()
     }
 
@@ -202,7 +205,8 @@ class SessionStore(context: Context) : CookieJar {
         }
 
     private fun cookieHost(h: String) =
-        if (BuildConfig.CLOUD115) h == "115.com" || h.endsWith(".115.com") else trustedHost(h)
+        if (provider == CloudProvider.CLOUD115) h == "115.com" || h.endsWith(".115.com")
+        else trustedHost(h)
 
     companion object {
         fun trustedHost(h: String) =

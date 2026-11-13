@@ -18,10 +18,22 @@ class GesturePlayerView(context: Context, attrs: AttributeSet? = null) :
     private var gesturing = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             gesturing =
                 controlsLocked || !touchesControl(this, event.rawX.toInt(), event.rawY.toInt())
-        if (gesturing && videoGesture != null) return videoGesture!!.onTouch(this, event)
+            if (gesturing) parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        if (gesturing && videoGesture != null) {
+            val handled = videoGesture!!.onTouch(this, event)
+            if (
+                event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL
+            ) {
+                gesturing = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return handled
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -29,7 +41,9 @@ class GesturePlayerView(context: Context, attrs: AttributeSet? = null) :
         if (view.visibility != View.VISIBLE || view.alpha < .1f) return false
         val rect = Rect()
         if (!view.getGlobalVisibleRect(rect) || !rect.contains(x, y)) return false
-        if (view !== this && (view.isClickable || view is DefaultTimeBar)) return true
+        // Media3's full-size control container can itself be clickable. It must not
+        // consume the entire video area while the controls are visible.
+        if (view is DefaultTimeBar || view !is ViewGroup && view.isClickable) return true
         if (view is ViewGroup)
             for (i in view.childCount - 1 downTo 0) if (touchesControl(view.getChildAt(i), x, y))
                 return true

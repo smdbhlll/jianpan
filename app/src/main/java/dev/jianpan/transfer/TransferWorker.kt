@@ -38,6 +38,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         get() = app.transfers
 
     private val taskId = inputData.getString("id").orEmpty()
+    private val profileId = app.profile.id
     // Each worker owns its calls, so cancelling one transfer cannot cancel another.
     private val http =
         app.http
@@ -57,7 +58,11 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 store.get(taskId)?.worker != id.toString()
         )
             throw InterruptedIOException("传输已暂停")
-        if (!app.session.loggedIn() || store.get(taskId)?.owner != app.session.accountId())
+        if (
+            app.profile.id != profileId ||
+                !app.session.loggedIn() ||
+                store.get(taskId)?.owner != app.session.accountId()
+        )
             throw PanException(-6, "账号已退出，请重新登录")
     }
 

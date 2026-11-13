@@ -18,6 +18,16 @@ import org.junit.runner.RunWith
 /** UI fixtures are injected only by this test APK, never bundled into production. */
 @RunWith(AndroidJUnit4::class)
 class DemoFlowTest {
+    @org.junit.Before
+    fun selectBaiduProfile() {
+        val context =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val cloud = context.applicationContext as CloudApp
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            cloud.ensureProvider(dev.jianpan.core.CloudProvider.BAIDU)
+        }
+    }
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context
         get() = instrumentation.targetContext
@@ -228,7 +238,7 @@ class DemoFlowTest {
             await("图片").click()
             assertTrue(device.wait(Until.gone(By.text("测试文件1.mp4")), 3000))
             device.findObject(By.desc("更多操作")).click()
-            assertTrue(device.wait(Until.hasObject(By.textStartsWith("排序方式")),10000))
+            assertTrue(device.wait(Until.hasObject(By.textStartsWith("排序方式")), 10000))
             await("新建文件夹")
             await("上传文件")
             assertFalse(device.hasObject(By.text("播放本地音视频")))

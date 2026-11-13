@@ -5,6 +5,9 @@ import androidx.compose.runtime.*
 import coil.ImageLoader
 import coil.memory.MemoryCache
 import dev.jianpan.core.*
+import dev.jianpan.playback.PlaybackService
+import dev.jianpan.transfer.QUEUED
+import dev.jianpan.transfer.RUNNING
 import dev.jianpan.transfer.TransferStore
 import dev.jianpan.transfer.TransferWorker
 import java.io.File
@@ -13,6 +16,17 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 
 class CloudApp : Application() {
+    lateinit var profiles: AccountProfiles
+        private set
+
+    val profile
+        get() = profiles.active
+
+    val is115
+        get() = profile.provider == CloudProvider.CLOUD115
+
+    private val sessions = mutableMapOf<String, SessionStore>()
+    private val connections = mutableMapOf<String, Pair<OkHttpClient, CloudApi>>()
     val mediaAuths = MediaAuthRegistry()
     var magnetSearch = MagnetSearchRepository()
         private set
@@ -27,21 +41,40 @@ class CloudApp : Application() {
         private set
 
     private val cachePrefs by lazy { getSharedPreferences("settings", 0) }
+    var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+        private set
+
+    fun setTheme(mode: ThemeMode) {
+        themeMode = mode
+        cachePrefs.edit().putString("themeMode", mode.name).apply()
+    }
+
     val cloudDownloadDefaults by lazy { CloudDownloadDefaults(this) }
     var cacheLimitMb by mutableIntStateOf(256)
         private set
 
     val cache by lazy { BoundedCache(File(cacheDir, "cloud-cache"), cacheLimitMb * 1024L * 1024) }
     val directoryCache by lazy { DirectoryCache(cache) }
-    val imageLoader by lazy {
+    private var currentImageLoader: ImageLoader? = null
+    private var imageHttp: OkHttpClient? = null
+    val imageLoader: ImageLoader
+        get() {
+            if (imageHttp !== http) {
+                currentImageLoader?.shutdown()
+                currentImageLoader = null
+                imageHttp = http
+            }
+            return currentImageLoader ?: makeImageLoader().also { currentImageLoader = it }
+        }
+
+    private fun makeImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .okHttpClient(http)
             .diskCache(null)
             .memoryCache { MemoryCache.Builder(this).maxSizePercent(.12).build() }
-            .components { add(CachedImageFactory(http, cache)) }
+            .components { add(CachedImageFactory(http, cache, profile.provider)) }
             .crossfade(false)
             .build()
-    }
 
     fun setCacheLimit(mb: Int) {
         require(mb in listOf(64, 128, 256, 512, 1024))
@@ -85,16 +118,39 @@ class CloudApp : Application() {
         cacheLimitMb =
             cachePrefs.getInt("cacheLimitMb", 256).takeIf { it in listOf(64, 128, 256, 512, 1024) }
                 ?: 256
-        session = SessionStore(this)
+        themeMode = ThemeMode.parse(cachePrefs.getString("themeMode", null))
+        profiles = AccountProfiles(this)
+        connectProfile()
+        transfers = TransferStore(this)
+        TransferWorker.reconcile(this, transfers)
+    }
+
+    /** Calls keep the old cookie jar, and switching cancels its in-flight requests. */
+    private fun connectProfile() {
+        val selected = profile
+        session =
+            sessions.getOrPut(selected.id) {
+                SessionStore(this, selected.provider, selected.sessionStorage)
+            }
+        val boundSession = session
+        connections[selected.id]?.let { (client, adapter) ->
+            http = client
+            api = adapter
+            return
+        }
         http =
             OkHttpClient.Builder()
-                .cookieJar(session)
+                .cookieJar(boundSession)
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
                 .apply {
-                    if (BuildConfig.CLOUD115)
+                    if (is115)
                         addNetworkInterceptor(
-                            Scoped115MediaInterceptor { session.header("proapi.115.com") }
+                            Scoped115MediaInterceptor {
+                                if (profiles.activeId == selected.id)
+                                    boundSession.header("proapi.115.com")
+                                else ""
+                            }
                         )
                     else
                         addNetworkInterceptor { chain ->
@@ -106,8 +162,41 @@ class CloudApp : Application() {
                         }
                 }
                 .build()
-        api = if (BuildConfig.CLOUD115) Pan115Api(http) else PanApi(http)
-        transfers = TransferStore(this)
-        TransferWorker.reconcile(this, transfers)
+        api = if (is115) Pan115Api(http) else PanApi(http)
+    }
+
+    fun activateProfile(id: String) {
+        if (id == profile.id) return
+        require(profiles.entries.any { it.id == id }) { "账号不存在" }
+        stopAccountWork()
+        http.dispatcher.cancelAll()
+        connections[profile.id] = http to api
+        currentImageLoader?.shutdown()
+        currentImageLoader = null
+        profiles.select(id)
+        connectProfile()
+    }
+
+    fun stopAccountWork() {
+        PlaybackService.endPlayback(this)
+        transfers.state.value
+            .filter { it.status in setOf(RUNNING, QUEUED) }
+            .forEach {
+                TransferWorker.pause(this, transfers, it.id)
+            }
+        mediaAuths.clear()
+    }
+
+    fun ensureProvider(provider: CloudProvider) {
+        if (profile.provider == provider) return
+        val matching = profiles.entries.filter { it.provider == provider }
+        val selected =
+            profiles.lastFor(provider)
+                ?: matching.firstOrNull {
+                    (sessions[it.id] ?: SessionStore(this, provider, it.sessionStorage)).loggedIn()
+                }
+                ?: matching.firstOrNull()
+                ?: profiles.add(provider)
+        activateProfile(selected.id)
     }
 }

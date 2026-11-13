@@ -564,7 +564,7 @@ class PlayerActivity : ComponentActivity() {
                                     .orEmpty()
                             Text(
                                 "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n解码：MediaCodec，优先设备硬件能力\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}" +
-                                    if (dev.jianpan.BuildConfig.CLOUD115)
+                                    if ((application as CloudApp).is115)
                                         "\n" +
                                             VideoDiagnostics.describe(
                                                 this@PlayerActivity,
@@ -880,6 +880,7 @@ class PlayerActivity : ComponentActivity() {
                             moving = true
                             horizontal = abs(dx) > abs(dy)
                             handler.removeCallbacks(boost)
+                            if (horizontal) playerView?.hideController()
                         }
                         if (!moving) return true
                         if (horizontal) {

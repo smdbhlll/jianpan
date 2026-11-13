@@ -8,9 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.jianpan.core.CloudDownloadDefaults
+import dev.jianpan.core.CloudProvider
 import dev.jianpan.ui.CloudDownloadActivity
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -40,28 +40,23 @@ class ExternalMagnetRoutingTest {
             ?: error("Missing magnet input")
 
     @Test
-    fun buildRegistersOnlyThe115MagnetHandler() {
+    fun unifiedAppRegistersCloudDownloadMagnetHandler() {
         val resolved =
             app.packageManager.queryIntentActivities(
                 view(magnet),
                 PackageManager.MATCH_DEFAULT_ONLY,
             )
         assertEquals(
-            BuildConfig.CLOUD115,
+            true,
             resolved.any { it.activityInfo.packageName == app.packageName },
         )
-        if (BuildConfig.CLOUD115) {
-            assertEquals(1, resolved.size)
-            assertEquals(
-                CloudDownloadActivity::class.java.name,
-                resolved.single().activityInfo.name,
-            )
-        }
+        assertEquals(1, resolved.size)
+        assertEquals(CloudDownloadActivity::class.java.name, resolved.single().activityInfo.name)
     }
 
     @Test
     fun browserClickColdLaunchWarmLaunchAndRecreationKeepPendingMagnet() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()
         Configurator.getInstance().waitForIdleTimeout = 300
         val original = view(magnet)
@@ -100,7 +95,7 @@ class ExternalMagnetRoutingTest {
 
     @Test
     fun selectedHashAndSharedProseOpenCloudDownload() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()
         val selected =
             Intent(Intent.ACTION_PROCESS_TEXT)
@@ -124,7 +119,7 @@ class ExternalMagnetRoutingTest {
 
     @Test
     fun invalidBrowserMagnetShowsValidationError() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()
         ActivityScenario.launch<CloudDownloadActivity>(view("magnet:?xt=urn:btih:invalid")).use {
             await("磁力链接无效")
@@ -147,7 +142,7 @@ class ExternalMagnetRoutingTest {
 
     @Test
     fun externalWindowClosesBackToTheCallingAppWithoutOpeningHome() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()
         device.executeShellCommand("am start -a android.settings.SETTINGS")
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 10000))

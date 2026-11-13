@@ -27,10 +27,24 @@ import org.json.JSONObject
 
 class CloudModel(application: Application) : AndroidViewModel(application) {
     val app = application as CloudApp
+    private var boundApi = app.api
     val api
-        get() = app.api
+        get() = boundApi
 
-    private val prefs = app.getSharedPreferences("settings", 0)
+    val is115
+        get() = app.is115
+
+    private var verifiedProfile = app.profile.id
+    private var accountScope = newAccountScope()
+
+    private fun newAccountScope() =
+        CoroutineScope(
+            viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job])
+        )
+
+    private val prefs
+        get() = app.getSharedPreferences(app.profile.settingsStorage, 0)
+
     private val gate = Mutex()
     private var verifiedOwner = app.session.accountId()
     val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
@@ -72,13 +86,16 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
     var shareSelected by mutableStateOf<Set<String>>(emptySet())
-    var hdrMode by mutableStateOf(HdrMode.parse(prefs.getString("hdrMode", null)))
+    var hdrMode by
+        mutableStateOf(
+            HdrMode.parse(app.getSharedPreferences("settings", 0).getString("hdrMode", null))
+        )
         private set
 
     fun updateHdrMode(value: HdrMode) {
         PlaybackService.endPlayback(app)
         hdrMode = value
-        prefs.edit().putString("hdrMode", value.name).apply()
+        app.getSharedPreferences("settings", 0).edit().putString("hdrMode", value.name).apply()
         message = "已设置${value.label}，请重新打开视频"
     }
 
@@ -125,17 +142,19 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runTask(block: suspend () -> Unit) {
-        viewModelScope.launch {
+        val profileId = app.profile.id
+        accountScope.launch {
             gate.withLock {
+                if (profileId != app.profile.id) return@withLock
                 busy = true
                 try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    error = e.message ?: "操作失败"
+                    if (profileId == app.profile.id) error = e.message ?: "操作失败"
                 } finally {
-                    busy = false
+                    if (profileId == app.profile.id) busy = false
                 }
             }
         }
@@ -159,6 +178,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         .getOrNull()
 
     private fun saveAccount(a: Account) {
+        app.profiles.rename(app.profile.id, a.name)
         prefs
             .edit()
             .putString(
@@ -178,10 +198,17 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     /** A standalone cloud-download window can log in or change accounts while home is stopped. */
     fun syncSession() {
-        if (restoringSession || busy) return
+        val profileChanged = verifiedProfile != app.profile.id
+        if (!profileChanged && (restoringSession || busy)) return
         val owner = app.session.accountId()
         val loggedIn = app.session.loggedIn()
-        if (verifiedOwner == owner && hasSession == loggedIn) return
+        if (!profileChanged && verifiedOwner == owner && hasSession == loggedIn) return
+        accountScope.cancel()
+        accountScope = newAccountScope()
+        boundApi = app.api
+        verifiedProfile = app.profile.id
+        restoringSession = false
+        busy = false
         browseJob?.cancel()
         ++browseVersion
         account = null
@@ -189,18 +216,46 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         selected = emptySet()
         path = "/"
         closeSearch()
+        listStates.clear()
+        history = loadHistory()
+        sort = prefs.getInt("sort", 0)
+        sortDescending = prefs.getBoolean("sortDescending", sort != 0)
+        downloadTree = prefs.getString("downloadTree", "").orEmpty()
+        downloadFolderName = prefs.getString("downloadFolderName", "尚未选择目录").orEmpty()
+        autoBackground = prefs.getBoolean("autoBackground", false)
+        pendingDownloads = null
+        shareListing = null
+        shareInput = ""
+        error = ""
+        message = ""
+        listingLoading = false
+        filter = 0
+        if (!is115 && page == 3) page = 0
         verifiedOwner = owner
         hasSession = loggedIn
+        account = restoreAccount()
         if (loggedIn) verify()
     }
 
+    fun switchProfile(id: String) {
+        app.activateProfile(id)
+        syncSession()
+    }
+
+    fun addAccount(provider: CloudProvider) {
+        switchProfile(app.profiles.add(provider).id)
+    }
+
     fun verify() {
+        val session = app.session
+        val api = this.api
+        val profileId = app.profile.id
         hasSession = app.session.loggedIn()
         restoringSession = hasSession
         runTask {
             api.reset()
             try {
-                val owner = app.session.accountId()
+                val owner = session.accountId()
                 val target = path
                 val version = ++browseVersion
                 coroutineScope {
@@ -209,7 +264,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     val listing =
                         if (owner.isNotBlank()) async { loadDirectory(target, false, version) }
                         else null
-                    val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
+                    val connected = io { api.account().also { session.bindAccount(it.uk) } }
+                    if (profileId != app.profile.id) return@coroutineScope
                     // A web login clears the bound account first, so a blank owner also means the
                     // previous account's path and list state must not carry over.
                     if (owner != app.session.accountId()) {
@@ -229,6 +285,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 }
                 selected = emptySet()
             } catch (e: PanException) {
+                if (profileId != app.profile.id) throw e
                 if (e.code in setOf(-6, -7, 110, 111)) {
                     hasSession = false
                     account = null
@@ -241,26 +298,30 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 }
                 throw e
             } finally {
-                restoringSession = false
+                if (profileId == app.profile.id) restoringSession = false
             }
         }
     }
 
     fun loginCookie(cookie: String) {
+        val session = app.session
+        val api = this.api
+        val profileId = app.profile.id
         runTask {
             restoringSession = true
             var imported = false
             try {
                 browseJob?.cancelAndJoin()
-                PlaybackService.endPlayback(app)
-                io { app.session.importCookie(cookie) }
+                app.stopAccountWork()
+                io { session.importCookie(cookie) }
                 imported = true
                 io { app.clearCloudCache() }
                 account = null
                 files = emptyList()
                 listStates.clear()
                 api.reset()
-                val connected = io { api.account().also { app.session.bindAccount(it.uk) } }
+                val connected = io { api.account().also { session.bindAccount(it.uk) } }
+                if (profileId != app.profile.id) return@runTask
                 account = connected
                 verifiedOwner = app.session.accountId()
                 hasSession = true
@@ -270,9 +331,12 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 query = ""
                 loadDirectory(path, true, ++browseVersion)
                 message = "登录成功"
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (profileId != app.profile.id) throw e
                 if (imported) {
-                    app.session.clear()
+                    session.clear()
                     api.reset()
                     account = null
                     files = emptyList()
@@ -280,7 +344,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 }
                 throw e
             } finally {
-                restoringSession = false
+                if (profileId == app.profile.id) restoringSession = false
             }
         }
     }
@@ -338,7 +402,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         selected = emptySet()
         filter = 0
         listingLoading = true
-        browseJob = viewModelScope.launch {
+        browseJob = accountScope.launch {
             try {
                 loadDirectory(valid, force, version)
             } catch (e: CancellationException) {
@@ -358,7 +422,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun readCacheUsage() {
-        viewModelScope.launch { cacheBytes = io { app.cache.size() } }
+        accountScope.launch { cacheBytes = io { app.cache.size() } }
     }
 
     fun changeCacheLimit(mb: Int) = runTask {
@@ -401,7 +465,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         searchLoading = true
         searchResults = emptyList()
         remember(w)
-        searchJob = viewModelScope.launch {
+        searchJob = accountScope.launch {
             try {
                 val result = runInterruptible(Dispatchers.IO) { api.search(w) }
                 if (version == searchVersion) searchResults = result
@@ -462,7 +526,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             }
             reload()
             selected = emptySet()
-            message = if (dev.jianpan.BuildConfig.CLOUD115) "115 已接收操作，目录已刷新" else "操作已完成"
+            message = if (is115) "115 已接收操作，目录已刷新" else "操作已完成"
         }
 
     private suspend fun reload() {
@@ -488,10 +552,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun openShare(text: String, password: String) = runTask {
         val link = ShareLink.parse(text)
-        require(
-            java.net.URI(link.url).host ==
-                (if (dev.jianpan.BuildConfig.CLOUD115) "115.com" else "pan.baidu.com")
-        ) {
+        require(java.net.URI(link.url).host == (if (is115) "115.com" else "pan.baidu.com")) {
             "请打开当前网盘的分享链接"
         }
         shareListing = io { api.openShare(link, password.ifBlank { link.password }) }
@@ -721,6 +782,9 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        accountScope.cancel()
+        accountScope = newAccountScope()
+        busy = false
         PlaybackService.endPlayback(app)
         browseJob?.cancel()
         ++browseVersion
@@ -729,11 +793,12 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         restoringSession = false
         listStates.clear()
         prefs.edit().remove("accountSnapshot").apply()
-        viewModelScope.launch(Dispatchers.IO) { app.clearCloudCache() }
+        accountScope.launch(Dispatchers.IO) { app.clearCloudCache() }
         transfers.value
             .filter { it.status == RUNNING || it.status == QUEUED }
             .forEach { TransferWorker.pause(app, app.transfers, it.id) }
         app.session.clear()
+        app.profiles.rename(app.profile.id, "未登录")
         verifiedOwner = ""
         app.mediaAuths.clear()
         api.reset()

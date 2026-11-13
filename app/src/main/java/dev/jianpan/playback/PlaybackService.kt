@@ -19,7 +19,6 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import dev.jianpan.BuildConfig
 import dev.jianpan.CloudApp
 import dev.jianpan.core.MediaCallFactory
 import dev.jianpan.core.Pan115Api
@@ -67,7 +66,7 @@ class PlaybackService : MediaSessionService() {
         val player =
             ExoPlayer.Builder(
                     this,
-                    if (BuildConfig.CLOUD115)
+                    if (app.is115)
                         HdrRenderersFactory(
                             this,
                             HdrMode.parse(
@@ -87,7 +86,7 @@ class PlaybackService : MediaSessionService() {
                 .build(),
             true,
         )
-        if (BuildConfig.CLOUD115) {
+        if (app.is115) {
             VideoDiagnostics.reset()
             player.addAnalyticsListener(
                 object : AnalyticsListener {
@@ -131,12 +130,9 @@ class PlaybackService : MediaSessionService() {
         // Media3 loads it asynchronously, independently of media preparation.
         val artworkHttp =
             OkHttpDataSource.Factory(app.http)
-                .setUserAgent(if (BuildConfig.CLOUD115) Pan115Api.UA else PanApi.DESKTOP_UA)
+                .setUserAgent(if (app.is115) Pan115Api.UA else PanApi.DESKTOP_UA)
                 .setDefaultRequestProperties(
-                    mapOf(
-                        "Referer" to
-                            if (BuildConfig.CLOUD115) Pan115Api.REFERER else PanApi.MEDIA_REFERER
-                    )
+                    mapOf("Referer" to if (app.is115) Pan115Api.REFERER else PanApi.MEDIA_REFERER)
                 )
         val artworkLoader =
             DataSourceBitmapLoader.Builder(this)

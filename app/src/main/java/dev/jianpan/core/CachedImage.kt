@@ -6,7 +6,6 @@ import coil.decode.ImageSource
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.request.Options
-import dev.jianpan.BuildConfig
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -17,8 +16,11 @@ import okio.Buffer
 /** Stable identity excludes expiring thumbnail URL signatures and includes the account. */
 data class CachedImage(val url: String, val key: String)
 
-class CachedImageFactory(private val http: OkHttpClient, private val cache: BoundedCache) :
-    Fetcher.Factory<CachedImage> {
+class CachedImageFactory(
+    private val http: OkHttpClient,
+    private val cache: BoundedCache,
+    private val provider: CloudProvider = CloudProvider.BAIDU,
+) : Fetcher.Factory<CachedImage> {
     override fun create(data: CachedImage, options: Options, imageLoader: ImageLoader): Fetcher =
         object : Fetcher {
             override suspend fun fetch() =
@@ -33,12 +35,13 @@ class CachedImageFactory(private val http: OkHttpClient, private val cache: Boun
                                         .url(data.url)
                                         .header(
                                             "Referer",
-                                            if (BuildConfig.CLOUD115) Pan115Api.REFERER
+                                            if (provider == CloudProvider.CLOUD115)
+                                                Pan115Api.REFERER
                                             else PanApi.MEDIA_REFERER,
                                         )
                                         .header(
                                             "User-Agent",
-                                            if (BuildConfig.CLOUD115) Pan115Api.UA
+                                            if (provider == CloudProvider.CLOUD115) Pan115Api.UA
                                             else PanApi.DESKTOP_UA,
                                         )
                                         .build()

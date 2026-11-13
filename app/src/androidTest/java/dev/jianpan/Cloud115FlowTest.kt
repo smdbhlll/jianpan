@@ -25,7 +25,6 @@ import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -49,7 +48,7 @@ class Cloud115FlowTest {
 
     @Test
     fun ckOnlyUiAndEncryptedSessionStayOn115Domains() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()
         ActivityScenario.launch(MainActivity::class.java).use {
             await("使用 CK 登录 115").click()
@@ -63,7 +62,8 @@ class Cloud115FlowTest {
                 "UID=123_A1_fixture; CID=$marker; SEID=fixture-session; KID=fixture-kid"
             )
             app.session.bindAccount("115:123")
-            val reloaded = SessionStore(ins.targetContext)
+            val reloaded =
+                SessionStore(ins.targetContext, app.profile.provider, app.profile.sessionStorage)
             assertTrue(reloaded.loggedIn())
             assertEquals(app.session.accountId(), reloaded.accountId())
             assertEquals(
@@ -84,7 +84,10 @@ class Cloud115FlowTest {
                     assertTrue(reloaded.loadForRequest(url.toHttpUrl()).isEmpty())
                 }
             val prefsFile =
-                File(ins.targetContext.applicationInfo.dataDir, "shared_prefs/private_session.xml")
+                File(
+                    ins.targetContext.applicationInfo.dataDir,
+                    "shared_prefs/${app.profile.sessionStorage}.xml",
+                )
             assertFalse(prefsFile.readText().contains(marker))
         } finally {
             app.session.clear()
@@ -93,12 +96,18 @@ class Cloud115FlowTest {
 
     @Test
     fun hdrModeCanBeSelectedAndPersists() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         val prefs = app.getSharedPreferences("settings", 0)
         val saved = prefs.getString("hdrMode", null)
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                await("设置").click()
+                await("设置").parent.click()
+                val list =
+                    device.wait(Until.findObject(By.scrollable(true)), 5000) ?: error("设置列表未就绪")
+                for (attempt in 0..5) {
+                    if (device.wait(Until.hasObject(By.text("HDR / 杜比视界")), 1000)) break
+                    list.scroll(Direction.DOWN, .35f)
+                }
                 await("HDR / 杜比视界").click()
                 await("系统 SDR 映射").click()
                 assertEquals("SDR", prefs.getString("hdrMode", null))
@@ -114,7 +123,7 @@ class Cloud115FlowTest {
 
     @Test
     fun browsePreviewDownloadUploadAndCloudTasksThroughHttps() {
-        assumeTrue(BuildConfig.CLOUD115)
+        app.ensureProvider(CloudProvider.CLOUD115)
         Configurator.getInstance().waitForIdleTimeout = 300
         val oldApi = app.api
         val oldHttp = app.http
@@ -148,6 +157,9 @@ class Cloud115FlowTest {
         val uploaded = AtomicBoolean(false)
         val partRequests = AtomicInteger()
         val cloudAdds = AtomicInteger()
+        val cloudWire = Cloud115WireFixture()
+        val rejectCloud = AtomicBoolean(false)
+        val cloudRejections = AtomicInteger()
         val searchRequests = AtomicInteger()
         val leakedCookie = AtomicBoolean(false)
         val authenticatedMediaRequests = AtomicInteger()
@@ -395,35 +407,52 @@ class Cloud115FlowTest {
                                         "https://oss-cn-shenzhen.aliyuncs.com:${server.port}",
                                     )
                             host == "115.com" ->
-                                JSONObject()
-                                    .put("state", true)
-                                    .put("sign", "fixture-sign")
-                                    .put("time", 123)
+                                return MockResponse()
+                                    .setHeader("Content-Type", "text/html")
+                                    .setBody("<html>web cookie login required</html>")
                             host == "clouddownload.115.com" && r.method == "POST" -> {
-                                val body = r.body.readUtf8()
-                                if (cloudAdds.get() < 2)
-                                    assertTrue(
-                                        "Chosen directory must reach 115: $body",
-                                        body.contains("wp_path_id=77"),
+                                assertEquals("/lixianssp/", path)
+                                assertEquals(Pan115Api.CLOUD_UA, r.getHeader("User-Agent"))
+                                assertTrue(
+                                    r.getHeader("Cookie").orEmpty().contains("SEID=fixture-seid")
+                                )
+                                val body = cloudWire.decodeRequest(r.body.readUtf8())
+                                if (body.getString("ac") == "add_task_url") {
+                                    if (rejectCloud.get()) {
+                                        cloudRejections.incrementAndGet()
+                                        return MockResponse()
+                                            .setHeader("Content-Type", "text/html")
+                                            .setBody(
+                                                "<html>cloud login or verification required</html>"
+                                            )
+                                    }
+                                    if (cloudAdds.get() < 2)
+                                        assertEquals("77", body.getString("wp_path_id"))
+                                    cloudAdds.incrementAndGet()
+                                    cloudWire.encryptedResponse(
+                                        JSONObject()
+                                            .put("state", true)
+                                            .put("info_hash", "accepted-fixture")
                                     )
-                                cloudAdds.incrementAndGet()
-                                JSONObject().put("state", true)
-                            }
-                            host == "clouddownload.115.com" ->
-                                JSONObject()
-                                    .put("state", true)
-                                    .put("page_count", 1)
-                                    .put(
-                                        "tasks",
-                                        JSONArray()
+                                } else {
+                                    assertEquals("task_lists", body.getString("ac"))
+                                    cloudWire.encryptedResponse(
+                                        JSONObject()
+                                            .put("page_count", 1)
                                             .put(
-                                                JSONObject()
-                                                    .put("info_hash", "fixturehash")
-                                                    .put("name", "测试云下载任务")
-                                                    .put("status", 1)
-                                                    .put("percentDone", 10)
-                                            ),
+                                                "tasks",
+                                                JSONArray()
+                                                    .put(
+                                                        JSONObject()
+                                                            .put("info_hash", "fixturehash")
+                                                            .put("name", "测试云下载任务")
+                                                            .put("status", 1)
+                                                            .put("percentDone", 10)
+                                                    ),
+                                            )
                                     )
+                                }
+                            }
                             else -> return MockResponse().setResponseCode(404)
                         }
                     return MockResponse()
@@ -457,6 +486,7 @@ class Cloud115FlowTest {
                     base("uplb.115.com"),
                     base("clouddownload.115.com"),
                 ),
+                cloudCipher = cloudWire::clientCipher,
             )
         fun replace(name: String, value: Any) {
             app.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(app, value)
@@ -701,6 +731,31 @@ class Cloud115FlowTest {
             api.addMagnet("magnet:?xt=urn:btih:" + "a".repeat(40), "/")
             assertEquals(3, cloudAdds.get())
             assertEquals("测试云下载任务", api.cloudTasks().single().name)
+            rejectCloud.set(true)
+            val savedOwner = app.session.accountId()
+            ActivityScenario.launch<CloudDownloadActivity>(externalIntent).use { scenario ->
+                await("115 云下载")
+                await("提交任务").click()
+                assertTrue(device.wait(Until.hasObject(By.textContains("播放会话可能仍有效")), 15000))
+                assertEquals(
+                    incomingMagnet,
+                    device.findObject(By.clazz("android.widget.EditText")).text,
+                )
+                assertTrue(app.session.loggedIn())
+                assertEquals(savedOwner, app.session.accountId())
+                assertEquals(1, cloudRejections.get())
+                assertEquals(3, cloudAdds.get())
+                scenario.recreate()
+                await("115 云下载")
+                assertEquals(
+                    incomingMagnet,
+                    device.findObject(By.clazz("android.widget.EditText")).text,
+                )
+                assertEquals(1, cloudRejections.get())
+                await("刷新云下载任务").click()
+                await("测试云下载任务")
+                assertEquals(1, cloudRejections.get())
+            }
             assertTrue(
                 "Media should carry the authorized 115 session",
                 authenticatedMediaRequests.get() >= 2,

@@ -109,9 +109,8 @@ class Pan115ContractTest {
     }
 
     @Test
-    fun cloudDownloadSubmitsOnlyValidatedMagnetWithDestinationAndSign() {
+    fun cloudDownloadUsesEncryptedAppProtocolWithoutWebSignature() {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"state":true,"sign":"fixture","time":123}"""))
             server.enqueue(
                 MockResponse()
                     .setBody(
@@ -120,18 +119,32 @@ class Pan115ContractTest {
             )
             val magnet =
                 "magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=public-domain-sample"
-            api(server).addMagnet(magnet, "/90")
-            server.takeRequest()
+            val wire = Cloud115WireFixture()
+            val base = server.url("/").toString().trimEnd('/')
+            val api =
+                Pan115Api(
+                    OkHttpClient(),
+                    Pan115Api.Endpoints(base, base, base, base, base, base),
+                    cloudCipher = wire::clientCipher,
+                )
+            api.addMagnet(magnet, "/90")
             val r = server.takeRequest()
-            assertEquals("add_task_url", r.requestUrl!!.queryParameter("ac"))
-            val body = URLDecoder.decode(r.body.readUtf8(), "UTF-8")
-            assertTrue(body.contains("url=$magnet"))
-            assertTrue(body.contains("wp_path_id=90"))
-            assertTrue(body.contains("sign=fixture"))
+            assertEquals("/lixianssp/", r.requestUrl!!.encodedPath)
+            assertNull(r.requestUrl!!.query)
+            assertEquals(Pan115Api.CLOUD_UA, r.getHeader("User-Agent"))
+            val payload = wire.decodeRequest(r.body.readUtf8())
+            assertEquals("add_task_url", payload.getString("ac"))
+            assertEquals(magnet, payload.getString("url"))
+            assertEquals("90", payload.getString("wp_path_id"))
+            assertEquals("36.2.28", payload.getString("app_ver"))
+            assertFalse(payload.has("sign"))
             assertThrows(IllegalArgumentException::class.java) {
-                api(server).addMagnet("magnet:?xt=urn:btih:bad", "/")
+                api.addMagnet("magnet:?xt=urn:btih:bad", "/")
             }
-            assertEquals(2, server.requestCount)
+            assertThrows(IllegalArgumentException::class.java) {
+                api.addMagnet(magnet, "/bad-folder")
+            }
+            assertEquals(1, server.requestCount)
         }
     }
 

@@ -10,10 +10,11 @@ import androidx.activity.viewModels
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import dev.jianpan.BuildConfig
-import dev.jianpan.CloudBlue
+import dev.jianpan.CloudApp
+import dev.jianpan.CloudTheme
 import dev.jianpan.CookieDialog
 import dev.jianpan.MainActivity
+import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.MagnetLink
 
 /** A separate translucent task: adding a magnet never brings the file browser to the front. */
@@ -25,11 +26,9 @@ class CloudDownloadActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.CLOUD115) {
-            finish()
-            return
-        }
         if (forwardShare(intent)) return
+        (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
+        model.syncSession()
         enableEdgeToEdge()
         if (savedInstanceState == null) accept(intent)
         else {
@@ -38,7 +37,7 @@ class CloudDownloadActivity : ComponentActivity() {
             validationError = savedInstanceState.getString("validationError").orEmpty()
         }
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = CloudBlue)) {
+            CloudTheme {
                 BackHandler { finishAndRemoveTask() }
                 var login by rememberSaveable { mutableStateOf(false) }
                 if (validationError.isNotBlank()) {
@@ -78,11 +77,14 @@ class CloudDownloadActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (forwardShare(intent)) return
+        (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
+        model.syncSession()
         accept(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
     }
 

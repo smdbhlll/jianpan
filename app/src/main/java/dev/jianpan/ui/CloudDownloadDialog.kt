@@ -134,7 +134,7 @@ fun CloudDownloadDialog(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            error = (e.message ?: "提交失败") + "；若请求超时，请先刷新任务确认，避免重复提交"
+                            error = e.message ?: "提交失败"
                         } finally {
                             busy = false
                         }

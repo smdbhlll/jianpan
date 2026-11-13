@@ -6,8 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val cloud115 = providers.gradleProperty("cloud115").orNull == "true"
-
 val localSigning =
     Properties().apply {
         val file = rootProject.file("signing/release.properties")
@@ -18,15 +16,14 @@ android {
     namespace = "dev.jianpan"
     compileSdk = 36
     defaultConfig {
-        applicationId = if (cloud115) "dev.jianpan.cloud115" else "dev.jianpan"
-        buildConfigField("boolean", "CLOUD115", cloud115.toString())
-        manifestPlaceholders["appLabel"] = if (cloud115) "简盘115" else "简盘"
-        manifestPlaceholders["shareHost"] = if (cloud115) "115.com" else "pan.baidu.com"
-        manifestPlaceholders["legacyShareHost"] = if (cloud115) "115.com" else "yun.baidu.com"
+        applicationId = "dev.jianpan.unified"
+        manifestPlaceholders["appLabel"] = "简盘融合版"
+        manifestPlaceholders["shareHost"] = "pan.baidu.com"
+        manifestPlaceholders["legacyShareHost"] = "yun.baidu.com"
         minSdk = 29
         targetSdk = 36
-        versionCode = if (cloud115) 4 else 10
-        versionName = if (cloud115) "0.1.3" else "0.6.4"
+        versionCode = 2
+        versionName = "0.7.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -39,15 +36,15 @@ android {
             }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".verification"
+        }
         release {
             isMinifyEnabled = false
             if (localSigning.isNotEmpty())
                 signingConfig = signingConfigs.getByName("personalRelease")
         }
     }
-    val cloudManifest = if (cloud115) "src/cloud115/AndroidManifest.xml" else "src/baidu/AndroidManifest.xml"
-    sourceSets.getByName("debug").manifest.srcFile(cloudManifest)
-    sourceSets.getByName("release").manifest.srcFile(cloudManifest)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -57,6 +54,8 @@ android {
         compose = true
         buildConfig = true
     }
+    sourceSets.getByName("test").java.srcDir("src/testSupport/java")
+    sourceSets.getByName("androidTest").java.srcDir("src/testSupport/java")
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 

@@ -33,6 +33,16 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackRegressionTest {
+    @org.junit.Before
+    fun selectBaiduProfile() {
+        val context =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val cloud = context.applicationContext as CloudApp
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            cloud.ensureProvider(dev.jianpan.core.CloudProvider.BAIDU)
+        }
+    }
+
     private val ins = InstrumentationRegistry.getInstrumentation()
     private val app
         get() = ins.targetContext.applicationContext as CloudApp
