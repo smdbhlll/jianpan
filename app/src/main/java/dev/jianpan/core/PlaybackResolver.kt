@@ -72,7 +72,7 @@ class PlaybackResolver(client: OkHttpClient) {
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
-                failures.add("${routes[i].label}：${e.message ?: "无法获取播放地址"}")
+                failures.add("${routes[i].label}：${requestError(e, "无法获取播放地址")}")
             }
         }
         throw IOException(

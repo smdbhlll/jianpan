@@ -3,12 +3,14 @@ package dev.jianpan.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.jianpan.CloudApp
 import dev.jianpan.core.*
@@ -25,7 +27,12 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
-class CloudModel(application: Application) : AndroidViewModel(application) {
+class CloudModel
+@JvmOverloads
+constructor(
+    application: Application,
+    private val savedState: SavedStateHandle = SavedStateHandle(),
+) : AndroidViewModel(application) {
     val app = application as CloudApp
     private var boundApi = app.api
     val api
@@ -47,9 +54,18 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     private val gate = Mutex()
     private var verifiedOwner = app.session.accountId()
+    private val restoredBrowse =
+        savedState.get<Bundle>("browse")?.takeIf {
+            app.session.loggedIn() &&
+                it.getString("profile") == app.profile.id &&
+                it.getString("owner") == app.session.accountId()
+        }
     val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
-    var page by mutableIntStateOf(0)
-    var path by mutableStateOf("/")
+    var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 3) ?: 0)
+    var path by
+        mutableStateOf(
+            runCatching { cloudPath(restoredBrowse?.getString("path") ?: "/") }.getOrDefault("/")
+        )
     var files by mutableStateOf<List<Node>>(emptyList())
     var hasSession by mutableStateOf(app.session.loggedIn())
         private set
@@ -66,8 +82,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     var message by mutableStateOf("")
     var selected by mutableStateOf<Set<String>>(emptySet())
     var history by mutableStateOf(loadHistory())
-    var searching by mutableStateOf(false)
-    var query by mutableStateOf("")
+    var searching by mutableStateOf(restoredBrowse?.getBoolean("searching") ?: false)
+    var query by mutableStateOf(restoredBrowse?.getString("query").orEmpty())
     private val sortPreferences
         get() = FolderSortPreferences(prefs)
 
@@ -111,7 +127,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         mutableStateOf(prefs.getString("downloadFolderName", "尚未选择目录").orEmpty())
         private set
 
-    var filter by mutableIntStateOf(0)
+    var filter by mutableIntStateOf(restoredBrowse?.getInt("filter")?.coerceIn(0, 4) ?: 0)
     var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
     var shareSelected by mutableStateOf<Set<String>>(emptySet())
@@ -152,7 +168,32 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         get() = app.transfers.state
 
     init {
-        if (app.session.loggedIn()) verify()
+        account?.let { app.loadAvatar(it.avatar) }
+        restoredBrowse?.let {
+            listStates[listKey] =
+                LazyListState(
+                    it.getInt("index").coerceAtLeast(0),
+                    it.getInt("offset").coerceAtLeast(0),
+                )
+        }
+        if (app.session.loggedIn()) verify(forceAccount = false)
+        if (searching && query.isNotBlank()) search(query)
+    }
+
+    fun saveBrowseState() {
+        val list = listState()
+        savedState["browse"] =
+            Bundle().apply {
+                putString("profile", app.profile.id)
+                putString("owner", app.session.accountId())
+                putString("path", path)
+                putInt("page", page)
+                putInt("filter", filter)
+                putBoolean("searching", searching)
+                putString("query", query)
+                putInt("index", list.firstVisibleItemIndex)
+                putInt("offset", list.firstVisibleItemScrollOffset)
+            }
     }
 
     private fun loadHistory(): List<String> = runCatching {
@@ -181,7 +222,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (profileId == app.profile.id) error = e.message ?: "操作失败"
+                    currentCoroutineContext().ensureActive()
+                    if (profileId == app.profile.id) error = requestError(e, "操作失败")
                 } finally {
                     if (profileId == app.profile.id) busy = false
                 }
@@ -189,7 +231,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO) { block() }
+    private suspend fun <T> io(block: () -> T): T = cloudIo { block() }
 
     private fun restoreAccount(): Account? = runCatching {
         if (!app.session.loggedIn() || app.session.accountId().isBlank()) return@runCatching null
@@ -206,7 +248,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
         .getOrNull()
 
-    private fun saveAccount(a: Account) {
+    private fun saveAccount(a: Account, refreshAvatar: Boolean = false) {
         app.profiles.rename(app.profile.id, a.name)
         prefs
             .edit()
@@ -220,9 +262,21 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     .put("used", a.used)
                     .put("total", a.total)
                     .put("uk", a.uk)
+                    .put("updatedAt", System.currentTimeMillis())
                     .toString(),
             )
             .apply()
+        app.loadAvatar(a.avatar, refreshAvatar)
+    }
+
+    private fun freshAccount(): Account? = account?.takeIf {
+        runCatching {
+                val snapshot = JSONObject(prefs.getString("accountSnapshot", "")!!)
+                snapshot.optString("owner") == app.session.accountId() &&
+                    System.currentTimeMillis() - snapshot.optLong("updatedAt") in
+                        0 until 15 * 60_000
+            }
+            .getOrDefault(false)
     }
 
     /** A standalone cloud-download window can log in or change accounts while home is stopped. */
@@ -262,7 +316,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         verifiedOwner = owner
         hasSession = loggedIn
         account = restoreAccount()
-        if (loggedIn) verify()
+        account?.let { app.loadAvatar(it.avatar) }
+        if (loggedIn) verify(forceAccount = false)
     }
 
     fun switchProfile(id: String) {
@@ -274,14 +329,15 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         switchProfile(app.profiles.add(provider).id)
     }
 
-    fun verify() {
+    fun verify(forceAccount: Boolean = true) {
         val session = app.session
         val api = this.api
         val profileId = app.profile.id
         hasSession = app.session.loggedIn()
         restoringSession = hasSession
         runTask {
-            api.reset()
+            val cachedAccount = if (forceAccount) null else freshAccount()
+            if (cachedAccount == null) api.reset()
             try {
                 val owner = session.accountId()
                 val target = path
@@ -292,7 +348,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     val listing =
                         if (owner.isNotBlank()) async { loadDirectory(target, false, version) }
                         else null
-                    val connected = io { api.account().also { session.bindAccount(it.uk) } }
+                    val connected =
+                        cachedAccount ?: io { api.account().also { session.bindAccount(it.uk) } }
                     if (profileId != app.profile.id) return@coroutineScope
                     // A web login clears the bound account first, so a blank owner also means the
                     // previous account's path and list state must not carry over.
@@ -308,7 +365,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                     if (!app.session.loggedIn()) return@coroutineScope
                     account = connected
                     verifiedOwner = app.session.accountId()
-                    saveAccount(connected)
+                    if (cachedAccount == null) saveAccount(connected, refreshAvatar = forceAccount)
                     if (listing != null && owner == app.session.accountId()) listing.await()
                     else loadDirectory(path, false, ++browseVersion)
                 }
@@ -365,6 +422,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 if (profileId != app.profile.id) throw e
                 // A listing failure after authentication must not discard valid credentials.
                 if (imported && !authenticated) {
@@ -385,7 +443,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         val owner = app.session.accountId()
         val cached = io { if (owner.isBlank()) null else app.directoryCache.read(owner, target) }
         if (version != browseVersion) return
-        files = cached?.files.orEmpty()
+        if (cached != null) files = cached.files
         if (cached != null && cached.fresh && !force) {
             listingLoading = false
             return
@@ -405,10 +463,9 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
                         files = batch
                 }
                 try {
-                    val loaded =
-                        runInterruptible(Dispatchers.IO) {
-                            api.listProgressive(target) { updates.trySend(it) }
-                        }
+                    val loaded = cloudIo {
+                        api.listProgressive(target) { updates.trySend(it) }
+                    }
                     updates.close()
                     display.join()
                     if (version == browseVersion) files = loaded
@@ -428,9 +485,12 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         val valid = cloudPath(target)
         val version = ++browseVersion
         browseJob?.cancel()
+        val previousPath = path
         path = valid
         restoreSort()
-        files = app.directoryCache.peek(app.session.accountId(), valid)?.files.orEmpty()
+        // Keep a populated list visible while refreshing the same directory.
+        val memory = app.directoryCache.peek(app.session.accountId(), valid)
+        if (memory != null) files = memory.files else if (previousPath != valid) files = emptyList()
         closeSearch()
         selected = emptySet()
         filter = 0
@@ -441,7 +501,8 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "无法加载文件"
+                currentCoroutineContext().ensureActive()
+                if (version == browseVersion) error = requestError(e, "无法加载文件")
             } finally {
                 if (version == browseVersion) listingLoading = false
             }
@@ -450,12 +511,12 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         if (account != null || hasSession) {
-            if (searching && query.isNotBlank()) search(query) else browse(path, true)
+            if (searching && query.isNotBlank()) search(query, force = true) else browse(path, true)
         }
     }
 
     fun readCacheUsage() {
-        accountScope.launch { cacheBytes = io { app.cache.size() } }
+        accountScope.launch { cacheBytes = io { app.cache.size() + app.avatars.size() } }
     }
 
     fun changeCacheLimit(mb: Int) = runTask {
@@ -487,25 +548,36 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
         searchLoading = false
     }
 
-    fun search(word: String) {
+    fun search(word: String, force: Boolean = false) {
         val w = word.trim()
         if (w.isBlank()) return
         searchJob?.cancel()
         val version = ++searchVersion
         searching = true
+        val previousQuery = query
         query = w
         selected = emptySet()
         searchLoading = true
-        searchResults = emptyList()
+        val owner = app.session.accountId()
+        val cached = app.searchCache.read(owner, w)
+        if (cached != null) searchResults = cached
+        else if (previousQuery != w) searchResults = emptyList()
         remember(w)
+        if (cached != null && !force) {
+            searchLoading = false
+            return
+        }
+        val epoch = app.searchCache.generation
         searchJob = accountScope.launch {
             try {
-                val result = runInterruptible(Dispatchers.IO) { api.search(w) }
+                val result = cloudIo { api.search(w) }
                 if (version == searchVersion) searchResults = result
+                app.searchCache.write(owner, w, result, epoch)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (version == searchVersion) error = e.message ?: "搜索失败"
+                currentCoroutineContext().ensureActive()
+                if (version == searchVersion) error = requestError(e, "搜索失败")
             } finally {
                 if (version == searchVersion) searchLoading = false
             }
@@ -569,6 +641,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
             io {
                 api.mkdir(parent, name)
                 app.directoryCache.invalidate(app.session.accountId(), listOf(parent))
+                app.searchCache.invalidate()
             }
             reload()
             message = "文件夹已创建"
@@ -577,18 +650,50 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "") =
         runTask {
-            io {
-                api.manage(op, target, destination, newName)
-                app.directoryCache.invalidate(
-                    app.session.accountId(),
-                    target.map { parentPath(it.path) } +
-                        listOf(path) +
-                        listOfNotNull(destination.takeIf { it.isNotBlank() }),
-                )
+            val operationApi = api
+            val owner = app.session.accountId()
+            val sourcePath = path
+            browseJob?.cancelAndJoin()
+            ++browseVersion
+            searchJob?.cancelAndJoin()
+            ++searchVersion
+            searchLoading = false
+            val failure =
+                try {
+                    io { operationApi.manage(op, target, destination, newName) }
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    e
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        app.directoryCache.invalidate(
+                            owner,
+                            target.map { parentPath(it.path) } +
+                                listOf(sourcePath) +
+                                listOfNotNull(destination.takeIf { it.isNotBlank() }),
+                        )
+                        app.searchCache.invalidate()
+                    }
+                }
+            try {
+                reload()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw failure ?: e
             }
-            reload()
+            if (failure != null) {
+                selected =
+                    selected.intersect(
+                        (if (searching) searchResults else files).map { it.path }.toSet()
+                    )
+                throw failure
+            }
             selected = emptySet()
-            message = if (is115) "115 已接收操作，目录已刷新" else "操作已完成"
+            message = if (op == "delete") "已删除 ${target.size} 个项目" else "操作已完成"
         }
 
     private suspend fun reload() {
@@ -630,7 +735,11 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
 
     fun saveShare(destination: String) = runTask {
         val s = shareListing ?: return@runTask
-        io { api.saveShare(s, s.nodes.filter { it.remoteId in shareSelected }, destination) }
+        io {
+            api.saveShare(s, s.nodes.filter { it.remoteId in shareSelected }, destination)
+            app.directoryCache.invalidate(app.session.accountId(), listOf(destination))
+            app.searchCache.invalidate()
+        }
         shareListing = null
         shareInput = ""
         message = "分享资源已保存到 $destination"
@@ -638,6 +747,7 @@ class CloudModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun play(node: Node, transcode: Boolean = false) {
+        saveBrowseState()
         app.startActivity(
             Intent(app, PlayerActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -65,8 +65,7 @@ fun CloudDownloadDialog(
         metadataLoading = true
         metadataError = ""
         try {
-            val result =
-                runInterruptible(Dispatchers.IO) { model.app.magnetMetadata.resolve(validMagnet) }
+            val result = cloudIo { model.app.magnetMetadata.resolve(validMagnet) }
             check(owner == model.app.session.accountId() && profile == model.app.profile.id) {
                 "账号已变化"
             }
@@ -74,7 +73,7 @@ fun CloudDownloadDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            metadataError = e.message ?: "无法读取文件清单"
+            metadataError = requestError(e, "无法读取文件清单")
         } finally {
             metadataLoading = false
         }
@@ -85,13 +84,13 @@ fun CloudDownloadDialog(
             loadingTasks = true
             error = ""
             try {
-                val result = runInterruptible(Dispatchers.IO) { api.cloudTasks() }
+                val result = cloudIo { api.cloudTasks() }
                 check(owner == model.app.session.accountId()) { "账号已变化，请重新打开云下载" }
                 tasks = result
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "无法读取任务"
+                error = requestError(e, "无法读取任务")
             } finally {
                 loadingTasks = false
             }
@@ -199,8 +198,11 @@ fun CloudDownloadDialog(
                                             scope.launch {
                                                 try {
                                                     CloudSubmissionWorker.retry(model.app, task)
+                                                } catch (e: CancellationException) {
+                                                    throw e
                                                 } catch (e: Exception) {
-                                                    error = e.message.orEmpty()
+                                                    currentCoroutineContext().ensureActive()
+                                                    error = requestError(e, "重试提交失败")
                                                 }
                                             }
                                         },
@@ -278,7 +280,8 @@ fun CloudDownloadDialog(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            error = e.message ?: "任务保存失败"
+                            currentCoroutineContext().ensureActive()
+                            error = requestError(e, "任务保存失败")
                         } finally {
                             submitting = false
                         }

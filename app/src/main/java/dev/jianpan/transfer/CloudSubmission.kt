@@ -171,7 +171,7 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                 app.api.withClient(client) as? Pan115Api ?: return@withContext Result.failure()
             try {
                 app.cloudSubmissions.update(id, CLOUD_SENDING)
-                runInterruptible {
+                cloudIo {
                     check(active()) { "账号已变化" }
                     if (task.indices == null) api.addMagnet(task.magnet, task.destination)
                     else api.addSelectedMagnet(task.magnet, task.destination, task.indices)
@@ -184,7 +184,8 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                     app.cloudSubmissions.update(
                         id,
                         CLOUD_REVIEW,
-                        (e.message ?: "提交失败") + "；重试前请核对 115 任务，避免重复提交",
+                        (if (e is CancellationException) "提交已中断，结果尚未确认"
+                        else requestError(e, "提交失败")) + "；重试前请核对 115 任务，避免重复提交",
                     )
                     notify(task, "云下载提交未确认")
                 }

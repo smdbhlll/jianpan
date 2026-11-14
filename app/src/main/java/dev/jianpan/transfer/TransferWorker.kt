@@ -116,14 +116,18 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 if (task.upload) upload(task) else download(task)
                 active()
                 updateRunning { it.copy(status = DONE, done = it.total, error = "") }
-                if (task.upload && store.get(taskId)?.status == DONE) File(task.local).delete()
+                if (task.upload && store.get(taskId)?.status == DONE) {
+                    app.directoryCache.invalidate(task.owner, listOf(parentPath(task.node.path)))
+                    app.searchCache.invalidate()
+                    File(task.local).delete()
+                }
                 Result.success()
             } catch (e: Exception) {
                 store.update(taskId) {
                     if (it.worker == id.toString() && it.status in setOf(RUNNING, QUEUED))
                         it.copy(
                             status = if (isStopped) PAUSED else ERROR,
-                            error = e.message ?: "传输失败",
+                            error = if (isStopped) "传输已暂停" else requestError(e, "传输失败"),
                         )
                     else it
                 }

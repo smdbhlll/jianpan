@@ -177,13 +177,17 @@ class ReleaseSixTest {
                         }
                     }
                     await("资料").longClick()
-                    await("重命名")
+                    await("已选 1 项")
+                    assertFalse(device.hasObject(By.text("首页")))
                     await("移动")
-                    await("复制")
                     await("下载")
                     await("分享")
+                    desc("已选文件更多").click()
+                    await("重命名")
+                    await("复制")
                     device.executeShellCommand("screencap -p /data/local/tmp/v06-file-sheet.png")
                     device.pressBack()
+                    device.pressBack() // leave selection before sorting
                     desc("更多操作").click()
                     await("排序方式 ↑").click()
                     await("按名称 ↑").click()
@@ -196,9 +200,9 @@ class ReleaseSixTest {
                     }
                     await("按名称 ↓").click()
                     await("按名称 ↑")
-                    await("按时间").click()
-                    await("按时间 ↓").click()
-                    await("按时间 ↑")
+                    await("按修改时间").click()
+                    await("按修改时间 ↓").click()
+                    await("按修改时间 ↑")
                     await("按大小").click()
                     await("按大小 ↓").click()
                     await("按大小 ↑")
@@ -225,8 +229,9 @@ class ReleaseSixTest {
                     desc("文件操作 报告.txt").click()
                     await("多选").click()
                     await("已选 1 项")
-                    desc("已选文件操作").click()
                     await("下载")
+                    desc("已选文件更多").click()
+                    await("复制")
                     device.pressBack()
                     device.pressBack() // clear selection
                     desc("关闭搜索").click()

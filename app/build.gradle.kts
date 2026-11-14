@@ -17,13 +17,13 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "dev.jianpan.unified"
-        manifestPlaceholders["appLabel"] = "简盘融合版"
+        manifestPlaceholders["appLabel"] = "简盘"
         manifestPlaceholders["shareHost"] = "pan.baidu.com"
         manifestPlaceholders["legacyShareHost"] = "yun.baidu.com"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.7"
+        versionCode = 11
+        versionName = "0.7.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

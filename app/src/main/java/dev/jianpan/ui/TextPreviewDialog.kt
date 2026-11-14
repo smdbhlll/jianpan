@@ -16,8 +16,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.jianpan.core.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 
 @Composable
 fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
@@ -26,15 +24,14 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(node) {
         try {
-            document =
-                runInterruptible(Dispatchers.IO) {
-                    TextPreview(model.app.http, model.api, model.app.cache)
-                        .read(model.app.session.accountId(), node)
-                }
+            document = cloudIo {
+                TextPreview(model.app.http, model.api, model.app.cache)
+                    .read(model.app.session.accountId(), node)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failure = e.message ?: "无法预览文本"
+            failure = requestError(e, "无法预览文本")
         } finally {
             loading = false
         }

@@ -8,6 +8,35 @@ import org.junit.Test
 
 class CacheAndTextTest {
     @Test
+    fun avatarsIgnoreExpiringSignaturesButKeepAccountAndImageIdentity() {
+        assertEquals(
+            avatarCacheKey("115:a", "https://avatar.example/a.jpg?id=4&token=old&t=1"),
+            avatarCacheKey("115:a", "https://avatar.example/a.jpg?id=4&token=new&t=2"),
+        )
+        assertNotEquals(
+            avatarCacheKey("a", "https://avatar.example/a"),
+            avatarCacheKey("b", "https://avatar.example/a"),
+        )
+        assertNotEquals(
+            avatarCacheKey("a", "https://avatar.example/a?id=1"),
+            avatarCacheKey("a", "https://avatar.example/a?id=2"),
+        )
+    }
+
+    @Test
+    fun recentSearchesAreAccountScopedAndInvalidationRejectsInflightResults() {
+        val cache = SearchCache()
+        val files = listOf(Node(1, "/a", "a", false))
+        cache.write("alice", "a", files, cache.generation)
+        assertEquals(files, cache.read("alice", "a"))
+        assertNull(cache.read("bob", "a"))
+        val old = cache.generation
+        cache.invalidate()
+        cache.write("alice", "a", files, old)
+        assertNull(cache.read("alice", "a"))
+    }
+
+    @Test
     fun lruBudgetResizeAndClearRejectInflightWrites() {
         val folder = Files.createTempDirectory("cache").toFile()
         val cache = BoundedCache(folder, 12)

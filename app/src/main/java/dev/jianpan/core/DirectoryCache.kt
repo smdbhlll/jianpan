@@ -6,7 +6,7 @@ import org.json.JSONObject
 class DirectoryCache(private val disk: BoundedCache) {
     data class Listing(val files: List<Node>, val time: Long) {
         val fresh
-            get() = System.currentTimeMillis() - time < 60_000
+            get() = System.currentTimeMillis() - time in 0 until 5 * 60_000
     }
 
     private val memory = LinkedHashMap<String, Listing>(16, .75f, true)

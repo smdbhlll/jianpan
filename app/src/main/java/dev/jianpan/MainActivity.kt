@@ -14,7 +14,6 @@ import androidx.activity.viewModels
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,10 +35,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -53,17 +51,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import dev.jianpan.core.*
 import dev.jianpan.transfer.*
 import dev.jianpan.ui.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val model: CloudModel by viewModels()
@@ -117,8 +111,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        model.saveBrowseState()
         outState.putString("pendingIncoming", incoming)
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onStop() {
+        model.saveBrowseState()
+        super.onStop()
     }
 }
 
@@ -222,6 +222,7 @@ private fun CloudScreenContent(
             "preview" -> textPreview = nodes.singleOrNull()
             "info" -> details = nodes.singleOrNull()
             "compatible" -> nodes.singleOrNull()?.let { model.play(it, true) }
+            "play" -> nodes.singleOrNull()?.let { model.play(it) }
         }
     }
     LaunchedEffect(incoming) {
@@ -502,46 +503,51 @@ private fun CloudScreenContent(
                             )
                         },
                         bottomBar = {
-                            Surface(color = MaterialTheme.colorScheme.surface) {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .windowInsetsPadding(WindowInsets.navigationBars)
-                                        .height(52.dp)
-                                        .testTag("compactBottomBar")
-                                ) {
-                                    (listOf(Triple(0, "首页", "home")) +
-                                            (if (model.is115) listOf(Triple(3, "磁力搜索", "search"))
-                                            else emptyList()) +
-                                            listOf(
-                                                Triple(1, "传输", "transfer"),
-                                                Triple(2, "设置", "settings"),
-                                            ))
-                                        .forEach { (i, name, icon) ->
-                                            val color =
-                                                if (model.page == i) CloudBlue else CloudMuted
-                                            Column(
-                                                Modifier.weight(1f)
-                                                    .fillMaxHeight()
-                                                    .selectable(
-                                                        selected = model.page == i,
-                                                        role = Role.Tab,
-                                                        onClick = { model.page = i },
-                                                    ),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center,
-                                            ) {
-                                                CloudIcon(icon, color, 21.dp)
-                                                Text(
-                                                    name,
-                                                    color = color,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 14.sp,
-                                                    modifier = Modifier.padding(top = 2.dp),
-                                                )
+                            if (model.page == 0 && model.selected.isNotEmpty()) {
+                                SelectionActionBar(model, ::action, navigationPadding = true)
+                            } else
+                                Surface(color = MaterialTheme.colorScheme.surface) {
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .windowInsetsPadding(WindowInsets.navigationBars)
+                                            .height(52.dp)
+                                            .testTag("compactBottomBar")
+                                    ) {
+                                        (listOf(Triple(0, "首页", "home")) +
+                                                (if (model.is115)
+                                                    listOf(Triple(3, "磁力搜索", "search"))
+                                                else emptyList()) +
+                                                listOf(
+                                                    Triple(1, "传输", "transfer"),
+                                                    Triple(2, "设置", "settings"),
+                                                ))
+                                            .forEach { (i, name, icon) ->
+                                                val color =
+                                                    if (model.page == i) CloudBlue else CloudMuted
+                                                Column(
+                                                    Modifier.weight(1f)
+                                                        .fillMaxHeight()
+                                                        .selectable(
+                                                            selected = model.page == i,
+                                                            role = Role.Tab,
+                                                            onClick = { model.page = i },
+                                                        ),
+                                                    horizontalAlignment =
+                                                        Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center,
+                                                ) {
+                                                    CloudIcon(icon, color, 21.dp)
+                                                    Text(
+                                                        name,
+                                                        color = color,
+                                                        fontSize = 11.sp,
+                                                        lineHeight = 14.sp,
+                                                        modifier = Modifier.padding(top = 2.dp),
+                                                    )
+                                                }
                                             }
-                                        }
+                                    }
                                 }
-                            }
                         },
                     ) { padding ->
                         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -591,10 +597,6 @@ private fun CloudScreenContent(
                                         add = { openCloudDownload("") },
                                     )
                             }
-                            if (model.busy || model.listingLoading)
-                                LinearProgressIndicator(
-                                    Modifier.fillMaxWidth().align(Alignment.TopCenter)
-                                )
                         }
                     }
                 }
@@ -742,7 +744,6 @@ private fun FilesScreen(
     action: (String, List<Node>) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        var selectionMenu by remember { mutableStateOf(false) }
         if (
             model.account == null &&
                 model.files.isEmpty() &&
@@ -817,24 +818,6 @@ private fun FilesScreen(
                     onClick = { model.selected = model.sortedFiles(false).map { it.path }.toSet() }
                 ) {
                     Text("全选")
-                }
-                Box {
-                    IconButton(
-                        onClick = { selectionMenu = true },
-                        modifier = Modifier.semantics { contentDescription = "已选文件操作" },
-                    ) {
-                        CloudIcon("more")
-                    }
-                    FileActionsMenu(
-                        model.selection(),
-                        selectionMenu,
-                        { selectionMenu = false },
-                        action = { name ->
-                            selectionMenu = false
-                            action(name, model.selection())
-                        },
-                        select = { selectionMenu = false },
-                    )
                 }
             }
         }
@@ -1301,7 +1284,7 @@ private fun SettingsScreen(
                 }
                 SettingAction(
                     "清理缓存",
-                    "已用 ${bytes(model.cacheBytes)} · 缩略图、目录与文本预览",
+                    "已用 ${bytes(model.cacheBytes)} · 头像、缩略图、目录与文本预览",
                     { model.clearCache() },
                 )
             }
@@ -1380,6 +1363,10 @@ private fun SettingsScreen(
 @Composable
 private fun AccountCard(model: CloudModel, openAccounts: () -> Unit) {
     val a = model.account
+    val avatars by model.app.avatars.images.collectAsState()
+    val owner = model.app.session.accountId()
+    val avatar = avatars[owner]
+    LaunchedEffect(owner, a?.avatar) { model.app.loadAvatar(a?.avatar.orEmpty()) }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -1401,23 +1388,9 @@ private fun AccountCard(model: CloudModel, openAccounts: () -> Unit) {
                     color = CloudBlue,
                     fontWeight = FontWeight.Bold,
                 )
-                if (!a?.avatar.isNullOrBlank())
-                    AsyncImage(
-                        model =
-                            remember(a!!.avatar, model.app.session.accountId()) {
-                                coil.request.ImageRequest.Builder(model.app)
-                                    .data(
-                                        CachedImage(
-                                            a.avatar,
-                                            "${model.app.session.accountId()}:avatar:${a.avatar}",
-                                        )
-                                    )
-                                    .memoryCacheKey(
-                                        "${model.app.session.accountId()}:avatar:${a.avatar}"
-                                    )
-                                    .build()
-                            },
-                        imageLoader = model.app.imageLoader,
+                if (avatar != null)
+                    Image(
+                        bitmap = remember(avatar) { avatar.asImageBitmap() },
                         contentDescription = "账号头像",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
@@ -1538,7 +1511,7 @@ private fun FileItem(
         tonalElevation = 1.dp,
         modifier =
             Modifier.fillMaxWidth()
-                .combinedClickable(onClick = open, onLongClick = { menu = true }),
+                .combinedClickable(onClick = open, onLongClick = { if (!selected) select() }),
     ) {
         Row(
             Modifier.padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -1590,27 +1563,28 @@ private fun FileItem(
                     color = CloudMuted,
                 )
             }
-            Box {
-                IconButton(
-                    onClick = { menu = true },
-                    modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
-                ) {
-                    CloudIcon("more", CloudMuted)
+            if (!selectionMode)
+                Box {
+                    IconButton(
+                        onClick = { menu = true },
+                        modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
+                    ) {
+                        CloudIcon("more", CloudMuted)
+                    }
+                    FileActionsMenu(
+                        listOf(node),
+                        menu,
+                        { menu = false },
+                        action = { name ->
+                            menu = false
+                            if (name == "play") model.play(node) else action(name)
+                        },
+                        select = {
+                            menu = false
+                            select()
+                        },
+                    )
                 }
-                FileActionsMenu(
-                    listOf(node),
-                    menu,
-                    { menu = false },
-                    action = { name ->
-                        menu = false
-                        if (name == "play") model.play(node) else action(name)
-                    },
-                    select = {
-                        menu = false
-                        select()
-                    },
-                )
-            }
         }
     }
 }
@@ -1893,21 +1867,35 @@ fun DestinationDialog(
     var error by remember { mutableStateOf("") }
     var loadedPath by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
+    var handledRetry by remember { mutableIntStateOf(0) }
     LaunchedEffect(path, retry) {
         loading = true
         loadedPath = null
         error = ""
         folders = emptyList()
         try {
-            val result =
-                runInterruptible(Dispatchers.IO) { model.api.list(path).filter { it.directory } }
+            val force = retry != handledRetry
+            handledRetry = retry
+            val result = cloudIo {
+                val cached = model.app.directoryCache.read(owner, path)
+                val all =
+                    if (!force && cached?.fresh == true) cached.files
+                    else {
+                        val epoch = model.app.cache.generation
+                        model.api.list(path).also {
+                            if (owner == model.app.session.accountId())
+                                model.app.directoryCache.write(owner, path, it, epoch)
+                        }
+                    }
+                all.filter { it.directory }
+            }
             check(owner == model.app.session.accountId()) { "账号已变化，请重新选择目录" }
             folders = result
             loadedPath = path
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message.orEmpty()
+            error = requestError(e, "无法加载目录")
         } finally {
             loading = false
         }
@@ -1958,6 +1946,7 @@ fun DestinationDialog(
                         ) {
                             Text("上级目录")
                         }
+                    TextButton(onClick = { retry++ }, enabled = !loading) { Text("刷新") }
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotBlank()) {
@@ -2162,70 +2151,6 @@ private fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) 
 }
 
 @Composable
-private fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
-    var source by remember(node.path) { mutableStateOf<MediaSource?>(null) }
-    var failure by remember { mutableStateOf("") }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(node.path) {
-        runCatching { withContext(Dispatchers.IO) { model.api.downloadSource(node) } }
-            .onSuccess { source = it }
-            .onFailure { failure = it.message.orEmpty() }
-    }
-    Dialog(
-        onDismissRequest = close,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            Modifier.fillMaxSize()
-                .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = close) { Text("返回") }
-                Text(node.name, Modifier.weight(1f), color = Color.White, maxLines = 1)
-                TextButton(onClick = { model.download(listOf(node)) }) { Text("下载") }
-            }
-            Box(
-                Modifier.fillMaxWidth().weight(1f).pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 6f)
-                        offset = if (scale > 1) offset + pan else Offset.Zero
-                    }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                val preparedSource = source
-                if (preparedSource == null && failure.isBlank()) CircularProgressIndicator()
-                if (preparedSource != null)
-                    AsyncImage(
-                        model =
-                            remember(node, preparedSource, model.app.session.accountId()) {
-                                model.app.originalImageRequest(node, preparedSource)
-                            },
-                        imageLoader = model.app.imageLoader,
-                        contentDescription = node.name,
-                        modifier =
-                            Modifier.fillMaxSize()
-                                .graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offset.x,
-                                    translationY = offset.y,
-                                ),
-                        contentScale = ContentScale.Fit,
-                        onError = { failure = "无法加载原图，可下载后查看" },
-                    )
-                if (failure.isNotBlank()) Text(failure, color = Color.White)
-            }
-        }
-    }
-}
-
-@Composable
 private fun ShareBrowserDialog(model: CloudModel) {
     val share = model.shareListing ?: return
     var destination by remember { mutableStateOf(model.path) }
@@ -2318,7 +2243,6 @@ private fun SearchScreen(
     open: (Node) -> Unit,
     action: (String, List<Node>) -> Unit,
 ) {
-    var selectionMenu by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize().semantics { paneTitle = "搜索文件" }, color = CloudBg) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchPanel(model, close)
@@ -2336,49 +2260,42 @@ private fun SearchScreen(
                     ) {
                         Text("全选")
                     }
-                    Box {
-                        IconButton(
-                            onClick = { selectionMenu = true },
-                            modifier = Modifier.semantics { contentDescription = "已选文件操作" },
-                        ) {
-                            CloudIcon("more")
+                }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (model.searchLoading && model.searchResults.isEmpty())
+                    CircularProgressIndicator(
+                        Modifier.size(28.dp).align(Alignment.Center),
+                        strokeWidth = 2.dp,
+                    )
+                else if (
+                    model.query.isNotBlank() &&
+                        !model.searchLoading &&
+                        model.searchResults.isEmpty()
+                )
+                    EmptyContent("没有匹配的文件", "换个关键词试试")
+                else
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = model.listState(true),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(model.sortedFiles(true), key = { it.path }) { n ->
+                            FileItem(
+                                model,
+                                n,
+                                n.path in model.selected,
+                                model.selected.isNotEmpty(),
+                                open = {
+                                    if (model.selected.isNotEmpty()) model.toggle(n) else open(n)
+                                },
+                                select = { model.toggle(n) },
+                                action = { name -> action(name, listOf(n)) },
+                            )
                         }
-                        FileActionsMenu(
-                            model.selection(),
-                            selectionMenu,
-                            { selectionMenu = false },
-                            action = { name ->
-                                selectionMenu = false
-                                action(name, model.selection())
-                            },
-                            select = { selectionMenu = false },
-                        )
                     }
-                }
-            if (model.searchLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (model.query.isNotBlank() && !model.searchLoading && model.searchResults.isEmpty())
-                EmptyContent("没有匹配的文件", "换个关键词试试")
-            else
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    state = model.listState(true),
-                    contentPadding = PaddingValues(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(model.sortedFiles(true), key = { it.path }) { n ->
-                        FileItem(
-                            model,
-                            n,
-                            n.path in model.selected,
-                            model.selected.isNotEmpty(),
-                            open = {
-                                if (model.selected.isNotEmpty()) model.toggle(n) else open(n)
-                            },
-                            select = { model.toggle(n) },
-                            action = { name -> action(name, listOf(n)) },
-                        )
-                    }
-                }
+            }
+            if (model.selected.isNotEmpty()) SelectionActionBar(model, action)
         }
     }
 }
@@ -2429,12 +2346,76 @@ private fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, star
 }
 
 @Composable
+private fun SelectionActionBar(
+    model: CloudModel,
+    action: (String, List<Node>) -> Unit,
+    navigationPadding: Boolean = false,
+) {
+    var more by remember { mutableStateOf(false) }
+    val nodes = model.selection()
+    LaunchedEffect(model.selected) { more = false }
+    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
+                .testTag("selectionActionBar")
+        ) {
+            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                listOf(
+                        Triple("download", "download", "下载"),
+                        Triple("share", "share", "分享"),
+                        Triple("move", "move", "移动"),
+                        Triple("delete", "delete", "删除"),
+                        Triple("more", "more", "更多"),
+                    )
+                    .forEach { (id, icon, label) ->
+                        Box(Modifier.weight(1f)) {
+                            val tint = if (id == "delete") CloudRed else CloudBlue
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .clickable(enabled = !model.busy && nodes.isNotEmpty()) {
+                                        if (id == "more") more = true else action(id, nodes)
+                                    }
+                                    .padding(vertical = 8.dp)
+                                    .semantics { contentDescription = "已选文件$label" },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                CloudIcon(icon, if (model.busy) CloudMuted else tint, 22.dp)
+                                Text(
+                                    label,
+                                    color = if (model.busy) CloudMuted else tint,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (id == "more")
+                                FileActionsMenu(
+                                    nodes,
+                                    more && !model.busy,
+                                    { more = false },
+                                    action = { name ->
+                                        more = false
+                                        action(name, nodes)
+                                    },
+                                    select = { more = false },
+                                    overflowOnly = true,
+                                )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FileActionsMenu(
     nodes: List<Node>,
     expanded: Boolean,
     close: () -> Unit,
     action: (String) -> Unit,
     select: () -> Unit,
+    overflowOnly: Boolean = false,
 ) {
     val single = nodes.singleOrNull()
     CloudDropdownMenu(expanded && nodes.isNotEmpty(), close) {
@@ -2462,6 +2443,8 @@ private fun FileActionsMenu(
                 add(Triple("delete", "delete", "删除"))
             }
         operations.forEach { (id, icon, label) ->
+            if (overflowOnly && id in setOf("download", "share", "move", "delete", "select"))
+                return@forEach
             if (id == "delete") HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             DropdownMenuItem(
                 text = {

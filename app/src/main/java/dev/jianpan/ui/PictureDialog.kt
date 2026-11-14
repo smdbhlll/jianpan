@@ -1,0 +1,250 @@
+package dev.jianpan.ui
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import dev.jianpan.core.*
+import kotlinx.coroutines.*
+
+/** Offsets are always screen pixels, never multiplied by image scale. */
+@Stable
+class ImageZoomState {
+    private var animation: Job? = null
+
+    var scale by mutableFloatStateOf(1f)
+        private set
+
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+
+    var viewport by mutableStateOf(Size.Zero)
+        private set
+
+    var image by mutableStateOf(Size.Zero)
+        private set
+
+    fun updateViewport(value: Size) {
+        if (value != viewport) stopAnimation()
+        viewport = value
+        offset = bounded(offset, scale)
+    }
+
+    fun updateImage(value: Size) {
+        if (value != image) stopAnimation()
+        image = value
+        offset = bounded(offset, scale)
+    }
+
+    fun reset() {
+        stopAnimation()
+        scale = 1f
+        offset = Offset.Zero
+    }
+
+    fun stopAnimation() {
+        animation?.cancel()
+        animation = null
+    }
+
+    suspend fun doubleTap(position: Offset): Unit = coroutineScope {
+        stopAnimation()
+        if (image.width <= 0 || viewport.width <= 0) return@coroutineScope
+        val job = currentCoroutineContext().job
+        animation = job
+        val startScale = scale
+        val startOffset = offset
+        val endScale = if (startScale > 1.01f) 1f else 2.5f
+        val ratio = endScale / startScale
+        val endOffset =
+            if (endScale == 1f) Offset.Zero
+            else
+                bounded(startOffset * ratio + (viewport.center - position) * (ratio - 1f), endScale)
+        try {
+            animate(0f, 1f, animationSpec = tween(240, easing = FastOutSlowInEasing)) { fraction, _
+                ->
+                ensureActive()
+                scale = startScale + (endScale - startScale) * fraction
+                offset = bounded(startOffset + (endOffset - startOffset) * fraction, scale)
+            }
+            scale = endScale
+            offset = endOffset
+        } finally {
+            if (animation === job) animation = null
+        }
+    }
+
+    fun transform(centroid: Offset, pan: Offset, zoom: Float) {
+        stopAnimation()
+        if (image.width <= 0 || viewport.width <= 0 || !zoom.isFinite()) return
+        val next = (scale * zoom).coerceIn(1f, 6f)
+        val ratio = next / scale
+        offset = bounded(offset * ratio + (centroid - viewport.center) * (1f - ratio) + pan, next)
+        scale = next
+    }
+
+    private fun bounded(position: Offset, scale: Float): Offset {
+        if (image.width <= 0 || image.height <= 0 || viewport.width <= 0 || viewport.height <= 0)
+            return Offset.Zero
+        val fit = minOf(viewport.width / image.width, viewport.height / image.height)
+        val maxX = ((image.width * fit * scale - viewport.width) / 2f).coerceAtLeast(0f)
+        val maxY = ((image.height * fit * scale - viewport.height) / 2f).coerceAtLeast(0f)
+        return Offset(
+            if (maxX == 0f) 0f else position.x.coerceIn(-maxX, maxX),
+            if (maxY == 0f) 0f else position.y.coerceIn(-maxY, maxY),
+        )
+    }
+}
+
+@Composable
+fun ZoomablePicture(
+    request: ImageRequest,
+    imageLoader: coil.ImageLoader,
+    description: String,
+    modifier: Modifier = Modifier,
+    state: ImageZoomState = remember { ImageZoomState() },
+    onError: () -> Unit = {},
+    onLoaded: () -> Unit = {},
+) {
+    val scope = rememberCoroutineScope()
+    // Gestures stay on the untransformed viewport so pan is 1:1 at every magnification.
+    Box(
+        modifier
+            .clipToBounds()
+            .onSizeChanged {
+                state.updateViewport(Size(it.width.toFloat(), it.height.toFloat()))
+            }
+            .semantics { contentDescription = "图片预览" }
+            .pointerInput(state) {
+                detectTapGestures(
+                    onPress = { state.stopAnimation() },
+                    onDoubleTap = { position -> scope.launch { state.doubleTap(position) } },
+                )
+            }
+            .pointerInput(state) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    state.transform(centroid, pan, zoom)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = request,
+            imageLoader = imageLoader,
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier =
+                Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = state.scale
+                    scaleY = state.scale
+                    translationX = state.offset.x
+                    translationY = state.offset.y
+                },
+            onSuccess = {
+                state.updateImage(
+                    Size(
+                        it.result.drawable.intrinsicWidth.toFloat(),
+                        it.result.drawable.intrinsicHeight.toFloat(),
+                    )
+                )
+                onLoaded()
+            },
+            onError = { onError() },
+        )
+    }
+}
+
+@Composable
+fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
+    val owner = model.app.session.accountId()
+    var source by remember(owner, node) { mutableStateOf<MediaSource?>(null) }
+    var failure by remember(owner, node) { mutableStateOf("") }
+    var loading by remember(owner, node) { mutableStateOf(true) }
+    var attempt by remember(owner, node) { mutableIntStateOf(0) }
+    val zoom = remember(owner, node) { ImageZoomState() }
+    LaunchedEffect(owner, node, attempt) {
+        loading = true
+        failure = ""
+        source = null
+        zoom.reset()
+        try {
+            source = cloudIo { model.api.downloadSource(node) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = requestError(e, "无法加载原图")
+            loading = false
+        }
+    }
+    Dialog(
+        onDismissRequest = close,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier.fillMaxSize()
+                .background(Color.Black)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = close) { Text("返回") }
+                Text(node.name, Modifier.weight(1f), color = Color.White, maxLines = 1)
+                TextButton(onClick = { model.download(listOf(node)) }) { Text("下载") }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                source?.let { prepared ->
+                    val request =
+                        remember(owner, node, prepared, attempt) {
+                            model.app.originalImageRequest(node, prepared)
+                        }
+                    ZoomablePicture(
+                        request,
+                        model.app.imageLoader,
+                        node.name,
+                        Modifier.fillMaxSize(),
+                        zoom,
+                        onLoaded = {
+                            loading = false
+                            failure = ""
+                        },
+                        onError = {
+                            loading = false
+                            failure = "无法加载原图，可重试或下载后查看"
+                        },
+                    )
+                }
+                if (loading) CircularProgressIndicator()
+                if (failure.isNotBlank())
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(failure, color = Color.White, modifier = Modifier.padding(20.dp))
+                        TextButton(onClick = { attempt++ }) { Text("重试") }
+                    }
+            }
+        }
+    }
+}

@@ -33,11 +33,12 @@ class OriginalAccess(client: OkHttpClient) {
                     PlaybackRoute.PCS_ORIGINAL,
                 )
         for (route in routes) try {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             return prepare(api.playbackSource(file, route), file.size, mediaOnly = false)
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
-            errors.add("${route.label}：${e.message ?: "无法访问"}")
+            errors.add("${route.label}：${requestError(e, "无法访问")}")
         }
         throw IOException(
             "未取得可访问的原文件；不会用转码替代下载。\n${errors.joinToString("\n")}\n请重新登录并在官方客户端检查该文件的下载权限。"

@@ -61,15 +61,18 @@ import dev.jianpan.core.Node
 import dev.jianpan.core.PlaybackProgress
 import dev.jianpan.core.PlaybackResolver
 import dev.jianpan.core.PlaybackRoute
+import dev.jianpan.core.cloudIo
+import dev.jianpan.core.requestError
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -903,19 +906,18 @@ class PlayerActivity : ComponentActivity() {
         val api = app.api.withClient(playbackHttp)
         resolveJob = lifecycleScope.launch {
             try {
-                val choice =
-                    runInterruptible(Dispatchers.IO) {
-                        PlaybackResolver(playbackHttp).resolve(routes, start) { route ->
-                            check(app.session.accountId() == playbackOwner) {
-                                "账号已切换，请重新打开文件"
-                            }
-                            val source = api.playbackSource(node, route)
-                            val preferred = app.playbackHints.userAgent(playbackOwner, node, route)
-                            if (preferred != null && !source.fixedUserAgent)
-                                source.copy(userAgent = preferred)
-                            else source
+                val choice = cloudIo {
+                    PlaybackResolver(playbackHttp).resolve(routes, start) { route ->
+                        check(app.session.accountId() == playbackOwner) {
+                            "账号已切换，请重新打开文件"
                         }
+                        val source = api.playbackSource(node, route)
+                        val preferred = app.playbackHints.userAgent(playbackOwner, node, route)
+                        if (preferred != null && !source.fixedUserAgent)
+                            source.copy(userAgent = preferred)
+                        else source
                     }
+                }
                 routeErrors.addAll(choice.failures)
                 routeIndex = choice.index
                 val source = choice.source
@@ -957,7 +959,8 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "无法获取播放线路"
+                currentCoroutineContext().ensureActive()
+                if (version == resolveVersion) error = requestError(e, "无法获取播放线路")
             } finally {
                 if (version == resolveVersion) resolving = false
             }

@@ -130,6 +130,55 @@ class ReviewRegressionTest {
     }
 
     @Test
+    fun rapidNavigationCancelsInterruptedReadsWithoutAnErrorFromTheOldDirectory() {
+        signedIn()
+        val started = java.util.concurrent.CountDownLatch(1)
+        bind(
+            fixture(
+                listing = { path ->
+                    if (path == "/slow") {
+                        started.countDown()
+                        try {
+                            Thread.sleep(15_000)
+                        } catch (_: InterruptedException) {
+                            throw java.io.InterruptedIOException("interrupted")
+                        }
+                    }
+                    listOf(Node(1, "$path/current.txt", "current.txt", false))
+                }
+            )
+        )
+        val model = model()
+        eventually("登录完成") { !model.busy }
+        ins.runOnMainSync { model.browse("/slow") }
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        ins.runOnMainSync { model.browse("/fast") }
+        eventually("最终目录已加载") { model.path == "/fast" && !model.listingLoading }
+        assertEquals("", model.error)
+        assertEquals("/fast/current.txt", model.files.single().path)
+    }
+
+    @Test
+    fun activeInterruptedConnectionIsReportedWithoutDiscardingCachedDirectory() {
+        signedIn()
+        var interrupted = false
+        bind(
+            fixture(
+                listing = {
+                    if (interrupted) throw java.io.InterruptedIOException("interrupted")
+                    listOf(Node(1, "/cached.txt", "cached.txt", false))
+                }
+            )
+        )
+        val model = model()
+        eventually("目录加载") { !model.busy && model.files.isNotEmpty() }
+        interrupted = true
+        ins.runOnMainSync { model.refresh() }
+        eventually("真实中断应显示中文提示") { !model.listingLoading && model.error.contains("连接已中断") }
+        assertEquals("cached.txt", model.files.single().name)
+    }
+
+    @Test
     fun authenticatedCookieSurvivesDirectoryFailureAndCanRetry() {
         var fail = true
         bind(
@@ -220,12 +269,17 @@ class ReviewRegressionTest {
         bind(api)
         val chosen = AtomicReference<String>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: CloudModel
+            scenario.onActivity { model = ViewModelProvider(it)[CloudModel::class.java] }
+            eventually("初始目录缓存已就绪") { !model.busy && !model.listingLoading }
             scenario.onActivity { activity ->
-                val model = ViewModelProvider(activity)[CloudModel::class.java]
                 activity.setContent {
                     CloudTheme { DestinationDialog(model, "测试目录", {}, done = { chosen.set(it) }) }
                 }
             }
+            await("此目录没有子文件夹，可直接选择。")
+            assertEquals("目录选择器应复用刚加载的目录", 0, requests.get())
+            await("刷新").click()
             await("模拟目录暂不可用")
             await("重试加载目录").click()
             await("此目录没有子文件夹，可直接选择。")

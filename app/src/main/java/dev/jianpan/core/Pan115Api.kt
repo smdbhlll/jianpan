@@ -242,8 +242,37 @@ class Pan115Api(
                 )
                 names[ids.single()] = newName
             }
-            "delete" ->
-                json(endpoints.web + "/rb/delete", form = mapOf("fid" to ids.joinToString(",")))
+            "delete" -> {
+                require(ids.all { it.matches(Regex("[0-9]+")) }) { "文件 ID 无效，请刷新后重试" }
+                val form = ids.distinct().mapIndexed { i, id -> "fid[$i]" to id }.toMap()
+                val deletionApi =
+                    withClient(
+                        client
+                            .newBuilder()
+                            .retryOnConnectionFailure(false)
+                            .followRedirects(false)
+                            .followSslRedirects(false)
+                            .build()
+                    )
+                val result = deletionApi.json(endpoints.web + "/rb/delete", form = form)
+                if (result.opt("state")?.toString() !in listOf("true", "1"))
+                    throw IOException("115 未确认删除请求，请刷新目录核对")
+                // A success envelope can acknowledge the request without removing every item.
+                // Read the source directories again; never automatically repeat a delete.
+                val roots = files.filterNot { item ->
+                    files.any { it.directory && item.path.startsWith(it.path + "/") }
+                }
+                val remaining =
+                    roots
+                        .groupBy { parentPath(it.path) }
+                        .values
+                        .sumOf { group ->
+                            val present =
+                                list(parentPath(group.first().path)).map { it.remoteId }.toSet()
+                            group.count { it.remoteId in present }
+                        }
+                if (remaining > 0) throw IOException("删除尚未完成：仍有 $remaining 个项目在原目录中，请刷新核对后重试")
+            }
             "move",
             "copy" -> {
                 val form = mutableMapOf("pid" to directoryId(destination))

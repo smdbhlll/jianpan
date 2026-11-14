@@ -26,21 +26,21 @@
         <receiver android:name=".transfer.PauseReceiver" android:exported="false" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>
         <activity android:name=".ui.CloudDownloadActivity" android:exported="true"
-            android:theme="@style/Theme.CloudDrive.CloudDownload" android:label="保存到简盘融合版"
+            android:theme="@style/Theme.CloudDrive.CloudDownload" android:label="保存到简盘"
             android:launchMode="singleTask" android:taskAffinity="${applicationId}.cloudDownload"
             android:excludeFromRecents="true">
-            <intent-filter android:label="保存到简盘融合版">
+            <intent-filter android:label="保存到简盘">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="magnet" />
             </intent-filter>
-            <intent-filter android:label="保存到简盘融合版">
+            <intent-filter android:label="保存到简盘">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <intent-filter android:label="保存到简盘融合版">
+            <intent-filter android:label="保存到简盘">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

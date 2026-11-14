@@ -107,7 +107,8 @@ class MagnetSearchState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (version == generation) error = e.message ?: "搜索失败，请切换来源重试"
+                currentCoroutineContext().ensureActive()
+                if (version == generation) error = requestError(e, "搜索失败，请切换来源重试")
             } finally {
                 if (version == generation) busy = false
             }

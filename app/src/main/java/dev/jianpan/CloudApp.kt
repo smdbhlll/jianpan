@@ -59,6 +59,8 @@ class CloudApp : Application() {
 
     val cache by lazy { BoundedCache(File(cacheDir, "cloud-cache"), cacheLimitMb * 1024L * 1024) }
     val directoryCache by lazy { DirectoryCache(cache) }
+    val searchCache = SearchCache()
+    val avatars by lazy { AvatarStore(File(filesDir, "account-avatars")) }
     private var currentImageLoader: ImageLoader? = null
     private var imageHttp: OkHttpClient? = null
     val imageLoader: ImageLoader
@@ -91,6 +93,8 @@ class CloudApp : Application() {
     fun clearCloudCache() {
         cache.clear()
         directoryCache.invalidate()
+        searchCache.invalidate()
+        avatars.clear()
         if (this::http.isInitialized) imageLoader.memoryCache?.clear()
     }
 
@@ -99,6 +103,13 @@ class CloudApp : Application() {
             .data(CachedImage(node.thumbnail, fileCacheKey(session.accountId(), kind, node)))
             .memoryCacheKey(fileCacheKey(session.accountId(), kind, node))
             .build()
+
+    fun loadAvatar(url: String, force: Boolean = false) {
+        val owner = session.accountId()
+        avatars.load(owner, url, http, profile.provider, force) {
+            cache.read(avatarCacheKey(owner, url)) ?: cache.read("$owner:avatar:$url")
+        }
+    }
 
     fun originalImageRequest(node: Node, source: MediaSource) =
         coil.request.ImageRequest.Builder(this)
@@ -125,6 +136,14 @@ class CloudApp : Application() {
         themeMode = ThemeMode.parse(cachePrefs.getString("themeMode", null))
         profiles = AccountProfiles(this)
         connectProfile()
+        val snapshot =
+            getSharedPreferences(profile.settingsStorage, 0).getString("accountSnapshot", null)
+        runCatching { org.json.JSONObject(snapshot.orEmpty()) }
+            .getOrNull()
+            ?.let {
+                if (session.loggedIn() && it.optString("owner") == session.accountId())
+                    loadAvatar(it.optString("avatar"))
+            }
         transfers = TransferStore(this)
         TransferWorker.reconcile(this, transfers)
         dev.jianpan.transfer.CloudSubmissionWorker.reconcile(this)
@@ -174,6 +193,7 @@ class CloudApp : Application() {
         if (id == profile.id) return
         require(profiles.entries.any { it.id == id }) { "账号不存在" }
         stopAccountWork()
+        searchCache.invalidate()
         http.dispatcher.cancelAll()
         connections[profile.id] = http to api
         currentImageLoader?.shutdown()
