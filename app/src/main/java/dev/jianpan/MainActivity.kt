@@ -24,11 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -161,6 +164,7 @@ private fun CloudScreenContent(
     }
     var cookieDialog by remember { mutableStateOf(false) }
     var cloudDownload by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchSave by rememberSaveable { mutableStateOf<String?>(null) }
     var cloudRequestVersion by rememberSaveable { mutableIntStateOf(0) }
     fun openCloudDownload(link: String) {
         cloudRequestVersion++
@@ -270,91 +274,75 @@ private fun CloudScreenContent(
                         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                         containerColor = CloudBg,
                         topBar = {
-                            TopAppBar(
-                                title = {
-                                    Text(
-                                        if (model.page == 0) "我的网盘"
-                                        else
-                                            when (model.page) {
-                                                1 -> "传输"
-                                                2 -> "设置"
-                                                3 -> "磁力搜索"
-                                                else -> "我的网盘"
-                                            },
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 20.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                expandedHeight = 48.dp,
-                                scrollBehavior = scrollBehavior,
-                                modifier = Modifier.testTag("compactTopBar"),
-                                colors =
-                                    TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
-                                actions = {
-                                    if (model.page == 0)
-                                        IconButton(
-                                            onClick = {
-                                                model.beginSearch()
-                                            },
-                                            modifier =
-                                                Modifier.semantics { contentDescription = "搜索文件" },
-                                        ) {
-                                            CloudIcon("search")
-                                        }
-                                    Box {
-                                        IconButton(
-                                            onClick = {
-                                                morePage = null
-                                                more = true
-                                            },
-                                            modifier =
-                                                Modifier.semantics { contentDescription = "更多操作" },
-                                        ) {
-                                            CloudIcon("more")
-                                        }
-                                        CloudDropdownMenu(
-                                            expanded = more,
-                                            onDismissRequest = { more = false },
-                                            pageKey = morePage,
-                                        ) {
-                                            when (morePage) {
-                                                "sort" -> {
-                                                    CloudMenuBack("排序方式") { morePage = null }
-                                                    Row(
-                                                        Modifier.fillMaxWidth()
-                                                            .toggleable(
-                                                                value = model.onlyCurrentFolderSort,
-                                                                role = Role.Switch,
-                                                                onValueChange =
-                                                                    model::setOnlyCurrentFolderSort,
-                                                            )
-                                                            .padding(
-                                                                horizontal = 16.dp,
-                                                                vertical = 4.dp,
-                                                            ),
-                                                        verticalAlignment =
-                                                            Alignment.CenterVertically,
-                                                        horizontalArrangement =
-                                                            Arrangement.spacedBy(8.dp),
-                                                    ) {
-                                                        Text("仅当前文件夹", Modifier.weight(1f))
-                                                        Switch(
-                                                            model.onlyCurrentFolderSort,
-                                                            onCheckedChange = null,
-                                                        )
-                                                    }
-                                                    if (model.onlyCurrentFolderSort) {
+                            CollapsingSearchHeader(barState, model.page == 3) {
+                                TopAppBar(
+                                    title = {
+                                        Text(
+                                            if (model.page == 0) "我的网盘"
+                                            else
+                                                when (model.page) {
+                                                    1 -> "传输"
+                                                    2 -> "设置"
+                                                    3 -> "磁力搜索"
+                                                    else -> "我的网盘"
+                                                },
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 20.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    expandedHeight = 48.dp,
+                                    windowInsets =
+                                        if (model.page == 3) WindowInsets(0, 0, 0, 0)
+                                        else TopAppBarDefaults.windowInsets,
+                                    scrollBehavior = if (model.page == 3) null else scrollBehavior,
+                                    modifier = Modifier.testTag("compactTopBar"),
+                                    colors =
+                                        TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
+                                    actions = {
+                                        if (model.page == 0)
+                                            IconButton(
+                                                onClick = {
+                                                    model.beginSearch()
+                                                },
+                                                modifier =
+                                                    Modifier.semantics {
+                                                        contentDescription = "搜索文件"
+                                                    },
+                                            ) {
+                                                CloudIcon("search")
+                                            }
+                                        Box {
+                                            IconButton(
+                                                onClick = {
+                                                    morePage = null
+                                                    more = true
+                                                },
+                                                modifier =
+                                                    Modifier.semantics {
+                                                        contentDescription = "更多操作"
+                                                    },
+                                            ) {
+                                                CloudIcon("more")
+                                            }
+                                            CloudDropdownMenu(
+                                                expanded = more,
+                                                onDismissRequest = { more = false },
+                                                pageKey = morePage,
+                                            ) {
+                                                when (morePage) {
+                                                    "sort" -> {
+                                                        CloudMenuBack("排序方式") { morePage = null }
                                                         Row(
                                                             Modifier.fillMaxWidth()
                                                                 .toggleable(
                                                                     value =
-                                                                        model.sortIncludesChildren,
+                                                                        model.onlyCurrentFolderSort,
                                                                     role = Role.Switch,
                                                                     onValueChange =
                                                                         model::
-                                                                            setSortIncludesChildren,
+                                                                            setOnlyCurrentFolderSort,
                                                                 )
                                                                 .padding(
                                                                     horizontal = 16.dp,
@@ -365,142 +353,174 @@ private fun CloudScreenContent(
                                                             horizontalArrangement =
                                                                 Arrangement.spacedBy(8.dp),
                                                         ) {
-                                                            Text("同时应用于子文件夹", Modifier.weight(1f))
+                                                            Text("仅当前文件夹", Modifier.weight(1f))
                                                             Switch(
-                                                                model.sortIncludesChildren,
+                                                                model.onlyCurrentFolderSort,
                                                                 onCheckedChange = null,
                                                             )
                                                         }
-                                                    }
-                                                    CloudMenuNote(model.sortSourceDescription)
-                                                    HorizontalDivider(
-                                                        color =
-                                                            MaterialTheme.colorScheme.outlineVariant
-                                                    )
-                                                    listOf("按名称", "按修改时间", "按大小").forEachIndexed {
-                                                        i,
-                                                        label ->
-                                                        CloudMenuChoice(
-                                                            label +
-                                                                if (model.sort == i)
-                                                                    (if (model.sortDescending) " ↓"
-                                                                    else " ↑")
-                                                                else "",
-                                                            model.sort == i,
-                                                        ) {
-                                                            model.changeSort(i)
-                                                        }
-                                                    }
-                                                    CloudMenuNote("再次点击已选项切换升降序")
-                                                }
-                                                "filter" -> {
-                                                    CloudMenuBack("筛选文件类型") { morePage = null }
-                                                    listOf("全部", "视频", "音频", "图片", "其他")
-                                                        .forEachIndexed { i, label ->
-                                                            CloudMenuChoice(
-                                                                label,
-                                                                model.filter == i,
+                                                        if (model.onlyCurrentFolderSort) {
+                                                            Row(
+                                                                Modifier.fillMaxWidth()
+                                                                    .toggleable(
+                                                                        value =
+                                                                            model
+                                                                                .sortIncludesChildren,
+                                                                        role = Role.Switch,
+                                                                        onValueChange =
+                                                                            model::
+                                                                                setSortIncludesChildren,
+                                                                    )
+                                                                    .padding(
+                                                                        horizontal = 16.dp,
+                                                                        vertical = 4.dp,
+                                                                    ),
+                                                                verticalAlignment =
+                                                                    Alignment.CenterVertically,
+                                                                horizontalArrangement =
+                                                                    Arrangement.spacedBy(8.dp),
                                                             ) {
-                                                                model.filter = i
-                                                                more = false
+                                                                Text(
+                                                                    "同时应用于子文件夹",
+                                                                    Modifier.weight(1f),
+                                                                )
+                                                                Switch(
+                                                                    model.sortIncludesChildren,
+                                                                    onCheckedChange = null,
+                                                                )
                                                             }
                                                         }
-                                                }
-                                                else -> {
-                                                    if (model.page == 0 && model.account != null) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("刷新文件") },
-                                                            leadingIcon = {
-                                                                CloudIcon(
-                                                                    "refresh",
-                                                                    CloudMuted,
-                                                                    20.dp,
-                                                                )
-                                                            },
-                                                            onClick = {
-                                                                more = false
-                                                                model.refresh()
-                                                            },
+                                                        CloudMenuNote(model.sortSourceDescription)
+                                                        HorizontalDivider(
+                                                            color =
+                                                                MaterialTheme.colorScheme
+                                                                    .outlineVariant
                                                         )
-                                                        CloudMenuLink(
-                                                            "筛选文件类型",
-                                                            listOf("全部", "视频", "音频", "图片", "其他")[
-                                                                model.filter],
+                                                        listOf("按名称", "按修改时间", "按大小")
+                                                            .forEachIndexed { i, label ->
+                                                                CloudMenuChoice(
+                                                                    label +
+                                                                        if (model.sort == i)
+                                                                            (if (
+                                                                                model.sortDescending
+                                                                            )
+                                                                                " ↓"
+                                                                            else " ↑")
+                                                                        else "",
+                                                                    model.sort == i,
+                                                                ) {
+                                                                    model.changeSort(i)
+                                                                }
+                                                            }
+                                                        CloudMenuNote("再次点击已选项切换升降序")
+                                                    }
+                                                    "filter" -> {
+                                                        CloudMenuBack("筛选文件类型") { morePage = null }
+                                                        listOf("全部", "视频", "音频", "图片", "其他")
+                                                            .forEachIndexed { i, label ->
+                                                                CloudMenuChoice(
+                                                                    label,
+                                                                    model.filter == i,
+                                                                ) {
+                                                                    model.filter = i
+                                                                    more = false
+                                                                }
+                                                            }
+                                                    }
+                                                    else -> {
+                                                        if (
+                                                            model.page == 0 && model.account != null
                                                         ) {
-                                                            morePage = "filter"
+                                                            CloudMenuLink(
+                                                                "筛选文件类型",
+                                                                listOf(
+                                                                    "全部",
+                                                                    "视频",
+                                                                    "音频",
+                                                                    "图片",
+                                                                    "其他",
+                                                                )[model.filter],
+                                                            ) {
+                                                                morePage = "filter"
+                                                            }
+                                                            CloudMenuLink(
+                                                                "排序方式 " +
+                                                                    if (model.sortDescending) "↓"
+                                                                    else "↑",
+                                                                listOf("按名称", "按修改时间", "按大小")[
+                                                                    model.sort] +
+                                                                    if (model.onlyCurrentFolderSort)
+                                                                        " · 仅当前文件夹"
+                                                                    else "",
+                                                            ) {
+                                                                morePage = "sort"
+                                                            }
+                                                            DropdownMenuItem(
+                                                                text = { Text("新建文件夹") },
+                                                                leadingIcon = {
+                                                                    CloudIcon(
+                                                                        "folder",
+                                                                        CloudMuted,
+                                                                        20.dp,
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    more = false
+                                                                    newFolder = true
+                                                                },
+                                                            )
+                                                            DropdownMenuItem(
+                                                                text = { Text("上传文件") },
+                                                                leadingIcon = {
+                                                                    CloudIcon(
+                                                                        "upload",
+                                                                        CloudMuted,
+                                                                        20.dp,
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    more = false
+                                                                    upload.launch(arrayOf("*/*"))
+                                                                },
+                                                            )
                                                         }
-                                                        CloudMenuLink(
-                                                            "排序方式 " +
-                                                                if (model.sortDescending) "↓"
-                                                                else "↑",
-                                                            listOf("按名称", "按修改时间", "按大小")[
-                                                                model.sort] +
-                                                                if (model.onlyCurrentFolderSort)
-                                                                    " · 仅当前文件夹"
-                                                                else "",
-                                                        ) {
-                                                            morePage = "sort"
-                                                        }
+                                                        if (model.is115 && model.account != null)
+                                                            DropdownMenuItem(
+                                                                text = { Text("115 云下载") },
+                                                                leadingIcon = {
+                                                                    CloudIcon(
+                                                                        "download",
+                                                                        CloudMuted,
+                                                                        20.dp,
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    more = false
+                                                                    openCloudDownload("")
+                                                                },
+                                                            )
                                                         DropdownMenuItem(
-                                                            text = { Text("新建文件夹") },
+                                                            text = { Text("打开分享链接") },
                                                             leadingIcon = {
                                                                 CloudIcon(
-                                                                    "folder",
+                                                                    "share",
                                                                     CloudMuted,
                                                                     20.dp,
                                                                 )
                                                             },
                                                             onClick = {
                                                                 more = false
-                                                                newFolder = true
-                                                            },
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text("上传文件") },
-                                                            leadingIcon = {
-                                                                CloudIcon(
-                                                                    "upload",
-                                                                    CloudMuted,
-                                                                    20.dp,
-                                                                )
-                                                            },
-                                                            onClick = {
-                                                                more = false
-                                                                upload.launch(arrayOf("*/*"))
+                                                                openLink = ""
                                                             },
                                                         )
                                                     }
-                                                    if (model.is115 && model.account != null)
-                                                        DropdownMenuItem(
-                                                            text = { Text("115 云下载") },
-                                                            leadingIcon = {
-                                                                CloudIcon(
-                                                                    "download",
-                                                                    CloudMuted,
-                                                                    20.dp,
-                                                                )
-                                                            },
-                                                            onClick = {
-                                                                more = false
-                                                                openCloudDownload("")
-                                                            },
-                                                        )
-                                                    DropdownMenuItem(
-                                                        text = { Text("打开分享链接") },
-                                                        leadingIcon = {
-                                                            CloudIcon("share", CloudMuted, 20.dp)
-                                                        },
-                                                        onClick = {
-                                                            more = false
-                                                            openLink = ""
-                                                        },
-                                                    )
                                                 }
                                             }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                                if (model.page == 3) MagnetSearchControls(model.magnetSearch)
+                            }
                         },
                         bottomBar = {
                             if (model.page == 0 && model.selected.isNotEmpty()) {
@@ -593,8 +613,7 @@ private fun CloudScreenContent(
                                 3 ->
                                     MagnetSearchScreen(
                                         model.magnetSearch,
-                                        save = ::openCloudDownload,
-                                        add = { openCloudDownload("") },
+                                        save = { searchSave = it },
                                     )
                             }
                         }
@@ -650,6 +669,9 @@ private fun CloudScreenContent(
                             TextButton(onClick = { model.error = "" }) { Text("知道了") }
                         },
                     )
+                searchSave?.let { value ->
+                    MagnetSaveDialog(model, value) { searchSave = null }
+                }
                 cloudDownload?.let { value ->
                     key(cloudRequestVersion) {
                         CloudDownloadDialog(model, value, login = { doLogin() }) {
@@ -735,6 +757,33 @@ private fun CloudScreenContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollapsingSearchHeader(
+    state: TopAppBarState,
+    enabled: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!enabled) {
+        Column(content = content)
+        return
+    }
+    // Keep the system status bar clear while the entire app header scrolls away.
+    Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+        Layout(content = { Column(content = content) }, modifier = Modifier.clipToBounds()) {
+            measurables,
+            constraints ->
+            val header = measurables.single().measure(constraints.copy(minHeight = 0))
+            state.heightOffsetLimit = -header.height.toFloat()
+            val offset = state.heightOffset.toInt()
+            layout(header.width, (header.height + offset).coerceAtLeast(0)) {
+                header.placeRelative(0, offset)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesScreen(
     model: CloudModel,
@@ -824,18 +873,13 @@ private fun FilesScreen(
 
         val files = model.sortedFiles(false)
         val listState = model.listState(false)
-        if (files.isEmpty() && (model.busy || model.listingLoading))
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-            }
-        else if (files.isEmpty())
-            EmptyContent(
-                "文件夹为空",
-                "可上传文件或新建文件夹",
-            )
-        else
+        PullToRefreshBox(
+            isRefreshing = model.listingLoading,
+            onRefresh = { if (!model.busy && !model.listingLoading) model.refresh() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
+                Modifier.fillMaxSize(),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -867,6 +911,17 @@ private fun FilesScreen(
                                 }
                         }
                     }
+                if (files.isEmpty())
+                    item {
+                        if (model.busy || model.listingLoading)
+                            Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                            }
+                        else
+                            Box(Modifier.fillParentMaxSize()) {
+                                EmptyContent("文件夹为空", "下拉刷新，或上传文件、新建文件夹")
+                            }
+                    }
                 items(
                     files,
                     key = { it.path },
@@ -883,6 +938,7 @@ private fun FilesScreen(
                     )
                 }
             }
+        }
     }
 }
 
@@ -1145,9 +1201,11 @@ private fun SettingsScreen(
     var accounts by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
     var cloudFolder by remember { mutableStateOf(false) }
+    var submissionHistory by remember { mutableStateOf(false) }
     val owner = model.app.session.accountId()
     var filterExpanded by rememberSaveable(owner) { mutableStateOf(false) }
     BackHandler(filterExpanded) { filterExpanded = false }
+    if (submissionHistory) CloudSubmissionHistoryDialog(model) { submissionHistory = false }
     LaunchedEffect(Unit) { model.readCacheUsage() }
     LazyColumn(
         Modifier.fillMaxSize().widthIn(max = 900.dp),
@@ -1202,9 +1260,10 @@ private fun SettingsScreen(
                 SettingsCard("云下载") {
                     SettingAction(
                         "默认云下载目录",
-                        default?.label ?: "未设置（使用当前目录或根目录）",
+                        default?.label ?: "根目录",
                         { cloudFolder = true },
                     )
+                    SettingAction("提交记录", "查看本机提交结果与重试", { submissionHistory = true })
                     SettingAction(
                         "磁力文件过滤",
                         if (filterExpanded) "收起过滤设置"
@@ -1551,7 +1610,7 @@ private fun FileItem(
                 Text(
                     node.name,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(

@@ -32,9 +32,9 @@ fun CloudDownloadDialog(
     val loggedIn = model.hasSession && owner.isNotBlank() && model.account != null
     var link by rememberSaveable { mutableStateOf(initial) }
     val default = model.app.cloudDownloadDefaults.get(owner)
-    var destination by rememberSaveable(owner) { mutableStateOf(default?.path ?: model.path) }
+    var destination by rememberSaveable(owner) { mutableStateOf(default?.path ?: "/") }
     var destinationLabel by
-        rememberSaveable(owner) { mutableStateOf(default?.label ?: api.displayPath(model.path)) }
+        rememberSaveable(owner) { mutableStateOf(default?.label ?: api.displayPath("/")) }
     val filter = model.app.cloudDownloadDefaults.filter(owner)
     var choose by remember(owner) { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -47,9 +47,6 @@ fun CloudDownloadDialog(
     var metadataError by remember(owner, link) { mutableStateOf("") }
     var metadataAttempt by remember { mutableIntStateOf(0) }
     var showFiles by rememberSaveable { mutableStateOf(false) }
-    val submissions by model.app.cloudSubmissions.state.collectAsState()
-    val ownSubmissions =
-        submissions.filter { it.owner == owner && it.profile == profile }.takeLast(20).reversed()
     val validMagnet = remember(link) { runCatching { MagnetLink.parse(link) }.getOrNull() }
     val filterErrors = remember(filter) { filter.errors() }
     val selected =
@@ -173,48 +170,6 @@ fun CloudDownloadDialog(
                     Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                 if (error.isNotBlank())
                     Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                if (ownSubmissions.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text("本机提交记录", style = MaterialTheme.typography.titleSmall)
-                    LazyColumn(Modifier.heightIn(max = 210.dp)) {
-                        items(ownSubmissions, key = { it.id }) { task ->
-                            var reviewed by remember(task.id, task.status) { mutableStateOf(false) }
-                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                Text(task.label, maxLines = 2, fontSize = 13.sp)
-                                Text(
-                                    task.status,
-                                    color =
-                                        if (task.status == CLOUD_ACCEPTED)
-                                            MaterialTheme.colorScheme.primary
-                                        else LocalContentColor.current,
-                                    fontSize = 12.sp,
-                                )
-                                if (task.message.isNotBlank()) Text(task.message, fontSize = 12.sp)
-                                if (task.status == CLOUD_REVIEW)
-                                    CloudToggleRow("已核对 115 任务，确认需要重试", reviewed) { reviewed = it }
-                                if (task.status in setOf(CLOUD_REVIEW, CLOUD_BLOCKED))
-                                    TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                try {
-                                                    CloudSubmissionWorker.retry(model.app, task)
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    currentCoroutineContext().ensureActive()
-                                                    error = requestError(e, "重试提交失败")
-                                                }
-                                            }
-                                        },
-                                        enabled =
-                                            loggedIn && (task.status == CLOUD_BLOCKED || reviewed),
-                                    ) {
-                                        Text("重试提交")
-                                    }
-                            }
-                        }
-                    }
-                }
                 TextButton(onClick = ::load, enabled = !loadingTasks && loggedIn) {
                     Text("刷新云下载任务")
                 }
@@ -275,7 +230,7 @@ fun CloudDownloadDialog(
                                 close()
                             } else {
                                 link = ""
-                                status = "已加入后台提交队列，可在下方查看结果"
+                                status = "已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果"
                             }
                         } catch (e: CancellationException) {
                             throw e

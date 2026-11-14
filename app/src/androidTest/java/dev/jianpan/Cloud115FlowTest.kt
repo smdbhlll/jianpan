@@ -206,7 +206,33 @@ class Cloud115FlowTest {
                                 return MockResponse()
                                     .setHeader("Content-Type", "application/json")
                                     .setBody(
-                                        """{"code":200,"data":[{"hash":"0123456789abcdef0123456789abcdef01234567","name":"Ubuntu Linux 测试镜像","size":1048576,"lastUpdateTime":1700000000}]}"""
+                                        JSONObject()
+                                            .put("code", 200)
+                                            .put(
+                                                "data",
+                                                JSONArray(
+                                                    (0..29).map { index ->
+                                                        JSONObject()
+                                                            .put(
+                                                                "hash",
+                                                                if (index == 0)
+                                                                    "0123456789abcdef0123456789abcdef01234567"
+                                                                else
+                                                                    index
+                                                                        .toString(16)
+                                                                        .padStart(40, '0'),
+                                                            )
+                                                            .put(
+                                                                "name",
+                                                                if (index == 0) "Ubuntu Linux 测试镜像"
+                                                                else "Ubuntu Linux 测试镜像 $index",
+                                                            )
+                                                            .put("size", 1048576)
+                                                            .put("lastUpdateTime", 1700000000)
+                                                    }
+                                                ),
+                                            )
+                                            .toString()
                                     )
                             }
                             host == "fixture115.oss-cn-shenzhen.aliyuncs.com" -> {
@@ -619,9 +645,15 @@ class Cloud115FlowTest {
                     "Magnet tab must be between home and transfers",
                     tabs.zipWithNext().all { (a, b) -> a < b },
                 )
+                assertFalse(device.hasObject(By.text("添加磁力")))
+                assertFalse(device.hasObject(By.text("搜索并保存到 115 网盘")))
+                await("BTSOW ▾").click()
+                await("Nyaa").click()
+                await("Nyaa ▾").click()
+                await("BTSOW").click()
                 device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
                     "Ubuntu Linux"
-                await("搜索").click()
+                device.wait(Until.findObject(By.desc("搜索磁力")), 5000)!!.click()
                 await("Ubuntu Linux 测试镜像")
                 await("筛选与排序").click()
                 await("文件大小").click()
@@ -634,6 +666,35 @@ class Cloud115FlowTest {
                 device.pressBack()
                 await("Ubuntu Linux 测试镜像")
                 assertEquals(1, searchRequests.get())
+                await("Ubuntu Linux 测试镜像").longClick()
+                await("已复制磁力链接")
+                ins.runOnMainSync {
+                    val clipboard =
+                        app.getSystemService(android.content.ClipboardManager::class.java)
+                    assertTrue(
+                        clipboard.primaryClip!!
+                            .getItemAt(0)
+                            .text
+                            .toString()
+                            .contains("0123456789abcdef0123456789abcdef01234567")
+                    )
+                }
+                assertFalse(device.hasObject(By.text("复制磁力")))
+                device.takeScreenshot(File(app.getExternalFilesDir(null), "compact-magnet.png"))
+                val width = device.displayWidth
+                val height = device.displayHeight
+                device.swipe(width / 2, height * 3 / 4, width / 2, height / 4, 35)
+                assertTrue(device.wait(Until.gone(By.desc("搜索磁力")), 5000))
+                device.takeScreenshot(
+                    File(app.getExternalFilesDir(null), "hidden-magnet-header.png")
+                )
+                device.swipe(width / 2, height / 3, width / 2, height * 2 / 3, 30)
+                assertTrue(device.wait(Until.hasObject(By.desc("搜索磁力")), 5000))
+                val field = device.findObject(By.clazz("android.widget.EditText"))
+                field.click()
+                device.pressKeyCode(android.view.KeyEvent.KEYCODE_ENTER)
+                eventually("Enter should submit search") { searchRequests.get() == 2 }
+                await("Ubuntu Linux 测试镜像")
                 await("传输").click()
                 await("上传与下载共用队列 · 支持暂停和继续")
                 device.findObjects(By.text("磁力搜索")).maxBy { it.visibleBounds.centerY() }.click()
@@ -642,18 +703,26 @@ class Cloud115FlowTest {
                     "Ubuntu Linux",
                     device.findObject(By.clazz("android.widget.EditText")).text,
                 )
-                assertEquals(1, searchRequests.get())
-                await("保存到 115").click()
-                await("115 云下载")
-                assertTrue(
-                    device
-                        .findObject(By.clazz("android.widget.EditText"))
-                        .text
-                        .contains("0123456789abcdef0123456789abcdef01234567")
-                )
+                assertEquals(2, searchRequests.get())
+                device.findObjects(By.text("保存到 115")).minBy { it.visibleBounds.top }.click()
+                await("确认")
+                assertFalse(device.hasObject(By.clazz("android.widget.EditText")))
+                assertFalse(device.hasObject(By.text("本机提交记录")))
+                assertFalse(device.hasObject(By.text("刷新云下载任务")))
+                device.takeScreenshot(File(app.getExternalFilesDir(null), "compact-save.png"))
                 assertTrue(device.wait(Until.hasObject(By.desc("保存目录：/磁力下载")), 10000))
-                await("确认下载").click()
+                await("取消").click()
+                assertEquals(0, cloudAdds.get())
+                device.findObjects(By.text("保存到 115")).minBy { it.visibleBounds.top }.click()
+                await("确认").click()
                 eventually("First cloud task should be accepted") { cloudAdds.get() == 1 }
+                assertTrue(device.wait(Until.gone(By.text("确认")), 5000))
+                await("设置").click()
+                await("提交记录").click()
+                await("115 已接收")
+                device.takeScreenshot(
+                    File(app.getExternalFilesDir(null), "submission-settings.png")
+                )
                 await("关闭").click()
                 val externalMagnet = "magnet:?xt=urn:btih:" + "b".repeat(40)
                 fun openExternal() {
@@ -764,13 +833,15 @@ class Cloud115FlowTest {
                 .use {
                     await("115 云下载")
                     val list =
-                        device.findObjects(By.scrollable(true)).maxBy { it.visibleBounds.height() }
+                        device.findObjects(By.scrollable(true)).maxByOrNull {
+                            it.visibleBounds.height()
+                        }
                     repeat(8) {
-                        if (!device.hasObject(By.text("刷新云下载任务"))) list.scroll(Direction.DOWN, .5f)
+                        if (!device.hasObject(By.text("刷新云下载任务"))) list?.scroll(Direction.DOWN, .5f)
                     }
                     await("刷新云下载任务").click()
                     repeat(5) {
-                        if (!device.hasObject(By.text("测试云下载任务"))) list.scroll(Direction.DOWN, .5f)
+                        if (!device.hasObject(By.text("测试云下载任务"))) list?.scroll(Direction.DOWN, .5f)
                     }
                     await("测试云下载任务")
                     assertEquals(1, cloudRejections.get())

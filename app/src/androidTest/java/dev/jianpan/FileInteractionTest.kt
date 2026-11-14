@@ -296,6 +296,66 @@ class FileInteractionTest {
     }
 
     @Test
+    fun pullRefreshUpdatesFilesIncludingEmptyFoldersAndNamesWrap() {
+        Fixture().use { f ->
+            f.launch().use { scenario ->
+                val model = f.model(scenario)
+                eventually("initial load") { !model.listingLoading && !model.busy }
+                desc("更多操作").click()
+                assertFalse(device.hasObject(By.text("刷新文件")))
+                device.pressBack()
+                val longName = "这是用于验证两行文件名显示的很长很长的文件名称不会再被第一行直接截断.txt"
+                f.items.add(Node(999, "/999", longName, false, provider = "115", remoteId = "999"))
+                val previousReads = f.listReads.get()
+                fun pull() {
+                    device.swipe(
+                        device.displayWidth / 2,
+                        device.displayHeight / 4,
+                        device.displayWidth / 2,
+                        device.displayHeight * 3 / 4,
+                        50,
+                    )
+                }
+                pull()
+                eventually("pull must fetch fresh files") {
+                    f.listReads.get() > previousReads && !model.listingLoading
+                }
+                val longTitle = text(longName)
+                assertTrue(
+                    "long name should occupy two lines",
+                    longTitle.visibleBounds.height() > text("待删除.txt").visibleBounds.height() * 1.5,
+                )
+                shot("pull-refresh-two-line-name")
+                f.failLists = true
+                pull()
+                eventually("failed refresh should preserve files") {
+                    !model.listingLoading && model.error.isNotBlank()
+                }
+                assertEquals(3, model.files.size)
+                text("知道了").click()
+                assertTrue(device.wait(Until.gone(By.text("操作提示")), 5000))
+                device.waitForIdle()
+                f.failLists = false
+                f.items.clear()
+                pull()
+                try {
+                    text("文件夹为空")
+                } catch (e: Exception) {
+                    shot("empty-refresh-failure")
+                    error(
+                        "Empty refresh: reads=${f.listReads.get()}, loading=${model.listingLoading}, busy=${model.busy}, path=${model.path}, files=${model.files.size}, error=${model.error}; $e"
+                    )
+                }
+                f.items.add(
+                    Node(1000, "/1000", "空目录刷新后.txt", false, provider = "115", remoteId = "1000")
+                )
+                pull()
+                text("空目录刷新后.txt")
+            }
+        }
+    }
+
+    @Test
     fun longPressSelectsAndBatchDeleteUsesBottomBarAndActuallyRemovesItems() {
         Fixture().use { f ->
             f.launch().use { scenario ->

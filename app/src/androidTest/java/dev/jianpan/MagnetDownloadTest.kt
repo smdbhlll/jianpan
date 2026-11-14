@@ -2,6 +2,7 @@ package dev.jianpan
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.setContent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -172,6 +173,54 @@ class MagnetDownloadTest {
                 .commit()
             File(app.cacheDir, "magnet-metadata/${TorrentFixture.hash}.torrent").delete()
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun compactSearchSaveAppliesDefaultDestinationAndExactFileFilter() {
+        Fixture().use { f ->
+            File(app.cacheDir, "magnet-metadata").mkdirs()
+            File(app.cacheDir, "magnet-metadata/${TorrentFixture.hash}.torrent")
+                .writeBytes(TorrentFixture.torrent)
+            app.cloudDownloadDefaults.set(f.owner, "/77", "/磁力下载")
+            app.cloudDownloadDefaults.setFilter(
+                f.owner,
+                MagnetFileFilter(
+                    enabled = true,
+                    exclude = "sample",
+                    types = setOf(MagnetFileType.VIDEO, MagnetFileType.SUBTITLE),
+                ),
+            )
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+                scenario.onActivity { activity ->
+                    val model =
+                        androidx.lifecycle
+                            .ViewModelProvider(activity)[dev.jianpan.ui.CloudModel::class.java]
+                    activity.setContent {
+                        CloudTheme {
+                            dev.jianpan.ui.MagnetSaveDialog(model, TorrentFixture.magnet) {
+                                closed.set(true)
+                            }
+                        }
+                    }
+                }
+                await("确认")
+                assertTrue(device.hasObject(By.desc("保存目录：/磁力下载")))
+                assertFalse(device.hasObject(By.clazz("android.widget.EditText")))
+                assertFalse(device.hasObject(By.text("文件过滤：已应用设置中的规则")))
+                await("确认").click()
+                eventually("Compact save must close after queuing") { closed.get() }
+                eventually("Filtered save must reach backend") { f.sends.size == 1 }
+                assertEquals("add_task_bt", f.sends.single().getString("ac"))
+                assertEquals("0,3", f.sends.single().getString("wanted"))
+                assertEquals("77", f.sends.single().getString("wp_path_id"))
+                eventually("Submission must be accepted") {
+                    app.cloudSubmissions.state.value.any {
+                        it.owner == f.owner && it.status == CLOUD_ACCEPTED
+                    }
+                }
+            }
         }
     }
 
