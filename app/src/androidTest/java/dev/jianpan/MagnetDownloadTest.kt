@@ -37,6 +37,19 @@ class MagnetDownloadTest {
 
     private fun confirmEnabled() = device.findObject(By.text("确认下载"))?.parent?.isEnabled == true
 
+    private fun folder(label: String) =
+        device.wait(Until.findObject(By.desc("保存目录：$label")), 10000)
+            ?: error("Missing destination $label")
+
+    private fun chooseDirectory(path: String) {
+        device.wait(Until.findObject(By.descStartsWith("保存目录：")), 10000)!!.click()
+        await("选择云下载目录")
+        device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text = path
+        await("前往").click()
+        device.wait(Until.findObject(By.desc("确认选择目录").enabled(true)), 10000)!!.click()
+        device.wait(Until.gone(By.text("选择云下载目录")), 5000)
+    }
+
     private fun eventually(label: String, test: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 15000
         while (System.currentTimeMillis() < deadline) {
@@ -169,10 +182,122 @@ class MagnetDownloadTest {
             }
             app.getSharedPreferences("cloudDownloadDefaults", 0)
                 .edit()
+                .remove(owner)
                 .remove("filter:$owner")
                 .commit()
             File(app.cacheDir, "magnet-metadata/${TorrentFixture.hash}.torrent").delete()
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun manualAndExternalDestinationsSyncWhileOpenAndAfterRecreation() {
+        Fixture().use { f ->
+            ActivityScenario.launch(MainActivity::class.java).use { main ->
+                await("我的网盘")
+                device.wait(Until.findObject(By.desc("更多操作")), 10000)!!.click()
+                await("115 云下载").click()
+                folder("/")
+
+                // Browsing a folder and cancelling the picker must keep the current default.
+                folder("/").click()
+                await("选择云下载目录")
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
+                    "/66"
+                await("前往").click()
+                device.wait(Until.findObject(By.desc("确认选择目录").enabled(true)), 10000)!!
+                await("取消").click()
+                folder("/")
+                assertNull(app.cloudDownloadDefaults.get(f.owner))
+
+                chooseDirectory("/77")
+                folder("/77")
+                assertEquals("/77", CloudDownloadDefaults(app).get(f.owner)?.path)
+
+                f.launch().use { external ->
+                    folder("/77")
+                    chooseDirectory("/88")
+                    folder("/88")
+                    external.recreate()
+                    folder("/88")
+                    device.executeShellCommand("screencap -p /data/local/tmp/v0712-external.png")
+                    await("取消").click()
+                    eventually("External window must close") {
+                        external.state == androidx.lifecycle.Lifecycle.State.DESTROYED
+                    }
+                }
+                // The manual form was already open when the other task changed the default.
+                folder("/88")
+                main.recreate()
+                folder("/88")
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
+                    TorrentFixture.magnet
+                eventually("Manual confirmation must become available after editing") {
+                    confirmEnabled()
+                }
+                await("确认下载").click()
+                eventually("Manual submission must use the synchronized directory") {
+                    f.sends.size == 1
+                }
+                assertEquals("88", f.sends.single().getString("wp_path_id"))
+                eventually("Manual submission must finish") {
+                    app.cloudSubmissions.state.value.any {
+                        it.owner == f.owner && it.status == CLOUD_ACCEPTED
+                    }
+                }
+                await("关闭").click()
+                device.findObjects(By.text("设置")).maxBy { it.visibleBounds.centerY() }.click()
+                scrollTo("默认云下载目录")
+                await("/88")
+                device.executeShellCommand("screencap -p /data/local/tmp/v0712-settings.png")
+                assertEquals(1, f.sends.size)
+                assertNull(app.cloudDownloadDefaults.get("another-account"))
+            }
+        }
+    }
+
+    @Test
+    fun searchSaveAndExternalDestinationsSyncIncludingRootDirectory() {
+        Fixture().use { f ->
+            ActivityScenario.launch(MainActivity::class.java).use { main ->
+                val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+                main.onActivity { activity ->
+                    val model =
+                        androidx.lifecycle
+                            .ViewModelProvider(activity)[dev.jianpan.ui.CloudModel::class.java]
+                    activity.setContent {
+                        CloudTheme {
+                            dev.jianpan.ui.MagnetSaveDialog(model, TorrentFixture.magnet) {
+                                closed.set(true)
+                            }
+                        }
+                    }
+                }
+                folder("/")
+                chooseDirectory("/99")
+                folder("/99")
+                f.launch().use { external ->
+                    folder("/99")
+                    chooseDirectory("/")
+                    folder("/")
+                    await("取消").click()
+                    eventually("External window must close") {
+                        external.state == androidx.lifecycle.Lifecycle.State.DESTROYED
+                    }
+                }
+                folder("/")
+                assertEquals("/", CloudDownloadDefaults(app).get(f.owner)?.path)
+                device.executeShellCommand("screencap -p /data/local/tmp/v0712-search-save.png")
+                await("确认").click()
+                eventually("Search save must close") { closed.get() }
+                eventually("Search save must submit") { f.sends.size == 1 }
+                assertEquals("0", f.sends.single().getString("wp_path_id"))
+                eventually("Search submission must finish") {
+                    app.cloudSubmissions.state.value.any {
+                        it.owner == f.owner && it.status == CLOUD_ACCEPTED
+                    }
+                }
+            }
         }
     }
 
@@ -648,6 +773,7 @@ class MagnetDownloadTest {
                     types = setOf(MagnetFileType.VIDEO, MagnetFileType.SUBTITLE),
                 )
             app.cloudDownloadDefaults.setFilter(owner, filter)
+            app.cloudDownloadDefaults.set(owner, "/77", "/重启后的默认目录")
             val task =
                 app.cloudSubmissions.add(
                     CloudSubmission(
@@ -679,6 +805,10 @@ class MagnetDownloadTest {
             assertEquals(listOf(0, 3), task.indices)
             assertEquals(CLOUD_SENDING, task.status)
             val filter = app.cloudDownloadDefaults.filter(owner)
+            assertEquals(
+                CloudDestination("/77", "/重启后的默认目录"),
+                app.cloudDownloadDefaults.get(owner),
+            )
             assertTrue(filter.enabled)
             assertEquals("Episode", filter.regex)
             assertEquals(setOf(MagnetFileType.VIDEO, MagnetFileType.SUBTITLE), filter.types)
@@ -693,6 +823,7 @@ class MagnetDownloadTest {
                 app.cloudSubmissions.get(task.id)?.status == CLOUD_REVIEW
             }
         } finally {
+            app.cloudSubmissions.update(task.id, CLOUD_REVIEW)
             app.cloudSubmissions.remove(task.id)
             val profile = app.profiles.entries.first { it.id == id }
             ins.runOnMainSync {
@@ -702,6 +833,7 @@ class MagnetDownloadTest {
             }
             app.getSharedPreferences("cloudDownloadDefaults", 0)
                 .edit()
+                .remove(owner)
                 .remove("filter:$owner")
                 .commit()
             marker.edit().clear().commit()

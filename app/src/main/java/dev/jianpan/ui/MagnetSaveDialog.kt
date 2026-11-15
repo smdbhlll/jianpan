@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import dev.jianpan.CloudDialog
 import dev.jianpan.CloudFolderField
 import dev.jianpan.DestinationDialog
@@ -19,11 +18,8 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
     val owner = model.app.session.accountId()
     val profile = model.app.profile.id
     val default = model.app.cloudDownloadDefaults.get(owner)
-    var destination by rememberSaveable(owner, magnet) { mutableStateOf(default?.path ?: "/") }
-    var label by
-        rememberSaveable(owner, magnet) {
-            mutableStateOf(default?.label ?: api.displayPath("/"))
-        }
+    val destination = default?.path ?: "/"
+    val label = default?.label ?: api.displayPath("/")
     var choose by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var enqueuing by remember { mutableStateOf(false) }
@@ -104,8 +100,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
     )
     if (choose)
         DestinationDialog(model, "选择云下载目录", { choose = false }, initialPath = destination) {
-            destination = it
-            label = api.displayPath(it)
+            model.app.cloudDownloadDefaults.set(owner, it, api.displayPath(it))
             choose = false
         }
 }

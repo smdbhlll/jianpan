@@ -32,9 +32,8 @@ fun CloudDownloadDialog(
     val loggedIn = model.hasSession && owner.isNotBlank() && model.account != null
     var link by rememberSaveable { mutableStateOf(initial) }
     val default = model.app.cloudDownloadDefaults.get(owner)
-    var destination by rememberSaveable(owner) { mutableStateOf(default?.path ?: "/") }
-    var destinationLabel by
-        rememberSaveable(owner) { mutableStateOf(default?.label ?: api.displayPath("/")) }
+    val destination = default?.path ?: "/"
+    val destinationLabel = default?.label ?: api.displayPath("/")
     val filter = model.app.cloudDownloadDefaults.filter(owner)
     var choose by remember(owner) { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -254,8 +253,7 @@ fun CloudDownloadDialog(
     )
     if (choose)
         DestinationDialog(model, "选择云下载目录", { choose = false }, initialPath = destination) {
-            destination = it
-            destinationLabel = api.displayPath(it)
+            model.app.cloudDownloadDefaults.set(owner, it, api.displayPath(it))
             choose = false
         }
 }

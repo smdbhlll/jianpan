@@ -43,7 +43,7 @@ class CloudDownloadDefaults(context: Context) {
         require(owner.isNotBlank()) { "请先登录 115" }
         val valid = cloudPath(path)
         val value = JSONObject().put("path", valid).put("label", label.ifBlank { valid })
-        prefs.edit().putString(owner, value.toString()).apply()
+        check(prefs.edit().putString(owner, value.toString()).commit()) { "默认云下载目录保存失败" }
         revision++
     }
 }
