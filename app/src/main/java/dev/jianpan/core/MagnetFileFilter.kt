@@ -81,6 +81,7 @@ data class MagnetFileFilter(
     val unit: String = "MB",
     val types: Set<MagnetFileType> = emptySet(),
     val extensions: String = "",
+    val beforeDownload: Boolean = false,
 ) {
     fun errors(): Map<String, String> {
         val errors = linkedMapOf<String, String>()
@@ -171,6 +172,7 @@ data class MagnetFileFilter(
             .put("unit", unit)
             .put("types", JSONArray(types.map { it.name }))
             .put("extensions", extensions)
+            .put("beforeDownload", beforeDownload)
 
     companion object {
         fun from(j: JSONObject): MagnetFileFilter {
@@ -190,6 +192,7 @@ data class MagnetFileFilter(
                     }
                     .toSet(),
                 j.optString("extensions"),
+                j.optBoolean("beforeDownload", false),
             )
         }
     }

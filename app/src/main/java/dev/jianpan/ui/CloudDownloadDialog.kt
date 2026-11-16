@@ -48,14 +48,15 @@ fun CloudDownloadDialog(
     var showFiles by rememberSaveable { mutableStateOf(false) }
     val validMagnet = remember(link) { runCatching { MagnetLink.parse(link) }.getOrNull() }
     val filterErrors = remember(filter) { filter.errors() }
+    val beforeFilter = filter.enabled && filter.beforeDownload
     val selected =
         remember(manifest, filter) {
             if (manifest == null || filterErrors.isNotEmpty()) emptyList()
             else filter.select(manifest!!.files)
         }
-    LaunchedEffect(owner, profile, validMagnet, filter.enabled, loggedIn, metadataAttempt) {
+    LaunchedEffect(owner, profile, validMagnet, beforeFilter, loggedIn, metadataAttempt) {
         metadataLoading = false
-        if (!filter.enabled || !loggedIn || validMagnet == null || manifest != null)
+        if (!beforeFilter || !loggedIn || validMagnet == null || manifest != null)
             return@LaunchedEffect
         delay(350)
         metadataLoading = true
@@ -117,11 +118,23 @@ fun CloudDownloadDialog(
                     choose = true
                 }
                 Text(
-                    if (filter.enabled) "文件过滤：已应用设置中的规则" else "文件过滤：未启用",
+                    if (!filter.enabled) "文件过滤：未启用"
+                    else if (beforeFilter) "文件过滤：下载前精确过滤" else "文件过滤：离线完成后整理",
                     modifier = Modifier.padding(vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (filter.enabled) {
+                if (filter.enabled && !beforeFilter)
+                    Text(
+                        "确认后立即提交；每个任务单独建目录，离线完成后将不匹配文件移入回收站。",
+                        fontSize = 12.sp,
+                        color = CloudMuted,
+                    )
+                if (filter.enabled && filterErrors.isNotEmpty())
+                    Text(
+                        filterErrors.values.joinToString("；"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                if (beforeFilter) {
                     if (metadataLoading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text("正在解析文件清单…", fontSize = 12.sp)
@@ -170,7 +183,7 @@ fun CloudDownloadDialog(
                 if (error.isNotBlank())
                     Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 TextButton(onClick = ::load, enabled = !loadingTasks && loggedIn) {
-                    Text("刷新云下载任务")
+                    Text("刷新离线任务")
                 }
                 LazyColumn(Modifier.heightIn(max = 200.dp)) {
                     items(tasks, key = { it.hash }) { t ->
@@ -196,11 +209,12 @@ fun CloudDownloadDialog(
                         loggedIn &&
                         validMagnet != null &&
                         (!filter.enabled ||
-                            manifest != null && filterErrors.isEmpty() && selected.isNotEmpty()),
+                            filterErrors.isEmpty() &&
+                                (!beforeFilter || manifest != null && selected.isNotEmpty())),
                 onClick = {
                     val value = validMagnet ?: return@TextButton
                     val target = destination
-                    val indices = if (filter.enabled) selected.map { it.index } else null
+                    val indices = if (beforeFilter) selected.map { it.index } else null
                     val title = manifest?.name ?: "磁力任务 ${magnetInfoHash(value).take(10)}"
                     submitting = true
                     error = ""
@@ -216,6 +230,7 @@ fun CloudDownloadDialog(
                                         destination = target,
                                         label = title,
                                         indices = indices,
+                                        filterSnapshot = filter.takeIf { it.enabled },
                                     ),
                                 )
                             if (external) {

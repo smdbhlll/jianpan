@@ -366,6 +366,7 @@ constructor(
                     account = connected
                     verifiedOwner = app.session.accountId()
                     if (cachedAccount == null) saveAccount(connected, refreshAvatar = forceAccount)
+                    CloudCleanupWorker.reconcile(app)
                     if (listing != null && owner == app.session.accountId()) listing.await()
                     else loadDirectory(path, false, ++browseVersion)
                 }
@@ -414,6 +415,7 @@ constructor(
                 hasSession = true
                 authenticated = true
                 saveAccount(connected)
+                CloudCleanupWorker.reconcile(app)
                 path = "/"
                 restoreSort()
                 closeSearch()
@@ -719,7 +721,7 @@ constructor(
 
     fun openShare(text: String, password: String) = runTask {
         val link = ShareLink.parse(text)
-        require(java.net.URI(link.url).host == (if (is115) "115.com" else "pan.baidu.com")) {
+        require(link.provider == app.profile.provider) {
             "请打开当前网盘的分享链接"
         }
         shareListing = io { api.openShare(link, password.ifBlank { link.password }) }

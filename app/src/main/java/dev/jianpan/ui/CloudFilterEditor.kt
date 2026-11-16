@@ -97,6 +97,31 @@ internal fun CloudFilterEditor(
         change(filter.copy(enabled = it))
     }
     if (filter.enabled) {
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            OutlinedButton(
+                onClick = { menu = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("过滤时机：" + if (filter.beforeDownload) "下载前精确过滤" else "离线完成后整理")
+            }
+            CloudDropdownMenu(menu, { menu = false }) {
+                CloudMenuChoice("离线完成后整理", !filter.beforeDownload) {
+                    change(filter.copy(beforeDownload = false))
+                    menu = false
+                }
+                CloudMenuChoice("下载前精确过滤", filter.beforeDownload) {
+                    change(filter.copy(beforeDownload = true))
+                    menu = false
+                }
+            }
+        }
+        Text(
+            if (filter.beforeDownload) "先读取文件清单再提交，可能需要等待解析。"
+            else "先提交全部文件，完成后在独立子目录内整理；不匹配文件移入回收站。",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text("按单个文件筛选，所有条件同时满足才保留", style = MaterialTheme.typography.bodySmall)
         fun message(key: String, fallback: String) = errors[key] ?: fallback
         CloudTextField(

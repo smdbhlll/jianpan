@@ -45,6 +45,7 @@ fun CloudSubmissionHistoryDialog(model: CloudModel, close: () -> Unit) {
                                     fontSize = 12.sp,
                                 )
                                 if (task.message.isNotBlank()) Text(task.message, fontSize = 12.sp)
+                                CleanupStatus(model, task)
                                 if (task.status == CLOUD_REVIEW)
                                     CloudToggleRow("已核对 115 任务，确认需要重试", reviewed) { reviewed = it }
                                 if (task.status in setOf(CLOUD_REVIEW, CLOUD_BLOCKED))

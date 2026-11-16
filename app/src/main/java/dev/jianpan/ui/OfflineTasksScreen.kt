@@ -1,0 +1,217 @@
+package dev.jianpan.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.repeatOnLifecycle
+import dev.jianpan.*
+import dev.jianpan.core.*
+import dev.jianpan.transfer.*
+import kotlinx.coroutines.*
+
+@Composable
+fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
+    val api = remember { model.api as? Pan115Api } ?: return
+    val scope = rememberCoroutineScope()
+    var tasks by remember { mutableStateOf<List<CloudTask115>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var updated by remember { mutableLongStateOf(0L) }
+    var filter by rememberSaveable { mutableStateOf("全部") }
+    val submissions by model.app.cloudSubmissions.state.collectAsState()
+    val local = submissions.filter {
+        it.profile == model.app.profile.id && it.owner == model.app.session.accountId()
+    }
+    fun matching(remote: CloudTask115) = local.lastOrNull {
+        runCatching { magnetInfoHash(it.magnet).equals(remote.hash, true) }.getOrDefault(false) &&
+            (it.folder == null ||
+                remote.directoryId.isBlank() ||
+                Pan115Api.directoryId(it.folder.path) == remote.directoryId)
+    }
+    val unmatched =
+        local
+            .filter {
+                it.needsCleanup &&
+                    tasks.none { remote -> matching(remote)?.id == it.id } &&
+                    when (filter) {
+                        "进行中" ->
+                            it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING, CLOUD_BLOCKED) ||
+                                it.cleanup in
+                                    setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED)
+                        "已完成" -> it.cleanup == CLEANUP_DONE
+                        "失败" -> it.status == CLOUD_REVIEW || it.cleanup == CLEANUP_FAILED
+                        else -> true
+                    }
+            }
+            .takeLast(20)
+            .reversed()
+    val visibleTasks = tasks.filter { task ->
+        when (filter) {
+            "进行中" -> task.status in 0..1
+            "已完成" -> task.status == 2
+            "失败" -> task.status == -1
+            else -> true
+        }
+    }
+    suspend fun refresh() {
+        if (loading) return
+        loading = true
+        try {
+            tasks = cloudIo { api.cloudTasks() }
+            cloudIo { CloudCleanupWorker.onTasksRefreshed(model.app, tasks) }
+            loaded = true
+            error = ""
+            updated = System.currentTimeMillis() / 1000
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            error = requestError(e, "离线任务加载失败")
+        } finally {
+            loading = false
+        }
+    }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(Unit) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            refresh()
+            while (true) {
+                delay(10_000)
+                if (!loading && error.isBlank() && tasks.any { it.status in 0..1 }) refresh()
+            }
+        }
+    }
+    ManagementScaffold(
+        title = "离线任务列表",
+        close = close,
+        refresh = { scope.launch { refresh() } },
+        refreshing = loading,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(listOf("全部", "进行中", "已完成", "失败")) { option ->
+                    FilterChip(
+                        selected = filter == option,
+                        onClick = { filter = option },
+                        label = { Text(option) },
+                    )
+                }
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(filter) { listState.scrollToItem(0) }
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "115 网盘 · ${tasks.size} 个任务",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CloudMuted,
+                        )
+                        if (updated > 0)
+                            Text(
+                                "更新于 ${date(updated)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CloudMuted,
+                            )
+                    }
+                }
+                if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (error.isNotBlank())
+                    item { Text(error, color = MaterialTheme.colorScheme.error) }
+                if (loaded && visibleTasks.isEmpty() && unmatched.isEmpty())
+                    item {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 80.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (tasks.isEmpty()) "暂无离线任务" else "暂无${filter}任务",
+                                color = CloudMuted,
+                            )
+                        }
+                    }
+                itemsIndexed(visibleTasks) { _, task ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                task.name.ifBlank { task.hash },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color =
+                                    if (task.status == -1) MaterialTheme.colorScheme.error
+                                    else CloudMuted,
+                            )
+                            if (task.status in 0..1)
+                                LinearProgressIndicator(
+                                    progress = { (task.progressPercent / 100).toFloat() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            matching(task)?.let { CleanupStatus(model, it) }
+                        }
+                    }
+                }
+                if (unmatched.isNotEmpty())
+                    item {
+                        Text(
+                            "本机任务",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CloudMuted,
+                        )
+                    }
+                items(unmatched, key = { "local:${it.id}" }) { pending ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(pending.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                pending.status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CloudMuted,
+                            )
+                            if (pending.message.isNotBlank())
+                                Text(pending.message, style = MaterialTheme.typography.bodySmall)
+                            CleanupStatus(model, pending)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

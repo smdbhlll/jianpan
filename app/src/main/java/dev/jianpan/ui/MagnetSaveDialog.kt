@@ -17,6 +17,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
     val api = model.api as? Pan115Api ?: return
     val owner = model.app.session.accountId()
     val profile = model.app.profile.id
+    val filter = model.app.cloudDownloadDefaults.filter(owner)
     val default = model.app.cloudDownloadDefaults.get(owner)
     val destination = default?.path ?: "/"
     val label = default?.label ?: api.displayPath("/")
@@ -28,7 +29,11 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
         onDismissRequest = { if (!enqueuing) close() },
         title = { Text("保存到 115") },
         text = {
-            CloudFolderField("保存目录", label, !submitting) { choose = true }
+            androidx.compose.foundation.layout.Column {
+                CloudFolderField("保存目录", label, !submitting) { choose = true }
+                if (filter.enabled)
+                    Text(if (filter.beforeDownload) "下载前精确过滤，需要读取文件清单" else "离线完成后自动整理，多余文件移入回收站")
+            }
         },
         confirmButton = {
             TextButton(
@@ -39,10 +44,9 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                         try {
                             check(model.hasSession && owner.isNotBlank()) { "请先登录 115" }
                             val value = MagnetLink.parse(magnet)
-                            val filter = model.app.cloudDownloadDefaults.filter(owner)
+                            if (filter.enabled) filter.validate()
                             val manifest =
-                                if (filter.enabled) {
-                                    filter.validate()
+                                if (filter.enabled && filter.beforeDownload) {
                                     cloudIo { model.app.magnetMetadata.resolve(value) }
                                 } else null
                             val indices = manifest?.let { info ->
@@ -70,6 +74,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                                     label =
                                         manifest?.name ?: "磁力任务 ${magnetInfoHash(value).take(10)}",
                                     indices = indices,
+                                    filterSnapshot = filter.takeIf { it.enabled },
                                 ),
                             )
                             model.message = "已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果"

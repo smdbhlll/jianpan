@@ -18,6 +18,7 @@ import dev.jianpan.MainActivity
 import dev.jianpan.ThemeMode
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.MagnetLink
+import dev.jianpan.core.ShareLink
 
 /** A separate translucent task: adding a magnet never brings the file browser to the front. */
 class CloudDownloadActivity : ComponentActivity() {
@@ -91,13 +92,18 @@ class CloudDownloadActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
     }
 
     private fun forwardShare(intent: Intent): Boolean {
-        val value = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        if (intent.action != Intent.ACTION_SEND || MagnetLink.looksLikeMagnet(value)) return false
+        val value =
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT)
+                ?: intent.dataString.orEmpty()
+        if (MagnetLink.looksLikeMagnet(value) || runCatching { ShareLink.parse(value) }.isFailure)
+            return false
         startActivity(
             Intent(intent)
                 .setClass(this, MainActivity::class.java)

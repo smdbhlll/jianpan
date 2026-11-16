@@ -36,6 +36,16 @@ interface CloudApi {
 
     fun saveShare(share: ShareListing, files: List<Node>, destination: String)
 
+    fun recycleList(offset: Int = 0): RecyclePage = throw UnsupportedOperationException("暂不支持回收站")
+
+    fun recycleRestore(entries: List<RecycleEntry>): Unit =
+        throw UnsupportedOperationException("暂不支持还原")
+
+    fun recycleDelete(entries: List<RecycleEntry>, password: String = ""): Unit =
+        throw UnsupportedOperationException("暂不支持彻底删除")
+
+    fun recycleClear(password: String = ""): Unit = throw UnsupportedOperationException("暂不支持清空")
+
     fun displayPath(path: String) = path
 
     fun uploadNode(parent: String, name: String, size: Long) =

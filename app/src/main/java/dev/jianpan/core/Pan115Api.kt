@@ -159,12 +159,13 @@ class Pan115Api(
     override fun listProgressive(path: String, progress: (List<Node>) -> Unit) =
         paged(path, null, progress)
 
-    override fun search(keyword: String) = paged("/", keyword) {}
+    override fun search(keyword: String) = paged("/", keyword, {})
 
     private fun paged(
         parent: String,
         keyword: String?,
         progress: (List<Node>) -> Unit,
+        strict: Boolean = false,
     ): List<Node> {
         val result = linkedMapOf<String, Node>()
         var offset = 0
@@ -181,6 +182,8 @@ class Pan115Api(
                 )
             if (keyword != null) q["search_value"] = keyword
             val j = json(endpoints.web + if (keyword == null) "/files" else "/files/search", q)
+            if (strict && (!j.has("cid") || j.optString("cid") != directoryId(parent)))
+                throw IOException("无法核对整理目录，已停止操作")
             if (keyword == null && j.has("cid") && j.optString("cid") != directoryId(parent))
                 throw IOException("115 返回了其他目录，已停止加载，请刷新")
             j.optJSONArray("path")?.let { a ->
@@ -201,6 +204,15 @@ class Pan115Api(
                             .ifBlank { raw.optString(if (raw.has("fid")) "cid" else "pid", "0") }
                             .let { if (it == "0") "/" else "/$it" }
                 val n = node(raw, actualParent)
+                if (strict) {
+                    if (n.remoteId.all { it == '0' }) throw IOException("文件标识无效，已停止整理")
+                    val parentKey =
+                        if (raw.has("parent_id")) "parent_id" else if (n.directory) "pid" else "cid"
+                    if (raw.has(parentKey) && raw.optString(parentKey) != directoryId(parent))
+                        throw IOException("文件所属目录不一致，已停止整理")
+                    if (n.name.isBlank() || !n.directory && !raw.has("s") && !raw.has("file_size"))
+                        throw IOException("文件资料不完整，已停止整理")
+                }
                 names[n.remoteId] = n.name
                 if (result.put(n.remoteId, n) == null) added++
             }
@@ -223,6 +235,42 @@ class Pan115Api(
             endpoints.web + "/files/add",
             form = mapOf("pid" to directoryId(parent), "cname" to validName(name)),
         )
+    }
+
+    fun cleanupList(path: String): List<Node> = paged(path, null, {}, strict = true)
+
+    /** Only a confirmed new, empty directory is eligible for automatic cleanup. */
+    fun createCleanupFolder(parent: String, name: String): OwnedCloudFolder {
+        val before = cleanupList(parent)
+        require(before.none { it.name == name }) { "任务子目录已存在，请重新提交" }
+        val noReplay =
+            withClient(
+                client
+                    .newBuilder()
+                    .retryOnConnectionFailure(false)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+            )
+        val result =
+            noReplay.json(
+                endpoints.web + "/files/add",
+                form = mapOf("pid" to directoryId(parent), "cname" to validName(name)),
+            )
+        check(result.opt("state")?.toString() in listOf("true", "1")) { "115 未确认新建任务目录" }
+        val id = result.optString("cid").ifBlank { result.optString("file_id") }
+        require(
+            id.matches(Regex("[0-9]+")) && id.any { it != '0' } && before.none { it.remoteId == id }
+        ) {
+            "未获得新目录标识，未提交离线任务"
+        }
+        val created =
+            cleanupList(parent).singleOrNull {
+                it.remoteId == id && it.directory && it.name == name
+            } ?: throw IOException("任务子目录未确认创建，未提交离线任务")
+        check(cleanupList(created.path).isEmpty()) { "任务子目录不是空目录，已停止提交" }
+        names[id] = name
+        return OwnedCloudFolder(created.path, name)
     }
 
     override fun manage(
@@ -416,49 +464,13 @@ class Pan115Api(
     }
 
     override fun openShare(link: ShareLink, password: String): ShareListing =
-        shareList(ShareListing(link.copy(password = password), link.shortId, "", emptyList()), "0")
+        Share115Api(client, endpoints, pacing).open(link, password)
 
-    override fun shareList(share: ShareListing, directory: String): ShareListing {
-        val found = linkedMapOf<String, Node>()
-        var offset = 0
-        repeat(5000) {
-            val j =
-                json(
-                    endpoints.web + "/share/snap",
-                    mapOf(
-                        "share_code" to share.link.shortId,
-                        "receive_code" to share.link.password,
-                        "cid" to directory,
-                        "limit" to "200",
-                        "offset" to "$offset",
-                    ),
-                )
-            val data = j.optJSONObject("data") ?: throw IOException("115 未返回分享信息")
-            val a = data.optJSONArray("list") ?: throw IOException("115 未返回分享文件列表")
-            for (i in 0 until a.length()) {
-                val n = node(a.getJSONObject(i), "/")
-                found[n.remoteId] = n
-            }
-            offset += a.length()
-            if (offset >= data.optInt("count", Int.MAX_VALUE) || a.length() < 200)
-                return share.copy(nodes = found.values.toList(), directory = directory)
-        }
-        throw IOException("分享目录过大")
-    }
+    override fun shareList(share: ShareListing, directory: String): ShareListing =
+        Share115Api(client, endpoints, pacing).list(share, directory)
 
-    override fun saveShare(share: ShareListing, files: List<Node>, destination: String) {
-        require(files.isNotEmpty()) { "请先选择文件" }
-        json(
-            endpoints.web + "/share/receive",
-            form =
-                mapOf(
-                    "share_code" to share.link.shortId,
-                    "receive_code" to share.link.password,
-                    "file_id" to files.joinToString(",") { it.remoteId },
-                    "cid" to directoryId(destination),
-                ),
-        )
-    }
+    override fun saveShare(share: ShareListing, files: List<Node>, destination: String) =
+        Share115Api(client, endpoints, pacing).save(share, files, destination)
 
     fun addMagnet(text: String, destination: String) {
         val magnet = MagnetLink.parse(text)
@@ -633,6 +645,8 @@ class Pan115Api(
                         t.optInt("status"),
                         t.optDouble("percentDone"),
                         t.optLong("size"),
+                        t.optString("file_id"),
+                        t.optString("wp_path_id"),
                     )
                 )
             }
@@ -642,6 +656,65 @@ class Pan115Api(
     }
 
     fun uploadInfo() = json(endpoints.web + "/files/uploadinfo")
+
+    override fun recycleList(offset: Int): RecyclePage {
+        require(offset >= 0)
+        val j =
+            json(
+                endpoints.web + "/rb",
+                mapOf(
+                    "aid" to "7",
+                    "cid" to "0",
+                    "offset" to "$offset",
+                    "limit" to "100",
+                    "o" to "dtime",
+                    "asc" to "0",
+                ),
+            )
+        val list = j.optJSONArray("data") ?: throw IOException("115 未返回回收站列表")
+        val entries =
+            (0 until list.length()).map { index ->
+                val item = list.getJSONObject(index)
+                val id = item.optString("id")
+                if (!id.matches(Regex("[0-9]+"))) throw IOException("115 返回无效回收站标识")
+                RecycleEntry(
+                    id,
+                    item.optString("file_name"),
+                    item.optInt("type") == 2,
+                    item.optLong("file_size"),
+                    item.optLong("dtime"),
+                    item.optString("parent_name"),
+                )
+            }
+        val next = offset + entries.size
+        val more = if (j.has("count")) next < j.optInt("count") else entries.size == 100
+        if (more && entries.isEmpty()) throw IOException("回收站分页数据不完整，请刷新")
+        return RecyclePage(entries, if (more) next else null)
+    }
+
+    override fun recycleRestore(entries: List<RecycleEntry>) = recycleManage("revert", entries, "")
+
+    override fun recycleDelete(entries: List<RecycleEntry>, password: String) =
+        recycleManage("clean", entries, password)
+
+    override fun recycleClear(password: String) = recycleManage("clean", null, password)
+
+    private fun recycleManage(operation: String, entries: List<RecycleEntry>?, password: String) {
+        val form =
+            entries
+                ?.let(::recycleIds)
+                ?.mapIndexed { index, id -> "rid[$index]" to id }
+                ?.toMap()
+                .orEmpty()
+                .toMutableMap()
+        if (operation == "clean") {
+            require(password.matches(Regex("[0-9]{6}"))) { "请输入 6 位 115 安全密钥" }
+            form["password"] = password
+        }
+        val result = json(endpoints.web + "/rb/$operation", form = form)
+        if (result.opt("state")?.toString() !in listOf("true", "1"))
+            throw IOException("115 未确认回收站操作结果，请刷新检查")
+    }
 
     fun uploadOrigin() = endpoints.upload
 
@@ -746,7 +819,24 @@ data class CloudTask115(
     val status: Int,
     val percent: Double,
     val size: Long,
-)
+    val fileId: String = "",
+    val directoryId: String = "",
+) {
+    val progressPercent: Double
+        get() =
+            if (status == 2) 100.0
+            else if (percent.isFinite()) percent.coerceIn(0.0, 100.0) else 0.0
+
+    val statusLabel: String
+        get() =
+            when (status) {
+                -1 -> "失败"
+                0 -> "等待分配"
+                1 -> "下载中"
+                2 -> "已完成"
+                else -> "状态 $status"
+            }
+}
 
 object MagnetLink {
     private val bareHash = Regex("(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})")

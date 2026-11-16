@@ -133,6 +133,7 @@ data class ShareListing(
     val owner: String,
     val nodes: List<Node>,
     val directory: String = "/",
+    val access: String = "",
 )
 
 data class MediaSource(
@@ -230,59 +231,66 @@ fun date(n: Long) =
 
 fun JSONArray.strings() = (0 until length()).map { getString(it) }
 
-/** Accept copied share prose, URL query extraction codes, and old share/link URLs. */
+/** Canonicalize supported share hosts before selecting an account or making requests. */
 data class ShareLink(val url: String, val shortId: String, val password: String) {
+    val provider: CloudProvider
+        get() = if (URI(url).host == "115.com") CloudProvider.CLOUD115 else CloudProvider.BAIDU
+
     companion object {
+        private val links =
+            Regex(
+                "https?://(?:(?:www\\.)?(?:115\\.com|115cdn\\.com|115share\\.com|anxia\\.com)/s/[A-Za-z0-9]+|(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|share/(?:init|link)))(?:[?&#][^\\s<>\\\"'，。；（）]*)?",
+                RegexOption.IGNORE_CASE,
+            )
+
         fun parse(text: String): ShareLink {
-            val share115 = Regex("https?://115\\.com/s/([A-Za-z0-9]+)(?:\\?[^\\s<>]*)?").find(text)
-            if (share115 != null) {
-                val url = share115.value.trimEnd('。', '，', ',', ')', '）')
-                val password =
-                    Regex("[?&]password=([A-Za-z0-9]+)").find(url)?.groupValues?.get(1)
-                        ?: Regex("(?:提取码|访问码|密码)[：: ]*([A-Za-z0-9]{4})")
-                            .find(text)
-                            ?.groupValues
-                            ?.get(1)
-                            .orEmpty()
-                return ShareLink(
-                    url.replaceFirst("http://", "https://"),
-                    share115.groupValues[1],
-                    password,
-                )
+            val matches =
+                links
+                    .findAll(text)
+                    .map { it.value.trimEnd('.', ',', ')', ';', ']', '】') }
+                    .distinct()
+                    .toList()
+            require(matches.size == 1) {
+                if (matches.isEmpty()) "未找到 115 或百度网盘分享链接" else "请一次打开一条分享链接"
             }
-            val raw =
-                Regex(
-                        "https?://(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|share/(?:init|link)[^\\s<>]*)(?:\\?[^\\s<>]*)?",
-                        RegexOption.IGNORE_CASE,
-                    )
-                    .find(text)
-                    ?.value
-                    ?.trimEnd('。', '，', ',', ')', '）', ';', '；')
-                    ?: throw IllegalArgumentException("未找到百度网盘分享链接")
-            val u = URI(raw)
-            val q =
-                (u.rawQuery ?: "")
+            val u = URI(matches.single())
+            val query =
+                (u.rawQuery.orEmpty() + "&" + u.rawFragment.orEmpty())
+                    .replace("&amp;", "&")
                     .split('&')
                     .mapNotNull {
-                        val p = it.split('=', limit = 2)
-                        if (p.size == 2) p[0] to URLDecoder.decode(p[1], "UTF-8") else null
+                        val pair = it.split('=', limit = 2)
+                        if (pair.size == 2)
+                            pair[0].lowercase() to URLDecoder.decode(pair[1], "UTF-8")
+                        else null
                     }
                     .toMap()
-            val id =
-                if (u.path.startsWith("/s/"))
-                    u.path.substringAfter("/s/").let { if (it.startsWith('1')) it else "1$it" }
-                else q["surl"]?.let { if (it.startsWith('1')) it else "1$it" }.orEmpty()
-            val pwd =
-                q["pwd"]
-                    ?: Regex("(?:提取码|密码|提取碼)\\s*[:：]?\\s*([A-Za-z0-9]{4})")
+            val password =
+                query["password"]
+                    ?: query["pwd"]
+                    ?: query["receive_code"]
+                    ?: Regex("(?:提取码|访问码|密码|提取碼)\\s*[:：]?\\s*([A-Za-z0-9]{4})")
                         .find(text)
                         ?.groupValues
                         ?.get(1)
                         .orEmpty()
+            if (u.host.lowercase() !in setOf("pan.baidu.com", "yun.baidu.com"))
+                return ShareLink(
+                    "https://115.com/s/${u.path.substringAfterLast('/')}",
+                    u.path.substringAfterLast('/'),
+                    password,
+                )
+            val id =
+                if (u.path.startsWith("/s/", true))
+                    u.path.substringAfterLast('/').let { if (it.startsWith('1')) it else "1$it" }
+                else
+                    query["surl"].orEmpty().let {
+                        if (it.isNotBlank() && !it.startsWith('1')) "1$it" else it
+                    }
             val canonical =
                 if (id.isNotBlank()) "https://pan.baidu.com/s/$id"
-                else raw.replace("http://", "https://").replace("yun.baidu.com", "pan.baidu.com")
-            return ShareLink(canonical, id, pwd)
+                else "https://pan.baidu.com${u.rawPath}" + (u.rawQuery?.let { "?$it" } ?: "")
+            return ShareLink(canonical, id, password)
         }
     }
 }

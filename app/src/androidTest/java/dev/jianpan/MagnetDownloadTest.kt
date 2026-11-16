@@ -312,6 +312,7 @@ class MagnetDownloadTest {
                 f.owner,
                 MagnetFileFilter(
                     enabled = true,
+                    beforeDownload = true,
                     exclude = "sample",
                     types = setOf(MagnetFileType.VIDEO, MagnetFileType.SUBTITLE),
                 ),
@@ -359,6 +360,7 @@ class MagnetDownloadTest {
                 f.owner,
                 MagnetFileFilter(
                     enabled = true,
+                    beforeDownload = true,
                     exclude = "sample",
                     types = setOf(MagnetFileType.VIDEO, MagnetFileType.SUBTITLE),
                 ),
@@ -531,7 +533,17 @@ class MagnetDownloadTest {
             try {
                 if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
                 device.findObject(By.text(text))?.let {
-                    if (it.visibleBounds.height() > 15) return it
+                    val bounds = it.visibleBounds
+                    val view =
+                        device.findObjects(By.pkg(app.packageName).scrollable(true)).maxByOrNull {
+                            area ->
+                            area.visibleBounds.height()
+                        }
+                    if (
+                        bounds.height() > 35 &&
+                            (view == null || bounds.bottom < view.visibleBounds.bottom - 24)
+                    )
+                        return it
                 }
                 val area =
                     device.findObject(By.text("115 云下载"))?.parent?.findObject(By.scrollable(true))
@@ -586,6 +598,8 @@ class MagnetDownloadTest {
                     device.findObjects(By.text("设置")).maxBy { it.visibleBounds.centerY() }.click()
                     scrollTo("磁力文件过滤").click()
                     scrollTo("启用文件过滤").click()
+                    scrollTo("过滤时机：离线完成后整理").click()
+                    await("下载前精确过滤").click()
                     editRegex("[")
                     scrollTo("正则表达式无效；不支持回溯引用或前后查找")
                     scrollTo("保存过滤设置")
@@ -648,7 +662,7 @@ class MagnetDownloadTest {
                 f.launch().use { scenario ->
                     await("115 云下载")
                     eventually("Stored filters must enable the exact preview") { confirmEnabled() }
-                    scrollTo("文件过滤：已应用设置中的规则")
+                    scrollTo("文件过滤：下载前精确过滤")
                     assertFalse(device.hasObject(By.text("启用文件过滤")))
                     assertFalse(device.hasObject(By.text("保存过滤设置")))
                     assertFalse(device.hasObject(By.text("文件名正则")))
@@ -767,6 +781,7 @@ class MagnetDownloadTest {
             val filter =
                 MagnetFileFilter(
                     enabled = true,
+                    beforeDownload = true,
                     exclude = "sample",
                     regex = "Episode",
                     min = "0",

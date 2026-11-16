@@ -22,6 +22,11 @@ const val CLOUD_SENDING = "正在提交"
 const val CLOUD_ACCEPTED = "115 已接收"
 const val CLOUD_REVIEW = "需核对后重试"
 const val CLOUD_BLOCKED = "等待原账号"
+const val CLEANUP_WAITING = "待整理"
+const val CLEANUP_RUNNING = "整理中"
+const val CLEANUP_DONE = "已整理"
+const val CLEANUP_FAILED = "整理失败"
+const val CLEANUP_BLOCKED = "等待原账号整理"
 
 data class CloudSubmission(
     val id: String = UUID.randomUUID().toString(),
@@ -34,7 +39,15 @@ data class CloudSubmission(
     val status: String = CLOUD_QUEUED,
     val message: String = "",
     val created: Long = System.currentTimeMillis(),
+    val filterSnapshot: MagnetFileFilter? = null,
+    val folder: OwnedCloudFolder? = null,
+    val cleanup: String = "",
+    val cleanupMessage: String = "",
+    val cleanupPlan: CleanupPlan? = null,
 ) {
+    val needsCleanup: Boolean
+        get() = filterSnapshot?.let { it.enabled && !it.beforeDownload } == true
+
     fun json() =
         JSONObject()
             .put("id", id)
@@ -47,6 +60,11 @@ data class CloudSubmission(
             .put("status", status)
             .put("message", message)
             .put("created", created)
+            .put("filterSnapshot", filterSnapshot?.json() ?: JSONObject.NULL)
+            .put("folder", folder?.json() ?: JSONObject.NULL)
+            .put("cleanup", cleanup)
+            .put("cleanupMessage", cleanupMessage)
+            .put("cleanupPlan", cleanupPlan?.json() ?: JSONObject.NULL)
 
     companion object {
         fun from(j: JSONObject): CloudSubmission {
@@ -62,6 +80,11 @@ data class CloudSubmission(
                 j.getString("status"),
                 j.optString("message"),
                 j.getLong("created"),
+                j.optJSONObject("filterSnapshot")?.let(MagnetFileFilter::from),
+                j.optJSONObject("folder")?.let(OwnedCloudFolder::from),
+                j.optString("cleanup"),
+                j.optString("cleanupMessage"),
+                j.optJSONObject("cleanupPlan")?.let(CleanupPlan::from),
             )
         }
     }
@@ -92,17 +115,33 @@ class CloudSubmissionStore(context: Context) {
                     it.destination == task.destination &&
                     magnetInfoHash(it.magnet) == magnetInfoHash(task.magnet) &&
                     it.indices == task.indices &&
+                    it.filterSnapshot == task.filterSnapshot &&
                     (it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) ||
                         it.status == CLOUD_ACCEPTED &&
-                            System.currentTimeMillis() - it.created < 60_000)
+                            (it.cleanup in
+                                setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED) ||
+                                System.currentTimeMillis() - it.created < 60_000))
             }
             ?.let {
                 return it
             }
         save(
-            (state.value.filter { it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) } +
+            (state.value.filter {
+                    it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) ||
+                        it.cleanup in
+                            setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED, CLEANUP_FAILED)
+                } +
                     state.value
-                        .filterNot { it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) }
+                        .filterNot {
+                            it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) ||
+                                it.cleanup in
+                                    setOf(
+                                        CLEANUP_WAITING,
+                                        CLEANUP_RUNNING,
+                                        CLEANUP_BLOCKED,
+                                        CLEANUP_FAILED,
+                                    )
+                        }
                         .takeLast(99) +
                     task)
                 .distinctBy { it.id }
@@ -118,8 +157,14 @@ class CloudSubmissionStore(context: Context) {
     }
 
     @Synchronized
+    fun change(id: String, transform: (CloudSubmission) -> CloudSubmission) {
+        save(state.value.map { if (it.id == id) transform(it) else it })
+    }
+
+    @Synchronized
     fun remove(id: String) {
         require(get(id)?.status !in setOf(CLOUD_QUEUED, CLOUD_SENDING))
+        require(get(id)?.cleanup !in setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED))
         save(state.value.filterNot { it.id == id })
     }
 
@@ -173,10 +218,47 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                 app.cloudSubmissions.update(id, CLOUD_SENDING)
                 cloudIo {
                     check(active()) { "账号已变化" }
-                    if (task.indices == null) api.addMagnet(task.magnet, task.destination)
+                    if (task.needsCleanup) {
+                        val hash = magnetInfoHash(task.magnet)
+                        val existing = api.cloudTasks().filter { it.hash.equals(hash, true) }
+                        if (existing.isNotEmpty()) {
+                            val folder = task.folder
+                            check(
+                                existing.size == 1 &&
+                                    folder != null &&
+                                    existing.single().directoryId ==
+                                        Pan115Api.directoryId(folder.path)
+                            ) {
+                                "115 已存在该磁力任务，请在离线任务列表核对，未重复提交"
+                            }
+                            OfflineCleanup(api).verifyFolder(task.destination, folder)
+                        } else {
+                            val folder =
+                                task.folder
+                                    ?: api.createCleanupFolder(
+                                            task.destination,
+                                            "离线-${UUID.randomUUID()}",
+                                        )
+                                        .also { created ->
+                                            app.cloudSubmissions.change(id) {
+                                                it.copy(folder = created)
+                                            }
+                                        }
+                            OfflineCleanup(api).verifyFolder(task.destination, folder)
+                            check(api.cleanupList(folder.path).isEmpty()) { "任务子目录已有内容，未重复提交离线任务" }
+                            api.addMagnet(task.magnet, folder.path)
+                        }
+                    } else if (task.indices == null) api.addMagnet(task.magnet, task.destination)
                     else api.addSelectedMagnet(task.magnet, task.destination, task.indices)
                 }
-                app.cloudSubmissions.update(id, CLOUD_ACCEPTED, "任务由 115 执行，可刷新云下载任务查看进度")
+                app.cloudSubmissions.change(id) {
+                    it.copy(
+                        status = CLOUD_ACCEPTED,
+                        message = "任务由 115 执行，可在离线任务列表查看",
+                        cleanup = if (task.needsCleanup) CLEANUP_WAITING else "",
+                    )
+                }
+                if (task.needsCleanup) CloudCleanupWorker.schedule(app, id)
                 notify(task, "115 已接收下载任务")
                 Result.success()
             } catch (e: Exception) {
@@ -270,6 +352,8 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                     "账号已变化，请重新打开云下载"
                 }
                 MagnetLink.parse(task.magnet)
+                task.filterSnapshot?.takeIf { it.enabled }?.validate()
+                require(!task.needsCleanup || task.indices == null) { "完成后整理不能同时指定下载前文件序号" }
                 val saved = app.cloudSubmissions.add(task)
                 if (saved.status == CLOUD_QUEUED) schedule(app, saved.id)
                 saved
@@ -306,6 +390,7 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
             }
 
         fun reconcile(app: CloudApp) {
+            CloudCleanupWorker.reconcile(app)
             // Re-enqueue only unsent work (e.g. process killed between commit and WorkManager
             // enqueue).
             app.cloudSubmissions.state.value

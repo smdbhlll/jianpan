@@ -17,6 +17,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -97,17 +98,18 @@ class MainActivity : ComponentActivity() {
                     intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT) ?: intent.dataString
                 else -> intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.dataString
             } ?: return false
-        if (
-            (intent.action == Intent.ACTION_PROCESS_TEXT ||
-                intent.data?.scheme.equals("magnet", true) ||
-                MagnetLink.looksLikeMagnet(value))
-        ) {
+        if ((intent.data?.scheme.equals("magnet", true) || MagnetLink.looksLikeMagnet(value))) {
             startActivity(Intent(intent).setClass(this, CloudDownloadActivity::class.java))
             return true
         }
-        val provider =
-            if (value.contains("115.com/s/")) CloudProvider.CLOUD115 else CloudProvider.BAIDU
-        (application as CloudApp).ensureProvider(provider)
+        val link = runCatching {
+            ShareLink.parse(value)
+        }
+            .getOrElse {
+                model.error = it.message ?: "分享链接无效"
+                return false
+            }
+        (application as CloudApp).ensureProvider(link.provider)
         model.syncSession()
         incoming = value
         return false
@@ -145,6 +147,13 @@ private fun CloudScreenContent(
     requestAccountLogin: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val managementOwner = model.app.session.accountId()
+    var managementPage by
+        rememberSaveable(model.app.profile.id, managementOwner) {
+            mutableStateOf<ManagementPage?>(null)
+        }
+    val settingsList = rememberLazyListState()
+    LaunchedEffect(model.page) { if (model.page != 2) managementPage = null }
     val snackbar = remember { SnackbarHostState() }
     var more by remember { mutableStateOf(false) }
     var morePage by remember { mutableStateOf<String?>(null) }
@@ -175,7 +184,7 @@ private fun CloudScreenContent(
     var deletion by remember { mutableStateOf<List<Node>?>(null) }
     var destination by remember { mutableStateOf<Pair<String, List<Node>>?>(null) }
     var sharing by remember { mutableStateOf<List<Node>?>(null) }
-    var openLink by remember { mutableStateOf<String?>(null) }
+    var openLink by rememberSaveable { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<Node?>(null) }
     var textPreview by remember { mutableStateOf<Node?>(null) }
     var picture by remember { mutableStateOf<Node?>(null) }
@@ -231,6 +240,7 @@ private fun CloudScreenContent(
     }
     LaunchedEffect(incoming) {
         if (incoming != null) {
+            managementPage = null
             if (model.is115 && MagnetLink.looksLikeMagnet(incoming))
                 runCatching { MagnetLink.fromText(incoming) }
                     .onSuccess { openCloudDownload(it) }
@@ -266,7 +276,7 @@ private fun CloudScreenContent(
         key(model.app.profile.id) {
             Box(Modifier.fillMaxSize()) {
                 AnimatedVisibility(
-                    visible = !model.searching,
+                    visible = !model.searching && managementPage == null,
                     enter = fadeIn(tween(120)),
                     exit = fadeOut(tween(120)),
                 ) {
@@ -609,6 +619,8 @@ private fun CloudScreenContent(
                                             model.addAccount(provider)
                                             requestAccountLogin(true)
                                         },
+                                        settingsList,
+                                        { managementPage = it },
                                     )
                                 3 ->
                                     MagnetSearchScreen(
@@ -619,8 +631,13 @@ private fun CloudScreenContent(
                         }
                     }
                 }
+                when (managementPage) {
+                    ManagementPage.RECYCLE -> RecycleBinScreen(model) { managementPage = null }
+                    ManagementPage.OFFLINE -> OfflineTasksScreen(model) { managementPage = null }
+                    null -> Unit
+                }
                 AnimatedVisibility(
-                    visible = model.searching,
+                    visible = model.searching && managementPage == null,
                     enter = slideInVertically(tween(300)) { -it } + fadeIn(tween(180)),
                     exit = slideOutVertically(tween(220)) { -it } + fadeOut(tween(150)),
                 ) {
@@ -1197,18 +1214,21 @@ private fun SettingsScreen(
     cookie: () -> Unit,
     chooseDownloadFolder: () -> Unit,
     addAccount: (CloudProvider) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    openManagement: (ManagementPage) -> Unit,
 ) {
+    val owner = model.app.session.accountId()
     var accounts by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
     var cloudFolder by remember { mutableStateOf(false) }
-    var submissionHistory by remember { mutableStateOf(false) }
-    val owner = model.app.session.accountId()
+    var submissionHistory by remember(owner) { mutableStateOf(false) }
     var filterExpanded by rememberSaveable(owner) { mutableStateOf(false) }
     BackHandler(filterExpanded) { filterExpanded = false }
     if (submissionHistory) CloudSubmissionHistoryDialog(model) { submissionHistory = false }
     LaunchedEffect(Unit) { model.readCacheUsage() }
     LazyColumn(
         Modifier.fillMaxSize().widthIn(max = 900.dp),
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -1251,6 +1271,12 @@ private fun SettingsScreen(
                     SettingAction("CK / Cookie 登录", "备用登录方式", cookie)
                 }
                 if (model.hasSession) SettingAction("刷新账号信息", "会员状态和空间使用情况", { model.verify() })
+                if (model.hasSession)
+                    SettingAction(
+                        "回收站管理",
+                        "查看、还原及清理已删除的文件",
+                        { openManagement(ManagementPage.RECYCLE) },
+                    )
             }
         }
         if (model.is115 && model.hasSession && owner.isNotBlank())
@@ -1258,6 +1284,11 @@ private fun SettingsScreen(
                 val default = model.app.cloudDownloadDefaults.get(owner)
                 val filter = model.app.cloudDownloadDefaults.filter(owner)
                 SettingsCard("云下载") {
+                    SettingAction(
+                        "离线任务列表",
+                        "查看 115 离线任务与状态",
+                        { openManagement(ManagementPage.OFFLINE) },
+                    )
                     SettingAction(
                         "默认云下载目录",
                         default?.label ?: "根目录",
@@ -1352,23 +1383,21 @@ private fun SettingsScreen(
             SettingsCard("存储与历史") {
                 SettingAction("下载位置", model.downloadFolderName, chooseDownloadFolder)
                 val context = LocalContext.current
-                if (!model.is115)
-                    SettingAction(
-                        "打开百度分享链接",
-                        "在系统中允许简盘打开支持的链接",
-                        {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(
-                                        android.provider.Settings
-                                            .ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
-                                        android.net.Uri.parse("package:" + context.packageName),
-                                    )
+                SettingAction(
+                    "外部分享链接跳转",
+                    "在系统中添加并允许打开 115 / 百度分享域名",
+                    {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                                    android.net.Uri.parse("package:" + context.packageName),
                                 )
-                            }
-                                .onFailure { model.error = "请在系统设置 → 应用 → 简盘 → 默认打开中允许打开百度网盘链接" }
-                        },
-                    )
+                            )
+                        }
+                            .onFailure { model.error = "请在系统设置 → 应用 → 简盘 → 默认打开中允许打开 115 和百度网盘链接" }
+                    },
+                )
                 SettingAction(
                     "搜索历史",
                     "清空 ${model.history.size} 条历史记录",
@@ -2070,8 +2099,8 @@ private fun OpenShareDialog(
     close: () -> Unit,
     official: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf(initial) }
-    var pwd by remember { mutableStateOf("") }
+    var value by rememberSaveable(initial) { mutableStateOf(initial) }
+    var pwd by rememberSaveable(initial) { mutableStateOf("") }
     CloudDialog(
         onDismissRequest = close,
         title = { Text(if (model.is115) "打开 115 分享" else "打开百度网盘分享") },
@@ -2212,7 +2241,11 @@ private fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) 
 @Composable
 private fun ShareBrowserDialog(model: CloudModel) {
     val share = model.shareListing ?: return
-    var destination by remember { mutableStateOf(model.path) }
+    var destination by
+        rememberSaveable(model.app.session.accountId(), share.link.url) {
+            mutableStateOf(model.path)
+        }
+    var chooseDestination by remember { mutableStateOf(false) }
     CloudDialog(
         onDismissRequest = { model.shareListing = null },
         title = { Text("分享资源") },
@@ -2273,13 +2306,9 @@ private fun ShareBrowserDialog(model: CloudModel) {
                         }
                     }
                 }
-                CloudTextField(
-                    value = destination,
-                    onValueChange = { destination = it },
-                    singleLine = true,
-                    label = { Text("保存到网盘目录") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
+                CloudFolderField("保存目录", model.api.displayPath(destination), !model.busy) {
+                    chooseDestination = true
+                }
             }
         },
         confirmButton = {
@@ -2293,6 +2322,16 @@ private fun ShareBrowserDialog(model: CloudModel) {
         },
         dismissButton = { TextButton(onClick = { model.shareListing = null }) { Text("关闭") } },
     )
+    if (chooseDestination)
+        DestinationDialog(
+            model,
+            "选择分享保存目录",
+            { chooseDestination = false },
+            initialPath = destination,
+        ) {
+            destination = it
+            chooseDestination = false
+        }
 }
 
 @Composable

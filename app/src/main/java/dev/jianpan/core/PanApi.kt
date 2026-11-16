@@ -202,6 +202,60 @@ class PanApi(
         for (i in 0 until info.length()) info.optJSONObject(i)?.let { checked(it) }
     }
 
+    override fun recycleList(offset: Int): RecyclePage {
+        require(offset >= 0 && offset % 100 == 0)
+        val j =
+            json(
+                "/api/recycle/list",
+                mapOf(
+                    "page" to "${offset / 100 + 1}",
+                    "num" to "100",
+                    "dir" to "/",
+                    "order" to "time",
+                    "desc" to "1",
+                    "bdstoken" to token(),
+                ),
+            )
+        val list = j.optJSONArray("list") ?: throw IOException("百度未返回回收站列表")
+        val entries =
+            (0 until list.length()).map { index ->
+                val item = list.getJSONObject(index)
+                val id = item.optString("fs_id")
+                if (!id.matches(Regex("[0-9]+"))) throw IOException("百度返回无效回收站标识")
+                RecycleEntry(
+                    id,
+                    item.optString("server_filename"),
+                    item.optInt("isdir") == 1,
+                    item.optLong("size"),
+                    item.optLong("delete_time", item.optLong("dtime")),
+                    item.optString("path"),
+                )
+            }
+        val more = if (j.has("has_more")) j.optInt("has_more") == 1 else list.length() == 100
+        if (more && entries.isEmpty()) throw IOException("回收站分页数据不完整，请刷新")
+        return RecyclePage(entries, if (more) offset + 100 else null)
+    }
+
+    override fun recycleRestore(entries: List<RecycleEntry>) = recycleManage("restore", entries)
+
+    override fun recycleDelete(entries: List<RecycleEntry>, password: String) =
+        recycleManage("delete", entries)
+
+    override fun recycleClear(password: String) = recycleManage("clear", null)
+
+    private fun recycleManage(operation: String, entries: List<RecycleEntry>?) {
+        val ids = entries?.let(::recycleIds)
+        val j =
+            json(
+                "/api/recycle/$operation",
+                mapOf("bdstoken" to token(), "async" to "2"),
+                if (ids == null) emptyMap() else mapOf("fidlist" to JSONArray(ids).toString()),
+            )
+        if (!j.has("errno") && !j.has("error_code")) throw IOException("百度未确认回收站操作结果，请刷新检查")
+        checkItems(j)
+        j.optString("taskid").takeIf { it.isNotBlank() }?.let(::waitTask)
+    }
+
     fun waitTask(id: String) {
         for (i in 0 until 60) {
             val j = json("/api/taskquery", mapOf("taskid" to id, "bdstoken" to token()))

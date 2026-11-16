@@ -200,6 +200,7 @@ class CloudApp : Application() {
         currentImageLoader = null
         profiles.select(id)
         connectProfile()
+        dev.jianpan.transfer.CloudCleanupWorker.reconcile(this)
     }
 
     fun stopAccountWork() {
