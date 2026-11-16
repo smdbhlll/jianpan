@@ -81,27 +81,55 @@ class SessionStore(
 
     @Synchronized
     private fun persist() {
+        check(prefs.edit().putString("encrypted", encryptedCookies(cookies)).commit()) {
+            "无法保存登录状态"
+        }
+    }
+
+    private fun encryptedCookies(values: List<Cookie>): String {
         val a = JSONArray()
-        cookies
+        values
             .filter { it.expiresAt > System.currentTimeMillis() }
             .forEach { a.put(JSONObject().put("domain", it.domain).put("cookie", it.toString())) }
         val cipher =
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.doFinal(a.toString().toByteArray(Charsets.UTF_8))
+        return JSONObject()
+            .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .toString()
+    }
+
+    @Synchronized
+    fun exportLogin(name: String): SavedLoginAccount =
+        SavedLoginAccount(
+                provider,
+                name.take(160),
+                accountId(),
+                cookies
+                    .filter { it.expiresAt > System.currentTimeMillis() }
+                    .map {
+                        SavedLoginCookie(it.domain, it.toString())
+                    },
+            )
+            .also { it.validatedCookies() }
+
+    @Synchronized
+    fun restoreLogin(account: SavedLoginAccount) {
+        require(account.provider == provider) { "备份网盘类型不匹配" }
+        val restored = account.validatedCookies()
+        val encrypted = encryptedCookies(restored)
         check(
             prefs
                 .edit()
-                .putString(
-                    "encrypted",
-                    JSONObject()
-                        .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                        .put("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                        .toString(),
-                )
+                .putString("encrypted", encrypted)
+                .putString("account", account.accountId)
                 .commit()
         ) {
-            "无法保存登录状态"
+            "无法保存导入的登录信息"
         }
+        cookies.clear()
+        cookies.addAll(restored)
     }
 
     @Synchronized

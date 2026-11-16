@@ -21,6 +21,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".ui.LoginActivity" android:exported="false" />
+        <activity android:name=".ui.LoginBackupActivity" android:exported="false" />
         <activity android:name=".playback.PlayerActivity" android:theme="@style/Theme.CloudDrive.Player" android:exported="false" android:resizeableActivity="true" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
             <!-- Android 16: allow video-driven orientation on tablets while retaining resizing. -->
             <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true" />

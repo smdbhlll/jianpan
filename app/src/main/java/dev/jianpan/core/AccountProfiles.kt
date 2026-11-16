@@ -90,6 +90,13 @@ class AccountProfiles(context: Context) {
         persist()
     }
 
+    fun appendImported(accounts: List<AccountProfile>) {
+        val updated = entries + accounts
+        require(updated.distinctBy { it.id }.size == updated.size) { "导入账号标识重复" }
+        check(prefs.edit().putString("profiles", encode(updated)).commit()) { "无法保存导入的账号" }
+        entries = updated
+    }
+
     fun remove(id: String) {
         require(id != active.id) { "请先切换到其他账号" }
         entries = entries.filterNot { it.id == id }
@@ -101,16 +108,19 @@ class AccountProfiles(context: Context) {
             .edit()
             .putString(
                 "profiles",
-                JSONArray(
-                        entries.map {
-                            JSONObject()
-                                .put("id", it.id)
-                                .put("provider", it.provider.id)
-                                .put("name", it.name)
-                        }
-                    )
-                    .toString(),
+                encode(entries),
             )
             .commit()
     }
+
+    private fun encode(values: List<AccountProfile>): String =
+        JSONArray(
+                values.map {
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("provider", it.provider.id)
+                        .put("name", it.name)
+                }
+            )
+            .toString()
 }

@@ -1217,6 +1217,7 @@ private fun SettingsScreen(
     listState: androidx.compose.foundation.lazy.LazyListState,
     openManagement: (ManagementPage) -> Unit,
 ) {
+    val context = LocalContext.current
     val owner = model.app.session.accountId()
     var accounts by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
@@ -1265,6 +1266,11 @@ private fun SettingsScreen(
         }
         item {
             SettingsCard("账号") {
+                SettingAction(
+                    "登录信息备份",
+                    "使用密码加密导入、导出百度与 115 登录信息",
+                    { context.startActivity(Intent(context, LoginBackupActivity::class.java)) },
+                )
                 if (model.is115) SettingAction("CK 登录 / 更换账号", "本机加密保存完整 115 Cookie", cookie)
                 else {
                     SettingAction("账号密码登录", "百度官方页面处理密码和安全验证", login)

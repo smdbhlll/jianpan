@@ -11,6 +11,7 @@ import android.view.Display
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
@@ -18,6 +19,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -37,20 +40,110 @@ object HdrPolicy {
 }
 
 data class VideoDiagnosticState(
+    val sessionId: Long = 0,
     val decoder: String = "尚未初始化",
+    val decoderType: String = "待确认",
     val input: String = "等待视频轨道",
     val mapping: String = "原生输出",
     val rendered: Boolean = false,
     val codecError: String = "",
+    val frameRate: Float = -1f,
+    val timestampFrameRate: Float = -1f,
+    val outputFrameRate: Float = -1f,
+    val displayRefreshRate: Float = -1f,
+    val droppedFrames: Int = 0,
+    val bufferedMs: Long = 0,
+    val playbackState: Int = Player.STATE_IDLE,
+    val isPlaying: Boolean = false,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object VideoDiagnostics {
     val state = MutableStateFlow(VideoDiagnosticState())
-
-    fun reset() {
-        state.value = VideoDiagnosticState()
+    private val generation = AtomicLong()
+    private val dolbyDecoders by lazy {
+        runCatching {
+                MediaCodecList(MediaCodecList.ALL_CODECS)
+                    .codecInfos
+                    .filter { codec ->
+                        !codec.isEncoder &&
+                            codec.supportedTypes.any {
+                                it.equals(MimeTypes.VIDEO_DOLBY_VISION, true)
+                            }
+                    }
+                    .joinToString { it.name }
+            }
+            .getOrDefault("")
+            .ifBlank { "系统未报告 DV 解码器" }
     }
+
+    fun reset(): Long {
+        val id = generation.incrementAndGet()
+        state.value = VideoDiagnosticState(sessionId = id)
+        return id
+    }
+
+    fun update(id: Long, change: (VideoDiagnosticState) -> VideoDiagnosticState) {
+        state.update { if (generation.get() == id) change(it) else it }
+    }
+
+    fun sample(
+        id: Long,
+        frameRate: Float,
+        droppedFrames: Int,
+        bufferedMs: Long,
+        playbackState: Int,
+        isPlaying: Boolean,
+        timestampFrameRate: Float = -1f,
+        outputFrameRate: Float = -1f,
+    ) {
+        update(id) {
+            it.copy(
+                frameRate = frameRate.takeIf { fps -> fps.isFinite() && fps > 0 } ?: it.frameRate,
+                timestampFrameRate = timestampFrameRate,
+                outputFrameRate = outputFrameRate,
+                droppedFrames = droppedFrames.coerceAtLeast(0),
+                bufferedMs = bufferedMs.coerceAtLeast(0),
+                playbackState = playbackState,
+                isPlaying = isPlaying,
+            )
+        }
+    }
+
+    fun frameRateText(value: Float): String =
+        if (value.isFinite() && value > 0)
+            String.format(Locale.ROOT, "%.3f", value).trimEnd('0').trimEnd('.') + " fps"
+        else "未报告"
+
+    fun bufferText(value: Long): String =
+        String.format(Locale.ROOT, "%.1f 秒", value.coerceAtLeast(0) / 1000.0)
+
+    fun outputRateText(value: Float): String =
+        if (value.isFinite() && value >= 0) String.format(Locale.ROOT, "%.1f fps", value) else "待采样"
+
+    fun refreshRateText(value: Float) = frameRateText(value).replace(" fps", " Hz")
+
+    fun decoderType(name: String): String = runCatching {
+        MediaCodecList(MediaCodecList.ALL_CODECS)
+            .codecInfos
+            .firstOrNull { it.name == name }
+            ?.let {
+                when {
+                    it.isHardwareAccelerated -> "硬件"
+                    it.isSoftwareOnly -> "软件"
+                    else -> "系统未标明"
+                }
+            } ?: "系统未标明"
+    }
+        .getOrDefault("系统未标明")
+
+    fun playbackStateText(current: VideoDiagnosticState) =
+        when (current.playbackState) {
+            Player.STATE_BUFFERING -> "缓冲中"
+            Player.STATE_READY -> if (current.isPlaying) "播放中" else "已就绪 / 暂停"
+            Player.STATE_ENDED -> "播放结束"
+            else -> "准备中"
+        }
 
     fun screenTypes(context: Context): IntArray = runCatching {
         context
@@ -61,8 +154,11 @@ object VideoDiagnostics {
     }
         .getOrDefault(intArrayOf())
 
-    fun describe(context: Context, mode: HdrMode): String {
-        val current = state.value
+    fun describe(
+        context: Context,
+        mode: HdrMode,
+        current: VideoDiagnosticState = state.value,
+    ): String {
         val screen =
             screenTypes(context)
                 .joinToString {
@@ -75,20 +171,8 @@ object VideoDiagnostics {
                     }
                 }
                 .ifBlank { "未报告 HDR 能力" }
-        val dv = runCatching {
-            MediaCodecList(MediaCodecList.ALL_CODECS)
-                .codecInfos
-                .filter {
-                    !it.isEncoder &&
-                        it.supportedTypes.any { type ->
-                            type.equals(MimeTypes.VIDEO_DOLBY_VISION, true)
-                        }
-                }
-                .joinToString { it.name }
-        }
-            .getOrDefault("")
-            .ifBlank { "系统未报告 DV 解码器" }
-        return "实际解码器：${current.decoder}\n片源：${current.input}\n屏幕：$screen\nDV 解码器：$dv\n输出模式：${mode.label}\n映射状态：${current.mapping}\n首帧：${if (current.rendered) "已呈现" else "未呈现"}" +
+        val dv = dolbyDecoders
+        return "片源帧率：${frameRateText(current.frameRate)}\n时间戳帧率：${frameRateText(current.timestampFrameRate)}\n送显帧率：${outputRateText(current.outputFrameRate)}\n系统报告刷新率：${refreshRateText(current.displayRefreshRate)}（系统选择）\n本次播放掉帧：${current.droppedFrames} 帧\n当前缓冲：${bufferText(current.bufferedMs)}\n播放状态：${playbackStateText(current)}\n解码模式：同步队列\n实际解码器：${current.decoder}（${current.decoderType}）\n片源：${current.input}\n屏幕支持：$screen\nDV 解码器：$dv\n输出模式：${mode.label}\n映射状态：${current.mapping}\n首帧：${if (current.rendered) "已呈现" else "未呈现"}" +
             if (current.codecError.isBlank()) "" else "\n解码错误：${current.codecError}"
     }
 
@@ -103,11 +187,15 @@ object VideoDiagnostics {
 
 /** Keeps Dolby metadata intact. Only the system decoder is asked to perform tone mapping. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class HdrRenderersFactory(context: Context, private val mode: HdrMode) :
-    DefaultRenderersFactory(context) {
+class HdrRenderersFactory(
+    context: Context,
+    private val mode: HdrMode,
+    private val diagnosticsId: Long = VideoDiagnostics.reset(),
+    private val cadence: VideoCadence = VideoCadence(),
+) : DefaultRenderersFactory(context) {
     init {
         setEnableDecoderFallback(true)
-        // Some vendor codecs fail with asynchronous queueing, especially on newer Android builds.
+        // Restore the 0.7.17 codec queue policy; diagnostics only observe playback.
         forceDisableMediaCodecAsynchronousQueueing()
     }
 
@@ -133,6 +221,8 @@ class HdrRenderersFactory(context: Context, private val mode: HdrMode) :
                     .setMaxDroppedFramesToNotify(50),
                 context,
                 mode,
+                diagnosticsId,
+                cadence,
             )
         )
     }
@@ -143,8 +233,16 @@ private class HdrVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
     private val context: Context,
     private val mode: HdrMode,
+    private val diagnosticsId: Long,
+    private val cadence: VideoCadence,
 ) : MediaCodecVideoRenderer(builder) {
     private var requested = false
+
+    override fun onProcessedOutputBuffer(presentationTimeUs: Long) {
+        super.onProcessedOutputBuffer(presentationTimeUs)
+        // Observe decoded timestamps even when a frame is dropped before being sent to Surface.
+        cadence.frame(presentationTimeUs)
+    }
 
     override fun getDecoderInfos(
         selector: MediaCodecSelector,
@@ -200,7 +298,7 @@ private class HdrVideoRenderer(
                 MediaFormat.KEY_COLOR_TRANSFER_REQUEST,
                 MediaFormat.COLOR_TRANSFER_SDR_VIDEO,
             )
-        VideoDiagnostics.state.update {
+        VideoDiagnostics.update(diagnosticsId) {
             it.copy(
                 input =
                     "${format.sampleMimeType.orEmpty()} ${format.codecs.orEmpty()} · transfer=${format.colorInfo?.colorTransfer ?: -1}",
@@ -223,7 +321,7 @@ private class HdrVideoRenderer(
                 ?.takeIf { it.containsKey(MediaFormat.KEY_COLOR_TRANSFER) }
                 ?.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
         if (requested)
-            VideoDiagnostics.state.update {
+            VideoDiagnostics.update(diagnosticsId) {
                 it.copy(
                     mapping =
                         when (transfer) {

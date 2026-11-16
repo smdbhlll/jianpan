@@ -422,6 +422,19 @@ class PlayerActivity : ComponentActivity() {
             ContextCompat.getMainExecutor(this),
         )
         setContent {
+            LaunchedEffect(ready) {
+                if ((application as CloudApp).is115 && ready) {
+                    while (true) {
+                        val current = VideoDiagnostics.state.value
+                        VideoDiagnostics.update(current.sessionId) {
+                            it.copy(
+                                displayRefreshRate = window.decorView.display?.refreshRate ?: -1f
+                            )
+                        }
+                        delay(1000)
+                    }
+                }
+            }
             MaterialTheme(
                 colorScheme =
                     darkColorScheme(primary = Color(0xFFA5BCFF), surface = Color(0xFF191C24))
@@ -772,6 +785,7 @@ class PlayerActivity : ComponentActivity() {
                         onDismissRequest = { information = false },
                         title = { Text("视频信息") },
                         text = {
+                            val diagnostics by VideoDiagnostics.state.collectAsState()
                             val c = controller
                             val v = c?.videoSize
                             val tracks =
@@ -783,19 +797,28 @@ class PlayerActivity : ComponentActivity() {
                                             .map { g.getTrackFormat(it) }
                                     }
                                     .orEmpty()
-                            Text(
-                                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n解码：MediaCodec，优先设备硬件能力\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}" +
-                                    if ((application as CloudApp).is115)
-                                        "\n" +
-                                            VideoDiagnostics.describe(
-                                                this@PlayerActivity,
-                                                HdrMode.parse(
-                                                    getSharedPreferences("settings", 0)
-                                                        .getString("hdrMode", null)
-                                                ),
-                                            )
-                                    else ""
-                            )
+                            Column(
+                                Modifier.heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if ((application as CloudApp).is115) {
+                                    Text(
+                                        VideoDiagnostics.describe(
+                                            this@PlayerActivity,
+                                            HdrMode.parse(
+                                                getSharedPreferences("settings", 0)
+                                                    .getString("hdrMode", null)
+                                            ),
+                                            diagnostics,
+                                        )
+                                    )
+                                    HorizontalDivider()
+                                }
+                                Text(
+                                    "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
+                                )
+                            }
                         },
                         confirmButton = {
                             TextButton(onClick = { information = false }) { Text("关闭") }

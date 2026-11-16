@@ -6,11 +6,14 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -29,11 +32,44 @@ import dev.jianpan.core.PanApi
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var recorder: PlaybackRecorder? = null
+    private var sampleDiagnostics: (() -> Unit)? = null
+    private val diagnosticsHandler = Handler(Looper.getMainLooper())
+    private val diagnosticsTick =
+        object : Runnable {
+            override fun run() {
+                sampleDiagnostics?.invoke()
+                diagnosticsHandler.postDelayed(this, 1000)
+            }
+        }
 
     override fun onCreate() {
         super.onCreate()
         activeService = this
         val app = application as CloudApp
+        val player = createPlayer()
+        recorder = PlaybackRecorder(player, app.playbackHistory)
+        val artworkHttp =
+            OkHttpDataSource.Factory(app.http)
+                .setUserAgent(if (app.is115) Pan115Api.UA else PanApi.DESKTOP_UA)
+                .setDefaultRequestProperties(
+                    mapOf("Referer" to if (app.is115) Pan115Api.REFERER else PanApi.MEDIA_REFERER)
+                )
+        val artworkLoader =
+            DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(DefaultDataSource.Factory(this, artworkHttp))
+                .setMaximumOutputDimension(512)
+                .build()
+        session =
+            MediaSession.Builder(this, player)
+                .setBitmapLoader(CacheBitmapLoader(artworkLoader))
+                .build()
+        diagnosticsHandler.post(diagnosticsTick)
+    }
+
+    private fun createPlayer(): ExoPlayer {
+        val app = application as CloudApp
+        val diagnosticsId = if (app.is115) VideoDiagnostics.reset() else -1L
+        val cadence = VideoCadence()
         val delegate = DefaultMediaSourceFactory(this)
         // HLS manifests, segments and keys inherit the same profile and CookieJar.
         val factory =
@@ -74,6 +110,8 @@ class PlaybackService : MediaSessionService() {
                             HdrMode.parse(
                                 getSharedPreferences("settings", 0).getString("hdrMode", null)
                             ),
+                            diagnosticsId,
+                            cadence,
                         )
                     else DefaultRenderersFactory(this).setEnableDecoderFallback(true),
                 )
@@ -87,7 +125,6 @@ class PlaybackService : MediaSessionService() {
                         .build()
                 )
                 .build()
-        recorder = PlaybackRecorder(player, app.playbackHistory)
         player.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -96,17 +133,86 @@ class PlaybackService : MediaSessionService() {
             true,
         )
         if (app.is115) {
-            VideoDiagnostics.reset()
+            var counters: DecoderCounters? = null
+            var droppedBaseline = 0
+            val outputRate = OutputFrameRate()
+            fun sample() {
+                if (session?.player !== player) return
+                val current = player.videoDecoderCounters
+                current?.ensureUpdated()
+                if (current !== counters) {
+                    counters = current
+                    droppedBaseline = 0
+                    outputRate.reset()
+                }
+                VideoDiagnostics.sample(
+                    diagnosticsId,
+                    player.videoFormat?.frameRate ?: -1f,
+                    (current?.droppedBufferCount ?: 0) - droppedBaseline,
+                    player.totalBufferedDuration,
+                    player.playbackState,
+                    player.isPlaying,
+                    cadence.frameRate(),
+                    outputRate.sample(
+                        current?.renderedOutputBufferCount ?: 0,
+                        System.nanoTime(),
+                        player.isPlaying,
+                    ),
+                )
+            }
+            sampleDiagnostics = ::sample
             player.addAnalyticsListener(
                 object : AnalyticsListener {
+                    override fun onMediaItemTransition(
+                        eventTime: AnalyticsListener.EventTime,
+                        mediaItem: MediaItem?,
+                        reason: Int,
+                    ) {
+                        counters = player.videoDecoderCounters
+                        counters?.ensureUpdated()
+                        droppedBaseline = counters?.droppedBufferCount ?: 0
+                        cadence.reset()
+                        outputRate.reset()
+                        VideoDiagnostics.update(diagnosticsId) {
+                            it.copy(
+                                droppedFrames = 0,
+                                bufferedMs = 0,
+                                frameRate = -1f,
+                                timestampFrameRate = -1f,
+                                outputFrameRate = -1f,
+                                rendered = false,
+                            )
+                        }
+                        sample()
+                    }
+
+                    override fun onVideoInputFormatChanged(
+                        eventTime: AnalyticsListener.EventTime,
+                        format: Format,
+                        decoderReuseEvaluation: DecoderReuseEvaluation?,
+                    ) {
+                        VideoDiagnostics.update(diagnosticsId) {
+                            it.copy(frameRate = format.frameRate)
+                        }
+                        sample()
+                    }
+
+                    override fun onEvents(player: Player, events: AnalyticsListener.Events) {
+                        sample()
+                    }
+
                     override fun onVideoDecoderInitialized(
                         eventTime: AnalyticsListener.EventTime,
                         decoderName: String,
                         initializedTimestampMs: Long,
                         initializationDurationMs: Long,
                     ) {
-                        VideoDiagnostics.state.value =
-                            VideoDiagnostics.state.value.copy(decoder = decoderName)
+                        VideoDiagnostics.update(diagnosticsId) {
+                            it.copy(
+                                decoder = decoderName,
+                                decoderType = VideoDiagnostics.decoderType(decoderName),
+                            )
+                        }
                     }
 
                     override fun onRenderedFirstFrame(
@@ -114,44 +220,28 @@ class PlaybackService : MediaSessionService() {
                         output: Any,
                         renderTimeMs: Long,
                     ) {
-                        VideoDiagnostics.state.value =
-                            VideoDiagnostics.state.value.copy(rendered = true)
+                        VideoDiagnostics.update(diagnosticsId) { it.copy(rendered = true) }
                     }
 
                     override fun onVideoCodecError(
                         eventTime: AnalyticsListener.EventTime,
                         videoCodecError: Exception,
                     ) {
-                        VideoDiagnostics.state.value =
-                            VideoDiagnostics.state.value.copy(
+                        VideoDiagnostics.update(diagnosticsId) {
+                            it.copy(
                                 codecError =
                                     VideoDiagnostics.failure(videoCodecError).ifBlank {
                                         videoCodecError.javaClass.simpleName
                                     }
                             )
+                        }
                     }
                 }
             )
-        }
+        } else sampleDiagnostics = null
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
-        // Notification artwork uses the same authenticated profile as file thumbnails.
-        // Media3 loads it asynchronously, independently of media preparation.
-        val artworkHttp =
-            OkHttpDataSource.Factory(app.http)
-                .setUserAgent(if (app.is115) Pan115Api.UA else PanApi.DESKTOP_UA)
-                .setDefaultRequestProperties(
-                    mapOf("Referer" to if (app.is115) Pan115Api.REFERER else PanApi.MEDIA_REFERER)
-                )
-        val artworkLoader =
-            DataSourceBitmapLoader.Builder(this)
-                .setDataSourceFactory(DefaultDataSource.Factory(this, artworkHttp))
-                .setMaximumOutputDimension(512)
-                .build()
-        session =
-            MediaSession.Builder(this, player)
-                .setBitmapLoader(CacheBitmapLoader(artworkLoader))
-                .build()
+        return player
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -164,6 +254,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        diagnosticsHandler.removeCallbacks(diagnosticsTick)
+        sampleDiagnostics = null
         recorder?.close()
         recorder = null
         session?.let {

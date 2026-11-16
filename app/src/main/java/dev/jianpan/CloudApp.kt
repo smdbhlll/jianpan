@@ -30,6 +30,7 @@ class CloudApp : Application() {
     val mediaAuths = MediaAuthRegistry()
     val playbackHints = PlaybackHints()
     val playbackHistory by lazy { dev.jianpan.playback.PlaybackHistory(this) }
+    val loginBackups by lazy { LoginBackupRepository(this) }
     var magnetSearch = MagnetSearchRepository()
         private set
 
@@ -134,6 +135,7 @@ class CloudApp : Application() {
             cachePrefs.getInt("cacheLimitMb", 256).takeIf { it in listOf(64, 128, 256, 512, 1024) }
                 ?: 256
         themeMode = ThemeMode.parse(cachePrefs.getString("themeMode", null))
+        cachePrefs.edit().remove("autoTranscode115").remove("videoDecoderMode115").apply()
         profiles = AccountProfiles(this)
         connectProfile()
         val snapshot =
@@ -150,12 +152,16 @@ class CloudApp : Application() {
     }
 
     /** Calls keep the old cookie jar, and switching cancels its in-flight requests. */
+    fun storedSession(profile: AccountProfile): SessionStore =
+        synchronized(sessions) {
+            sessions.getOrPut(profile.id) {
+                SessionStore(this, profile.provider, profile.sessionStorage)
+            }
+        }
+
     private fun connectProfile() {
         val selected = profile
-        session =
-            sessions.getOrPut(selected.id) {
-                SessionStore(this, selected.provider, selected.sessionStorage)
-            }
+        session = storedSession(selected)
         val boundSession = session
         connections[selected.id]?.let { (client, adapter) ->
             http = client
@@ -219,7 +225,7 @@ class CloudApp : Application() {
         val selected =
             profiles.lastFor(provider)
                 ?: matching.firstOrNull {
-                    (sessions[it.id] ?: SessionStore(this, provider, it.sessionStorage)).loggedIn()
+                    storedSession(it).loggedIn()
                 }
                 ?: matching.firstOrNull()
                 ?: profiles.add(provider)
