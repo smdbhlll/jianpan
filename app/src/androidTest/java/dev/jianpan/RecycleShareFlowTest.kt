@@ -14,6 +14,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.*
 import okhttp3.mockwebserver.*
 import okhttp3.tls.*
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,11 +81,14 @@ class RecycleShareFlowTest {
         lateinit var profile: AccountProfile
         val server = MockWebServer()
         val requests = CopyOnWriteArrayList<RecordedRequest>()
+        val wire = Cloud115WireFixture()
+        val taskPages = CopyOnWriteArrayList<Int>()
         @Volatile var restored = false
         @Volatile var deleted = false
         @Volatile var percent = 25
         @Volatile var taskError = false
         @Volatile var rejectDelete = false
+        @Volatile var pagedTasks = false
 
         init {
             Configurator.getInstance().waitForIdleTimeout = 200
@@ -150,7 +155,51 @@ class RecycleShareFlowTest {
                                     }
                                 }
                                 "/lixianssp/" ->
-                                    if (taskError) """{"state":false,"errno":100,"error":"暂时不可用"}"""
+                                    if (pagedTasks) {
+                                        val payload =
+                                            wire.decodeRequest(request.body.clone().readUtf8())
+                                        assertEquals("task_lists", payload.getString("ac"))
+                                        assertEquals("30", payload.getString("page_size"))
+                                        val page = payload.getInt("page")
+                                        taskPages.add(page)
+                                        if (taskError)
+                                            """{"state":false,"errno":100,"error":"暂时不可用"}"""
+                                        else {
+                                            check(page in 1..3) { "Unexpected task page $page" }
+                                            val first = (page - 1) * 30 + 1
+                                            val count = if (page == 3) 5 else 30
+                                            val status =
+                                                when (page) {
+                                                    1 -> 1
+                                                    2 -> -1
+                                                    else -> 2
+                                                }
+                                            wire
+                                                .encryptedResponse(
+                                                    JSONObject()
+                                                        .put("state", true)
+                                                        .put("page_count", 3)
+                                                        .put(
+                                                            "tasks",
+                                                            JSONArray(
+                                                                (first until first + count).map {
+                                                                    JSONObject()
+                                                                        .put(
+                                                                            "info_hash",
+                                                                            "paged-$it",
+                                                                        )
+                                                                        .put("name", "分页任务 $it")
+                                                                        .put("status", status)
+                                                                        .put("percentDone", percent)
+                                                                        .put("size", 1024)
+                                                                }
+                                                            ),
+                                                        )
+                                                )
+                                                .toString()
+                                        }
+                                    } else if (taskError)
+                                        """{"state":false,"errno":100,"error":"暂时不可用"}"""
                                     else
                                         """{"state":true,"page_count":1,"tasks":[{"info_hash":"fixture","name":"进度测试任务","status":1,"percentDone":$percent,"size":1024},{"info_hash":"done","name":"已完成离线任务","status":2,"percentDone":100,"size":2048},{"info_hash":"failed","name":"失败离线任务","status":-1,"percentDone":0,"size":4096}]}"""
                                 else -> """{"state":true,"data":{}}"""
@@ -192,7 +241,11 @@ class RecycleShareFlowTest {
                     .set(
                         app,
                         if (provider == CloudProvider.CLOUD115)
-                            Pan115Api(http, Pan115Api.Endpoints(base, base, base, base, base, base))
+                            Pan115Api(
+                                http,
+                                Pan115Api.Endpoints(base, base, base, base, base, base),
+                                cloudCipher = wire::clientCipher,
+                            )
                         else PanApi(http, base),
                     )
             }
@@ -258,6 +311,60 @@ class RecycleShareFlowTest {
     @Test fun baiduRecycleSettingsRestoreAndDelete() = recycleFlow(CloudProvider.BAIDU)
 
     @Test fun pan115RecycleSettingsRestoreAndDelete() = recycleFlow(CloudProvider.CLOUD115)
+
+    @Test
+    fun offlineTaskPagingLoadsThirtyThenOnlyExplicitlyRequestedPages() {
+        Fixture(CloudProvider.CLOUD115).use { f ->
+            f.pagedTasks = true
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("我的网盘")
+                tabSettings()
+                await("离线任务列表").click()
+                await("分页任务 1")
+                await("115 网盘 · 已加载 30 个任务")
+                assertEquals(listOf(1), f.taskPages.toList())
+                f.percent = 50
+                await("下载中 · 50% · 1.0 KB")
+                assertTrue(f.taskPages.size >= 2)
+                assertTrue(f.taskPages.all { page -> page == 1 })
+                await("失败").click()
+                await("已加载任务中暂无失败任务")
+                await("筛选仅针对已加载任务，可继续加载更多")
+                screenshot("offline-first-thirty")
+                f.taskError = true
+                await("加载更多任务").click()
+                await("云下载未成功：115：暂时不可用（100）")
+                await("115 网盘 · 已加载 30 个任务")
+                assertEquals(2, f.taskPages.last())
+                f.taskError = false
+                await("加载更多任务").click()
+                await("115 网盘 · 已加载 60 个任务")
+                await("分页任务 31")
+                assertEquals(listOf(2, 2), f.taskPages.filter { page -> page == 2 })
+                assertFalse(f.taskPages.contains(3))
+                await("全部").click()
+                await("分页任务 1")
+                f.percent = 75
+                await("下载中 · 75% · 1.0 KB")
+                assertFalse(
+                    "Automatic refresh must not fetch unread history",
+                    f.taskPages.contains(3),
+                )
+                await("已完成").click()
+                await("已加载任务中暂无已完成任务")
+                await("加载更多任务").click()
+                await("115 网盘 · 已加载 65 个任务")
+                await("分页任务 61")
+                assertFalse(device.hasObject(By.text("加载更多任务")))
+                screenshot("offline-paging-last")
+                await("刷新").click()
+                await("115 网盘 · 已加载 30 个任务")
+                await("已加载任务中暂无已完成任务")
+                assertEquals(1, f.taskPages.last())
+                returnToSettings()
+            }
+        }
+    }
 
     @Test
     fun offlineTaskPageFiltersRefreshRecreationAndReturn() {

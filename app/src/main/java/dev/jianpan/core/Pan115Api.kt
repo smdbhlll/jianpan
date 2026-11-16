@@ -620,37 +620,39 @@ class Pan115Api(
         }
     }
 
+    fun cloudTasksPage(page: Int = 1): CloudTaskPage115 {
+        require(page >= 1) { "离线任务页码无效" }
+        val response = cloudRequest("task_lists", mapOf("page" to "$page", "page_size" to "30"))
+        val j = response.optJSONObject("data") ?: response
+        val a =
+            j.optJSONArray("tasks")
+                ?: j.optJSONObject("data")?.optJSONArray("tasks")
+                ?: throw IOException("115 未返回云下载任务")
+        val tasks =
+            (0 until a.length()).map { i ->
+                val t = a.getJSONObject(i)
+                CloudTask115(
+                    t.optString("info_hash"),
+                    t.optString("name"),
+                    t.optInt("status"),
+                    t.optDouble("percentDone"),
+                    t.optLong("size"),
+                    t.optString("file_id"),
+                    t.optString("wp_path_id"),
+                )
+            }
+        val more = page < j.optInt("page_count", 1)
+        if (tasks.isEmpty() && more) throw IOException("离线任务分页数据不完整，请刷新")
+        return CloudTaskPage115(tasks, if (more) page + 1 else null)
+    }
+
+    /** Submission deduplication and cleanup still need a complete, fresh task list. */
     fun cloudTasks(): List<CloudTask115> {
         val all = mutableListOf<CloudTask115>()
         for (page in 1..100) {
-            val response =
-                cloudRequest(
-                    "task_lists",
-                    mapOf(
-                        "page" to "$page",
-                        "page_size" to "30",
-                    ),
-                )
-            val j = response.optJSONObject("data") ?: response
-            val a =
-                j.optJSONArray("tasks")
-                    ?: j.optJSONObject("data")?.optJSONArray("tasks")
-                    ?: throw IOException("115 未返回云下载任务")
-            for (i in 0 until a.length()) {
-                val t = a.getJSONObject(i)
-                all.add(
-                    CloudTask115(
-                        t.optString("info_hash"),
-                        t.optString("name"),
-                        t.optInt("status"),
-                        t.optDouble("percentDone"),
-                        t.optLong("size"),
-                        t.optString("file_id"),
-                        t.optString("wp_path_id"),
-                    )
-                )
-            }
-            if (page >= j.optInt("page_count", 1)) return all
+            val result = cloudTasksPage(page)
+            all.addAll(result.tasks)
+            if (result.nextPage == null) return all
         }
         throw IOException("云下载任务过多，请在官方端清理历史任务")
     }
@@ -812,6 +814,8 @@ class Pan115Api(
 
 class CloudDownloadException(message: String, cause: Throwable? = null) :
     IOException(message, cause)
+
+data class CloudTaskPage115(val tasks: List<CloudTask115>, val nextPage: Int?)
 
 data class CloudTask115(
     val hash: String,

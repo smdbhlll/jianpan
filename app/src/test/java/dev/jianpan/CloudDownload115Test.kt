@@ -49,6 +49,96 @@ class CloudDownload115Test {
     }
 
     @Test
+    fun taskPageReadsOnlyTheRequestedThirtyItemsWithoutFetchingHistory() {
+        MockWebServer().use { server ->
+            val wire = Cloud115WireFixture()
+            val api = api(server, wire)
+            fun page(first: Int, count: Int, pageCount: Int) =
+                MockResponse()
+                    .setBody(
+                        wire
+                            .encryptedResponse(
+                                JSONObject()
+                                    .put("state", true)
+                                    .put("page_count", pageCount)
+                                    .put(
+                                        "tasks",
+                                        JSONArray(
+                                            (first until first + count).map {
+                                                JSONObject()
+                                                    .put("info_hash", "task-$it")
+                                                    .put("name", "任务 $it")
+                                                    .put("status", 1)
+                                                    .put("percentDone", 25)
+                                                    .put("file_id", "$it")
+                                                    .put("wp_path_id", "77")
+                                            }
+                                        ),
+                                    )
+                            )
+                            .toString()
+                    )
+            server.enqueue(page(1, 30, 1000))
+            val first = api.cloudTasksPage()
+            assertEquals(30, first.tasks.size)
+            assertEquals("task-1", first.tasks.first().hash)
+            assertEquals("task-30", first.tasks.last().hash)
+            assertEquals(2, first.nextPage)
+            assertEquals(1, server.requestCount)
+            val request = wire.decodeRequest(server.takeRequest().body.readUtf8())
+            assertEquals("1", request.getString("page"))
+            assertEquals("30", request.getString("page_size"))
+            server.enqueue(page(31, 5, 2))
+            val last = api.cloudTasksPage(2)
+            assertEquals(5, last.tasks.size)
+            assertEquals("31", last.tasks.first().fileId)
+            assertEquals("77", last.tasks.first().directoryId)
+            assertNull(last.nextPage)
+            assertEquals(2, server.requestCount)
+            assertEquals(
+                "2",
+                wire.decodeRequest(server.takeRequest().body.readUtf8()).getString("page"),
+            )
+        }
+    }
+
+    @Test
+    fun taskPageFailureCanRetryTheSamePageWithoutReadingOthers() {
+        MockWebServer().use { server ->
+            val wire = Cloud115WireFixture()
+            val api = api(server, wire)
+            assertThrows(IllegalArgumentException::class.java) { api.cloudTasksPage(0) }
+            assertEquals(0, server.requestCount)
+            server.enqueue(
+                MockResponse().setBody("""{"state":false,"errno":100,"error":"暂时不可用"}""")
+            )
+            assertThrows(CloudDownloadException::class.java) { api.cloudTasksPage(2) }
+            server.enqueue(MockResponse().setBody("""{"state":true,"page_count":2,"tasks":[]}"""))
+            assertNull(api.cloudTasksPage(2).nextPage)
+            assertEquals(2, server.requestCount)
+            repeat(2) {
+                assertEquals(
+                    "2",
+                    wire.decodeRequest(server.takeRequest().body.readUtf8()).getString("page"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun emptyIntermediateTaskPageCannotClaimHistoryIsComplete() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"state":true,"page_count":3,"tasks":[]}"""))
+            val failure =
+                assertThrows(java.io.IOException::class.java) {
+                    api(server, Cloud115WireFixture()).cloudTasksPage(2)
+                }
+            assertTrue(failure.message!!.contains("分页数据不完整"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun encryptedTaskResponsesAndPaginationAreActuallyDecoded() {
         MockWebServer().use { server ->
             val wire = Cloud115WireFixture()

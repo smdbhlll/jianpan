@@ -23,9 +23,17 @@ import kotlinx.coroutines.*
 @Composable
 fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
     val api = remember { model.api as? Pan115Api } ?: return
+    val owner = remember { model.app.session.accountId() }
+    val profile = remember { model.app.profile.id }
     val scope = rememberCoroutineScope()
-    var tasks by remember { mutableStateOf<List<CloudTask115>>(emptyList()) }
+    val listState = rememberLazyListState()
+    var pages by remember { mutableStateOf<List<CloudTaskPage115>>(emptyList()) }
+    val tasks =
+        remember(pages) { pages.flatMap { it.tasks }.distinctBy { it.hash.ifBlank { it.name } } }
+    val latestTasks by rememberUpdatedState(tasks)
+    val nextPage = pages.lastOrNull()?.nextPage
     var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var updated by remember { mutableLongStateOf(0L) }
@@ -65,15 +73,36 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
             else -> true
         }
     }
-    suspend fun refresh() {
+    suspend fun refresh(more: Boolean = false, keepPages: Boolean = false) {
         if (loading) return
+        val firstPage = if (more) nextPage ?: return else 1
+        val limit = if (keepPages) pages.size.coerceAtLeast(1) else 1
         loading = true
+        loadingMore = more
         try {
-            tasks = cloudIo { api.cloudTasks() }
-            cloudIo { CloudCleanupWorker.onTasksRefreshed(model.app, tasks) }
+            val result = cloudIo {
+                val fetched = mutableListOf<CloudTaskPage115>()
+                var page: Int? = firstPage
+                repeat(limit) {
+                    val index = page ?: return@repeat
+                    val batch = api.cloudTasksPage(index)
+                    fetched.add(batch)
+                    page = batch.nextPage
+                }
+                fetched.toList()
+            }
+            check(
+                model.app.profile.id == profile &&
+                    model.app.session.accountId() == owner &&
+                    model.hasSession
+            ) {
+                "账号已变化，请重新打开离线任务列表"
+            }
+            pages = if (more) pages + result else result
             loaded = true
             error = ""
             updated = System.currentTimeMillis() / 1000
+            cloudIo { CloudCleanupWorker.onTasksRefreshed(model.app, result.flatMap { it.tasks }) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -81,22 +110,29 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
             error = requestError(e, "离线任务加载失败")
         } finally {
             loading = false
+            loadingMore = false
         }
     }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            refresh()
+            refresh(keepPages = true)
             while (true) {
                 delay(10_000)
-                if (!loading && error.isBlank() && tasks.any { it.status in 0..1 }) refresh()
+                if (!loading && error.isBlank() && latestTasks.any { it.status in 0..1 })
+                    refresh(keepPages = true)
             }
         }
     }
     ManagementScaffold(
         title = "离线任务列表",
         close = close,
-        refresh = { scope.launch { refresh() } },
+        refresh = {
+            scope.launch {
+                refresh()
+                if (error.isBlank()) listState.scrollToItem(0)
+            }
+        },
         refreshing = loading,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -112,7 +148,6 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                     )
                 }
             }
-            val listState = rememberLazyListState()
             LaunchedEffect(filter) { listState.scrollToItem(0) }
             LazyColumn(
                 Modifier.fillMaxSize(),
@@ -123,13 +158,19 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "115 网盘 · ${tasks.size} 个任务",
+                            "115 网盘 · 已加载 ${tasks.size} 个任务",
                             style = MaterialTheme.typography.bodySmall,
                             color = CloudMuted,
                         )
                         if (updated > 0)
                             Text(
                                 "更新于 ${date(updated)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CloudMuted,
+                            )
+                        if (nextPage != null && filter != "全部")
+                            Text(
+                                "筛选仅针对已加载任务，可继续加载更多",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CloudMuted,
                             )
@@ -145,7 +186,9 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                if (tasks.isEmpty()) "暂无离线任务" else "暂无${filter}任务",
+                                if (tasks.isEmpty()) "暂无离线任务"
+                                else if (nextPage != null) "已加载任务中暂无${filter}任务"
+                                else "暂无${filter}任务",
                                 color = CloudMuted,
                             )
                         }
@@ -181,6 +224,16 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                         }
                     }
                 }
+                if (nextPage != null)
+                    item {
+                        TextButton(
+                            enabled = !loading,
+                            onClick = { scope.launch { refresh(more = true) } },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (loadingMore) "正在加载更多…" else "加载更多任务")
+                        }
+                    }
                 if (unmatched.isNotEmpty())
                     item {
                         Text(
