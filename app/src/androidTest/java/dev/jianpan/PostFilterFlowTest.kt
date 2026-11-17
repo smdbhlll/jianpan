@@ -187,6 +187,20 @@ class PostFilterFlowTest {
                                         when (p.getString("ac")) {
                                             "add_task_url" -> {
                                                 sends.add(p)
+                                                if (
+                                                    CloudDownloadLink.parse(p.getString("url"))
+                                                        .isEd2k
+                                                ) {
+                                                    assertEquals("77", p.getString("wp_path_id"))
+                                                    return@synchronized MockResponse()
+                                                        .setBody(
+                                                            wire
+                                                                .encryptedResponse(
+                                                                    JSONObject().put("state", true)
+                                                                )
+                                                                .toString()
+                                                        )
+                                                }
                                                 assertEquals(createdId, p.getString("wp_path_id"))
                                                 rows[createdId] =
                                                     mutableListOf(
@@ -406,9 +420,9 @@ class PostFilterFlowTest {
             File(app.cacheDir, "magnet-metadata/$hash.torrent").delete()
         }
 
-        fun external() =
+        fun external(link: String = magnet) =
             ActivityScenario.launch<CloudDownloadActivity>(
-                Intent(Intent.ACTION_VIEW, Uri.parse(magnet))
+                Intent(Intent.ACTION_VIEW, Uri.parse(link))
                     .setPackage(app.packageName)
                     .addCategory(Intent.CATEGORY_BROWSABLE)
             )
@@ -463,6 +477,81 @@ class PostFilterFlowTest {
         assertFalse(File(app.cacheDir, "magnet-metadata/$hash.torrent").exists())
         assertEquals("add_task_url", f.sends.single().getString("ac"))
         assertNull(f.sends.single().opt("wanted"))
+    }
+
+    @Test
+    fun manuallyPastedEd2kUsesSameQueueAndDirectoryAsExternalLinks() {
+        Fixture().use { f ->
+            val ed2k = "ed2k://|file|Debian.iso|4096|${"c".repeat(32)}|/"
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("我的网盘")
+                device.wait(Until.findObject(By.desc("更多操作")), 5000)!!.click()
+                await("115 云下载").click()
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text =
+                    ed2k
+                await("ed2k 为单文件任务，按完整文件下载，不应用磁力文件过滤。")
+                eventually("Manual ed2k confirmation must be enabled") {
+                    device.findObject(By.text("确认下载"))?.parent?.isEnabled == true
+                }
+                shot("ed2k-manual")
+                await("确认下载").click()
+                await("已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果")
+                eventually("Manual ed2k must reach 115") {
+                    f.sends.size == 1 && f.task().status == CLOUD_ACCEPTED
+                }
+                assertEquals(ed2k, f.sends.single().getString("url"))
+                assertEquals("77", f.sends.single().getString("wp_path_id"))
+                assertFalse(f.task().needsCleanup)
+            }
+        }
+    }
+
+    @Test
+    fun ed2kSubmitsWholeFileToChosenDirectoryWithEitherMagnetFilterMode() {
+        val ed2k = "ed2k://|file|Ubuntu%20Linux+镜像.iso|5368709120|${"a".repeat(32)}|/"
+        for (before in listOf(false, true)) Fixture().use { f ->
+            val filter =
+                MagnetFileFilter(enabled = true, beforeDownload = before, include = "never-match")
+            app.cloudDownloadDefaults.setFilter(f.owner, filter)
+            f.external(ed2k).use { scenario ->
+                await("115 云下载")
+                await("ed2k 为单文件任务，按完整文件下载，不应用磁力文件过滤。")
+                eventually("ed2k confirmation must not wait for BT metadata") {
+                    device.findObject(By.text("确认下载"))?.parent?.isEnabled == true
+                }
+                assertFalse(device.hasObject(By.text("正在解析文件清单…")))
+                shot("ed2k-confirm-${if (before) "before" else "after"}")
+                await("确认下载").click()
+                eventually("External window must close") {
+                    scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED
+                }
+            }
+            eventually("ed2k must reach URL task API") {
+                f.sends.size == 1 && f.task().status == CLOUD_ACCEPTED
+            }
+            val task = f.task()
+            assertEquals(ed2k, f.sends.single().getString("url"))
+            assertEquals("77", f.sends.single().getString("wp_path_id"))
+            assertEquals("Ubuntu Linux+镜像.iso", task.label)
+            assertNull(task.indices)
+            assertNull(task.filterSnapshot)
+            assertNull(task.folder)
+            assertFalse(task.needsCleanup)
+            assertTrue(task.cleanup.isBlank())
+            assertTrue(f.deleted.isEmpty())
+            assertTrue(f.createdId.isBlank())
+            assertEquals(filter, app.cloudDownloadDefaults.filter(f.owner))
+            assertEquals(ed2k, CloudSubmissionStore(app).get(task.id)!!.magnet)
+            val duplicate =
+                app.cloudSubmissions.add(
+                    task.copy(id = "duplicate-ed2k", magnet = ed2k.replace("Ubuntu", "Debian"))
+                )
+            assertEquals(task.id, duplicate.id)
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { CloudSubmissionWorker.enqueue(app, task.copy(indices = listOf(0))) }
+            }
+            assertEquals(1, f.sends.size)
+        }
     }
 
     @Test

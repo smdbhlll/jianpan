@@ -43,7 +43,8 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
         it.profile == model.app.profile.id && it.owner == model.app.session.accountId()
     }
     fun matching(remote: CloudTask115) = local.lastOrNull {
-        runCatching { magnetInfoHash(it.magnet).equals(remote.hash, true) }.getOrDefault(false) &&
+        runCatching { CloudDownloadLink.parse(it.magnet).hash.equals(remote.hash, true) }
+            .getOrDefault(false) &&
             (it.folder == null ||
                 remote.directoryId.isBlank() ||
                 Pan115Api.directoryId(it.folder.path) == remote.directoryId)

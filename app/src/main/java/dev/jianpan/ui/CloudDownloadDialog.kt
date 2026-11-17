@@ -34,7 +34,11 @@ fun CloudDownloadDialog(
     val default = model.app.cloudDownloadDefaults.get(owner)
     val destination = default?.path ?: "/"
     val destinationLabel = default?.label ?: api.displayPath("/")
-    val filter = model.app.cloudDownloadDefaults.filter(owner)
+    val validLink = remember(link) { runCatching { CloudDownloadLink.parse(link) }.getOrNull() }
+    val isEd2k = validLink?.isEd2k == true
+    val filter =
+        model.app.cloudDownloadDefaults.filter(owner).takeUnless { isEd2k }
+            ?: MagnetFileFilter(enabled = false)
     var choose by remember(owner) { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var loadingTasks by remember { mutableStateOf(false) }
@@ -46,7 +50,6 @@ fun CloudDownloadDialog(
     var metadataError by remember(owner, link) { mutableStateOf("") }
     var metadataAttempt by remember { mutableIntStateOf(0) }
     var showFiles by rememberSaveable { mutableStateOf(false) }
-    val validMagnet = remember(link) { runCatching { MagnetLink.parse(link) }.getOrNull() }
     val filterErrors = remember(filter) { filter.errors() }
     val beforeFilter = filter.enabled && filter.beforeDownload
     val selected =
@@ -54,15 +57,15 @@ fun CloudDownloadDialog(
             if (manifest == null || filterErrors.isNotEmpty()) emptyList()
             else filter.select(manifest!!.files)
         }
-    LaunchedEffect(owner, profile, validMagnet, beforeFilter, loggedIn, metadataAttempt) {
+    LaunchedEffect(owner, profile, validLink, beforeFilter, loggedIn, metadataAttempt) {
         metadataLoading = false
-        if (!beforeFilter || !loggedIn || validMagnet == null || manifest != null)
+        if (!beforeFilter || !loggedIn || validLink == null || manifest != null)
             return@LaunchedEffect
         delay(350)
         metadataLoading = true
         metadataError = ""
         try {
-            val result = cloudIo { model.app.magnetMetadata.resolve(validMagnet) }
+            val result = cloudIo { model.app.magnetMetadata.resolve(validLink.url) }
             check(owner == model.app.session.accountId() && profile == model.app.profile.id) {
                 "账号已变化"
             }
@@ -108,17 +111,24 @@ fun CloudDownloadDialog(
                     link,
                     { link = it },
                     enabled = !submitting,
-                    label = { Text("magnet 磁力链接") },
+                    label = { Text("magnet / ed2k 下载链接") },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     maxLines = 4,
                 )
-                if (link.isNotBlank() && validMagnet == null)
-                    Text("请输入有效的单条磁力链接", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                if (link.isNotBlank() && validLink == null)
+                    Text(
+                        "请输入有效的单条 magnet 或 ed2k 文件链接",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                    )
+                if (isEd2k)
+                    Text("${validLink?.name} · ${bytes(validLink?.size ?: 0)}", fontSize = 12.sp)
                 CloudFolderField("保存目录", destinationLabel, !submitting && loggedIn) {
                     choose = true
                 }
                 Text(
-                    if (!filter.enabled) "文件过滤：未启用"
+                    if (isEd2k) "ed2k 为单文件任务，按完整文件下载，不应用磁力文件过滤。"
+                    else if (!filter.enabled) "文件过滤：未启用"
                     else if (beforeFilter) "文件过滤：下载前精确过滤" else "文件过滤：离线完成后整理",
                     modifier = Modifier.padding(vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
@@ -207,15 +217,15 @@ fun CloudDownloadDialog(
                 enabled =
                     !submitting &&
                         loggedIn &&
-                        validMagnet != null &&
+                        validLink != null &&
                         (!filter.enabled ||
                             filterErrors.isEmpty() &&
                                 (!beforeFilter || manifest != null && selected.isNotEmpty())),
                 onClick = {
-                    val value = validMagnet ?: return@TextButton
+                    val value = validLink ?: return@TextButton
                     val target = destination
                     val indices = if (beforeFilter) selected.map { it.index } else null
-                    val title = manifest?.name ?: "磁力任务 ${magnetInfoHash(value).take(10)}"
+                    val title = manifest?.name ?: value.label
                     submitting = true
                     error = ""
                     scope.launch {
@@ -226,7 +236,7 @@ fun CloudDownloadDialog(
                                     CloudSubmission(
                                         profile = profile,
                                         owner = owner,
-                                        magnet = value,
+                                        magnet = value.url,
                                         destination = target,
                                         label = title,
                                         indices = indices,

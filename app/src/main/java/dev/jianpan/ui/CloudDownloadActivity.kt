@@ -16,11 +16,11 @@ import dev.jianpan.CloudTheme
 import dev.jianpan.CookieDialog
 import dev.jianpan.MainActivity
 import dev.jianpan.ThemeMode
+import dev.jianpan.core.CloudDownloadLink
 import dev.jianpan.core.CloudProvider
-import dev.jianpan.core.MagnetLink
 import dev.jianpan.core.ShareLink
 
-/** A separate translucent task: adding a magnet never brings the file browser to the front. */
+/** A separate translucent task for importing magnet and ed2k links. */
 class CloudDownloadActivity : ComponentActivity() {
     private val model: CloudModel by viewModels()
     private var incoming by mutableStateOf("")
@@ -46,7 +46,7 @@ class CloudDownloadActivity : ComponentActivity() {
                 if (validationError.isNotBlank()) {
                     CloudDialog(
                         onDismissRequest = { finishAndRemoveTask() },
-                        title = { Text("磁力链接无效") },
+                        title = { Text("下载链接无效") },
                         text = { Text(validationError) },
                         confirmButton = {
                             TextButton(onClick = { finishAndRemoveTask() }) { Text("关闭") }
@@ -99,10 +99,13 @@ class CloudDownloadActivity : ComponentActivity() {
 
     private fun forwardShare(intent: Intent): Boolean {
         val value =
-            intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?: intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT)
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
                 ?: intent.dataString.orEmpty()
-        if (MagnetLink.looksLikeMagnet(value) || runCatching { ShareLink.parse(value) }.isFailure)
+        if (
+            CloudDownloadLink.looksLikeLink(value) ||
+                runCatching { ShareLink.parse(value) }.isFailure
+        )
             return false
         startActivity(
             Intent(intent)
@@ -122,12 +125,15 @@ class CloudDownloadActivity : ComponentActivity() {
         }
         val text =
             intent.dataString
-                ?: intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT)
-                ?: intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
         validationError = ""
-        runCatching { MagnetLink.fromText(text) }
-            .onSuccess { incoming = it }
-            .onFailure { validationError = it.message ?: "无法读取磁力链接" }
+        runCatching {
+            if (intent.action == Intent.ACTION_VIEW) CloudDownloadLink.parse(text)
+            else CloudDownloadLink.fromText(text)
+        }
+            .onSuccess { incoming = it.url }
+            .onFailure { validationError = it.message ?: "无法读取下载链接" }
         requestVersion++
     }
 

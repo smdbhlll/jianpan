@@ -113,7 +113,8 @@ class CloudSubmissionStore(context: Context) {
                 it.profile == task.profile &&
                     it.owner == task.owner &&
                     it.destination == task.destination &&
-                    magnetInfoHash(it.magnet) == magnetInfoHash(task.magnet) &&
+                    CloudDownloadLink.parse(it.magnet).identity ==
+                        CloudDownloadLink.parse(task.magnet).identity &&
                     it.indices == task.indices &&
                     it.filterSnapshot == task.filterSnapshot &&
                     (it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING) ||
@@ -246,9 +247,10 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                                         }
                             OfflineCleanup(api).verifyFolder(task.destination, folder)
                             check(api.cleanupList(folder.path).isEmpty()) { "任务子目录已有内容，未重复提交离线任务" }
-                            api.addMagnet(task.magnet, folder.path)
+                            api.addCloudDownload(task.magnet, folder.path)
                         }
-                    } else if (task.indices == null) api.addMagnet(task.magnet, task.destination)
+                    } else if (task.indices == null)
+                        api.addCloudDownload(task.magnet, task.destination)
                     else api.addSelectedMagnet(task.magnet, task.destination, task.indices)
                 }
                 app.cloudSubmissions.change(id) {
@@ -351,7 +353,10 @@ class CloudSubmissionWorker(context: Context, params: WorkerParameters) :
                 ) {
                     "账号已变化，请重新打开云下载"
                 }
-                MagnetLink.parse(task.magnet)
+                val link = CloudDownloadLink.parse(task.magnet)
+                require(!link.isEd2k || task.indices == null && task.filterSnapshot == null) {
+                    "ed2k 单文件任务不支持磁力文件过滤"
+                }
                 task.filterSnapshot?.takeIf { it.enabled }?.validate()
                 require(!task.needsCleanup || task.indices == null) { "完成后整理不能同时指定下载前文件序号" }
                 val saved = app.cloudSubmissions.add(task)

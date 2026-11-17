@@ -93,12 +93,15 @@ class MainActivity : ComponentActivity() {
     private fun acceptIntent(intent: Intent): Boolean {
         val value =
             when (intent.action) {
-                Intent.ACTION_VIEW -> intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+                Intent.ACTION_VIEW ->
+                    intent.dataString ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 Intent.ACTION_PROCESS_TEXT ->
-                    intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT) ?: intent.dataString
-                else -> intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.dataString
+                    intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+                        ?: intent.dataString
+                else ->
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: intent.dataString
             } ?: return false
-        if ((intent.data?.scheme.equals("magnet", true) || MagnetLink.looksLikeMagnet(value))) {
+        if (intent.data?.scheme.equals("magnet", true) || CloudDownloadLink.looksLikeLink(value)) {
             startActivity(Intent(intent).setClass(this, CloudDownloadActivity::class.java))
             return true
         }
@@ -241,10 +244,10 @@ private fun CloudScreenContent(
     LaunchedEffect(incoming) {
         if (incoming != null) {
             managementPage = null
-            if (model.is115 && MagnetLink.looksLikeMagnet(incoming))
-                runCatching { MagnetLink.fromText(incoming) }
-                    .onSuccess { openCloudDownload(it) }
-                    .onFailure { model.error = it.message ?: "磁力链接无效" }
+            if (model.is115 && CloudDownloadLink.looksLikeLink(incoming))
+                runCatching { CloudDownloadLink.fromText(incoming) }
+                    .onSuccess { openCloudDownload(it.url) }
+                    .onFailure { model.error = it.message ?: "下载链接无效" }
             else openLink = incoming
             consume()
         }

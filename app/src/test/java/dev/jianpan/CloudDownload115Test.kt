@@ -22,6 +22,52 @@ class CloudDownload115Test {
     }
 
     @Test
+    fun ed2kUsesUrlTaskWithFullLinkAndChosenDirectory() {
+        MockWebServer().use { server ->
+            val wire = Cloud115WireFixture()
+            val api = api(server, wire)
+            val ed2k = "ed2k://|file|Ubuntu+Linux%20镜像.iso|5368709120|${"a".repeat(32)}|/"
+            server.enqueue(
+                MockResponse()
+                    .setBody(wire.encryptedResponse(JSONObject().put("state", true)).toString())
+            )
+            api.addCloudDownload(ed2k, "/77")
+            val payload = wire.decodeRequest(server.takeRequest().body.readUtf8())
+            assertEquals("add_task_url", payload.getString("ac"))
+            assertEquals(ed2k, payload.getString("url"))
+            assertEquals("77", payload.getString("wp_path_id"))
+            assertFalse(payload.has("info_hash"))
+            assertFalse(payload.has("wanted"))
+            assertThrows(IllegalArgumentException::class.java) {
+                api.addCloudDownload(ed2k.dropLast(2), "/77")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                api.addSelectedMagnet(ed2k, "/77", listOf(0))
+            }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun ed2kServerRejectionIsReportedWithoutAutomaticResubmission() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setBody("""{"state":false,"errno":100,"error":"不支持此下载链接"}""")
+            )
+            val error =
+                assertThrows(CloudDownloadException::class.java) {
+                    api(server, Cloud115WireFixture())
+                        .addCloudDownload(
+                            "ed2k://|file|fixture.iso|1|${"b".repeat(32)}|/",
+                            "/",
+                        )
+                }
+            assertTrue(error.message.orEmpty().contains("不支持此下载链接"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun selectedSubmissionUsesOriginalIndicesAndNeverFallsBackToWholeMagnet() {
         MockWebServer().use { server ->
             val wire = Cloud115WireFixture()

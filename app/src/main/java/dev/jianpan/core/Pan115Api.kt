@@ -473,13 +473,17 @@ class Pan115Api(
         Share115Api(client, endpoints, pacing).save(share, files, destination)
 
     fun addMagnet(text: String, destination: String) {
-        val magnet = MagnetLink.parse(text)
+        addCloudDownload(MagnetLink.parse(text), destination)
+    }
+
+    fun addCloudDownload(text: String, destination: String) {
+        val link = CloudDownloadLink.parse(text)
         val folder = directoryId(destination)
         val result =
             cloudRequest(
                 "add_task_url",
                 mapOf(
-                    "url" to magnet,
+                    "url" to link.url,
                     "wp_path_id" to folder,
                 ),
             )
