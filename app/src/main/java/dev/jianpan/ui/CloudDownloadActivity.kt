@@ -1,6 +1,7 @@
 package dev.jianpan.ui
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -26,9 +27,12 @@ class CloudDownloadActivity : ComponentActivity() {
     private var incoming by mutableStateOf("")
     private var requestVersion by mutableIntStateOf(0)
     private var validationError by mutableStateOf("")
+    private var dismissed by mutableStateOf(false)
+    private var hasContent = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         if (forwardShare(intent)) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
@@ -38,18 +42,25 @@ class CloudDownloadActivity : ComponentActivity() {
             incoming = savedInstanceState.getString("magnet").orEmpty()
             requestVersion = savedInstanceState.getInt("requestVersion")
             validationError = savedInstanceState.getString("validationError").orEmpty()
+            dismissed = savedInstanceState.getBoolean("dismissed")
         }
+        hasContent = true
         setContent {
             CloudTheme(mode = ThemeMode.SYSTEM) {
-                BackHandler { finishAndRemoveTask() }
+                if (dismissed) {
+                    // Launch after the previous composition has disposed its dialog windows.
+                    LaunchedEffect(Unit) { finishHostTask() }
+                    return@CloudTheme
+                }
+                BackHandler { closeWindow() }
                 var login by rememberSaveable { mutableStateOf(false) }
                 if (validationError.isNotBlank()) {
                     CloudDialog(
-                        onDismissRequest = { finishAndRemoveTask() },
+                        onDismissRequest = { closeWindow() },
                         title = { Text("下载链接无效") },
                         text = { Text(validationError) },
                         confirmButton = {
-                            TextButton(onClick = { finishAndRemoveTask() }) { Text("关闭") }
+                            TextButton(onClick = { closeWindow() }) { Text("关闭") }
                         },
                     )
                 } else
@@ -60,7 +71,7 @@ class CloudDownloadActivity : ComponentActivity() {
                             login = { login = true },
                             external = true,
                         ) {
-                            finishAndRemoveTask()
+                            closeWindow()
                         }
                     }
                 if (login)
@@ -112,8 +123,21 @@ class CloudDownloadActivity : ComponentActivity() {
                 .setClass(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        finishAndRemoveTask()
+        closeWindow()
         return true
+    }
+
+    private fun closeWindow() {
+        if (dismissed) return
+        // Let Compose remove its dialog before asking the system to finish the host task.
+        dismissed = true
+        if (!hasContent) finishHostTask()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun finishHostTask() {
+        finishAndRemoveTask()
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, 0)
     }
 
     private fun accept(intent: Intent) {
@@ -141,6 +165,7 @@ class CloudDownloadActivity : ComponentActivity() {
         outState.putString("magnet", incoming)
         outState.putInt("requestVersion", requestVersion)
         outState.putString("validationError", validationError)
+        outState.putBoolean("dismissed", dismissed)
         super.onSaveInstanceState(outState)
     }
 }

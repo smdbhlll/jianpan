@@ -1,7 +1,12 @@
 package dev.jianpan
 
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.inspector.WindowInspector
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +19,9 @@ import java.io.File
 import java.net.InetAddress
 import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import okhttp3.*
 import okhttp3.mockwebserver.*
@@ -57,6 +65,84 @@ class PostFilterFlowTest {
         ins.uiAutomation.clearCache()
         device.takeScreenshot(File(app.getExternalFilesDir(null), "$name.png"))
         device.dumpWindowHierarchy(File(app.getExternalFilesDir(null), "$name.xml"))
+    }
+
+    private fun tapWithoutWaitingForIdle(bounds: Rect) {
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event =
+                MotionEvent.obtain(
+                    down,
+                    SystemClock.uptimeMillis(),
+                    action,
+                    bounds.exactCenterX(),
+                    bounds.exactCenterY(),
+                    0,
+                )
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                assertTrue(ins.uiAutomation.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun externalSubmissionKeepsDialogBoundsWhileQueueStorageIsBusy() {
+        Fixture().use { f ->
+            f.external().use { scenario ->
+                await("确认下载")
+                eventually("Confirmation must be enabled") {
+                    device.findObject(By.text("确认下载"))?.parent?.isEnabled == true
+                }
+                val button = await("确认下载").visibleBounds
+                val before = Rect()
+                lateinit var dialog: android.view.View
+                ins.runOnMainSync {
+                    dialog = WindowInspector.getGlobalWindowViews().last()
+                    dialog.getGlobalVisibleRect(before)
+                }
+                val locked = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val holder =
+                    thread(name = "slow-cloud-queue") {
+                        synchronized(app.cloudSubmissions) {
+                            locked.countDown()
+                            check(release.await(20, TimeUnit.SECONDS))
+                        }
+                    }
+                try {
+                    assertTrue(locked.await(3, TimeUnit.SECONDS))
+                    tapWithoutWaitingForIdle(button)
+                    Thread.sleep(250)
+                    val during = Rect()
+                    ins.runOnMainSync { dialog.getGlobalVisibleRect(during) }
+                    shot("external-submitting-stable")
+                    File(app.getExternalFilesDir(null), "external-submission-bounds.json")
+                        .writeText(
+                            JSONObject()
+                                .put("before", before.toShortString())
+                                .put("during", during.toShortString())
+                                .toString()
+                        )
+                    assertEquals("Queuing must not change the dialog window bounds", before, during)
+                    assertTrue(
+                        "Queuing must keep the form open until the task is saved",
+                        dialog.isAttachedToWindow,
+                    )
+                } finally {
+                    release.countDown()
+                    holder.join(3000)
+                }
+                eventually("External form must close after the queued task is saved") {
+                    scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED
+                }
+            }
+            eventually("Saved task must reach 115 exactly once") {
+                f.sends.size == 1 && f.task().status == CLOUD_ACCEPTED
+            }
+        }
     }
 
     private fun form(text: String) =

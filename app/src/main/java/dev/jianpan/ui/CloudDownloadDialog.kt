@@ -9,7 +9,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jianpan.*
@@ -187,7 +191,8 @@ fun CloudDownloadDialog(
                         }
                     }
                 }
-                if (submitting || loadingTasks) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (loadingTasks || submitting && !external)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (status.isNotBlank())
                     Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                 if (error.isNotBlank())
@@ -222,6 +227,7 @@ fun CloudDownloadDialog(
                             filterErrors.isEmpty() &&
                                 (!beforeFilter || manifest != null && selected.isNotEmpty())),
                 onClick = {
+                    if (submitting) return@TextButton
                     val value = validLink ?: return@TextButton
                     val target = destination
                     val indices = if (beforeFilter) selected.map { it.index } else null
@@ -267,7 +273,16 @@ fun CloudDownloadDialog(
                     }
                 },
             ) {
-                Text("确认下载")
+                Box(contentAlignment = Alignment.Center) {
+                    // Keep the button's text dimensions while saving the external task.
+                    Text("确认下载", Modifier.alpha(if (external && submitting) 0f else 1f))
+                    if (external && submitting)
+                        CircularProgressIndicator(
+                            modifier =
+                                Modifier.size(18.dp).semantics { contentDescription = "正在添加任务" },
+                            strokeWidth = 2.dp,
+                        )
+                }
             }
         },
         dismissButton = {
