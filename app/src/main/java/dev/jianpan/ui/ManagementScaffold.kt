@@ -66,7 +66,7 @@ fun ManagementScaffold(
         bottomBar = bottomBar,
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 900.dp).fillMaxSize(), content = content)
+            Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
         }
     }
 }

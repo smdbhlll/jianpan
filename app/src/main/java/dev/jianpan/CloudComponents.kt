@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
@@ -225,6 +226,34 @@ fun CloudFolderField(label: String, path: String, enabled: Boolean = true, onCli
                 )
             }
             CloudIcon("chevron", MaterialTheme.colorScheme.onSurfaceVariant, 18.dp)
+        }
+    }
+}
+
+@Composable
+internal fun EmptyContent(title: String, subtitle: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 360.dp).padding(CloudSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.padding(bottom = CloudSpacing.sm),
+            ) {
+                Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                    CloudIcon("empty", CloudMuted, 32.dp)
+                }
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CloudMuted,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

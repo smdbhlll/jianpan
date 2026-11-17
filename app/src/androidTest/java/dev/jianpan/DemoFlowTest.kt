@@ -80,10 +80,10 @@ class DemoFlowTest {
         device.findObject(By.desc("关闭搜索")).click()
         await("设置").click()
         await("界面测试账号")
-        assertTrue(device.hasObject(By.text("会员用户")))
+        assertTrue(device.hasObject(By.textContains("会员用户")))
         device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-test.png"))
         await("传输").click()
-        await("正在下载 (0)")
+        await("进行中 (0)")
         await("已完成 (0)")
         await("错误 (0)")
         scenario.close()
@@ -237,7 +237,17 @@ class DemoFlowTest {
             await("视频")
             await("图片").click()
             assertTrue(device.wait(Until.gone(By.text("测试文件1.mp4")), 3000))
-            device.findObject(By.desc("更多操作")).click()
+            val moreAfterFilter = device.wait(Until.findObject(By.desc("更多操作")), 5000)
+            if (moreAfterFilter == null) {
+                device.takeScreenshot(
+                    File(context.getExternalFilesDir(null), "filter-toolbar-failure.png")
+                )
+                device.dumpWindowHierarchy(
+                    File(context.getExternalFilesDir(null), "filter-toolbar-failure.xml")
+                )
+                error("筛选后工具栏未显示")
+            }
+            moreAfterFilter.click()
             assertTrue(device.wait(Until.hasObject(By.textStartsWith("排序方式")), 10000))
             await("新建文件夹")
             await("上传文件")

@@ -522,6 +522,8 @@ class FileInteractionTest {
                 eventually("实际视频解码") {
                     controller!!.isPlaying && controller!!.videoSize.width > 0
                 }
+                // Fresh devices show a system fullscreen tutorial that consumes the first Back.
+                device.wait(Until.findObject(By.res("com.android.systemui:id/ok")), 1500)?.click()
                 // A normal configuration recreation retains its ViewModel. Discard that store
                 // first so this exercises Android saved-state restoration without that shortcut.
                 ins.runOnMainSync {
@@ -530,14 +532,31 @@ class FileInteractionTest {
                 }
                 eventually("后台主页面已销毁") { activity.isDestroyed }
                 device.pressBack()
-                eventually("返回应新建页面并恢复子目录") {
-                    val restored =
-                        mainActivity()?.let { ViewModelProvider(it)[CloudModel::class.java] }
-                    restored != null &&
-                        restored !== oldModel &&
-                        restored.path == "/10/20" &&
-                        !restored.listingLoading &&
-                        restored.files.size == 60
+                // Media3 may consume Back to hide its controls before dispatching activity Back.
+                if (!device.wait(Until.gone(By.res(app.packageName, "cloud_player")), 1500)) {
+                    device.pressBack()
+                }
+                try {
+                    eventually("返回应新建页面并恢复子目录") {
+                        val restored =
+                            mainActivity()?.let { ViewModelProvider(it)[CloudModel::class.java] }
+                        restored != null &&
+                            restored !== oldModel &&
+                            restored.path == "/10/20" &&
+                            !restored.listingLoading &&
+                            restored.files.size == 60
+                    }
+                } catch (e: Exception) {
+                    shot("return-after-destroy-failure")
+                    var state = ""
+                    ins.runOnMainSync {
+                        state =
+                            mainActivity()?.let {
+                                val current = ViewModelProvider(it)[CloudModel::class.java]
+                                "path=${current.path}, loading=${current.listingLoading}, files=${current.files.size}, error=${current.error}, isOld=${current === oldModel}"
+                            } ?: "No resumed MainActivity"
+                    }
+                    error("返回应恢复子目录: $state; $e")
                 }
                 eventually("滚动位置恢复") {
                     val model = ViewModelProvider(mainActivity()!!)[CloudModel::class.java]

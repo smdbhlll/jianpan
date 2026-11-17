@@ -8,8 +8,111 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+
+/** Shared layout scale for screens and controls; all text still follows system font scaling. */
+object CloudSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+    val xxl = 32.dp
+    val contentWidth = 840.dp
+}
+
+private val CloudTypography =
+    Typography(
+        headlineLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+                lineHeight = 40.sp,
+            ),
+        headlineMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                lineHeight = 36.sp,
+            ),
+        headlineSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 23.sp,
+                lineHeight = 32.sp,
+            ),
+        titleLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 20.sp,
+                lineHeight = 28.sp,
+            ),
+        titleMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+            ),
+        titleSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                lineHeight = 22.sp,
+            ),
+        bodyLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+            ),
+        bodyMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 14.sp,
+                lineHeight = 22.sp,
+            ),
+        bodySmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            ),
+        labelLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+        labelMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            ),
+        labelSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+            ),
+    )
 
 enum class ThemeMode(val label: String) {
     LIGHT("白"),
@@ -42,7 +145,7 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
     val scheme =
         if (dark)
             darkColorScheme(
-                primary = Color(0xFFA5BCFF),
+                primary = Color(0xFFADC1FF),
                 onPrimary = Color(0xFF102D68),
                 secondary = Color(0xFFA5BCFF),
                 onSecondary = Color(0xFF102D68),
@@ -65,7 +168,7 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
                 inverseSurface = Color(0xFFE4E7EF),
                 inverseOnSurface = Color(0xFF202938),
                 inversePrimary = Color(0xFF2563EB),
-                surfaceTint = Color(0xFFA5BCFF),
+                surfaceTint = Color(0xFFADC1FF),
                 error = Color(0xFFFFB4AB),
                 onError = Color(0xFF690005),
                 errorContainer = Color(0xFF93000A),
@@ -80,11 +183,11 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
             )
         else
             lightColorScheme(
-                primary = Color(0xFF2563EB),
+                primary = Color(0xFF3155D9),
                 onPrimary = Color.White,
                 secondary = Color(0xFF365F9B),
                 onSecondary = Color.White,
-                secondaryContainer = Color(0xFFEAF2FF),
+                secondaryContainer = Color(0xFFE9EFF6),
                 onSecondaryContainer = Color(0xFF193B75),
                 tertiary = Color(0xFF976417),
                 onTertiary = Color.White,
@@ -104,7 +207,7 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
                 inverseSurface = Color(0xFF293341),
                 inverseOnSurface = Color(0xFFF3F6FB),
                 inversePrimary = Color(0xFFA5BCFF),
-                surfaceTint = Color(0xFF2563EB),
+                surfaceTint = Color(0xFF3155D9),
                 error = Color(0xFFB3261E),
                 onError = Color.White,
                 errorContainer = Color(0xFFFCE8E6),
@@ -113,8 +216,8 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
                 surface = Color.White,
                 onSurface = Color(0xFF202938),
                 onSurfaceVariant = Color(0xFF647187),
-                primaryContainer = Color(0xFFEAF2FF),
-                onPrimaryContainer = Color(0xFF193B75),
+                primaryContainer = Color(0xFFE9EEFF),
+                onPrimaryContainer = Color(0xFF243C8F),
             )
     SideEffect {
         (context as? Activity)?.let { activity ->
@@ -126,6 +229,7 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
     }
     MaterialTheme(
         colorScheme = scheme,
+        typography = CloudTypography,
         shapes =
             Shapes(
                 extraSmall = RoundedCornerShape(8.dp),
