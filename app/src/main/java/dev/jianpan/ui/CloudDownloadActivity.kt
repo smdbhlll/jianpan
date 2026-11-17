@@ -6,7 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,10 +15,10 @@ import dev.jianpan.CloudDialog
 import dev.jianpan.CloudTheme
 import dev.jianpan.CookieDialog
 import dev.jianpan.MainActivity
-import dev.jianpan.ThemeMode
 import dev.jianpan.core.CloudDownloadLink
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.ShareLink
+import dev.jianpan.enableCloudEdgeToEdge
 
 /** A separate translucent task for importing magnet and ed2k links. */
 class CloudDownloadActivity : ComponentActivity() {
@@ -36,7 +35,7 @@ class CloudDownloadActivity : ComponentActivity() {
         if (forwardShare(intent)) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
-        enableEdgeToEdge()
+        enableCloudEdgeToEdge()
         if (savedInstanceState == null) accept(intent)
         else {
             incoming = savedInstanceState.getString("magnet").orEmpty()
@@ -46,7 +45,7 @@ class CloudDownloadActivity : ComponentActivity() {
         }
         hasContent = true
         setContent {
-            CloudTheme(mode = ThemeMode.SYSTEM) {
+            CloudTheme(transparentWindow = true) {
                 if (dismissed) {
                     // Launch after the previous composition has disposed its dialog windows.
                     LaunchedEffect(Unit) { finishHostTask() }

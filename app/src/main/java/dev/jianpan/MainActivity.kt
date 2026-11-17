@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.*
@@ -59,7 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyCloudWindowTheme()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableCloudEdgeToEdge()
         if (savedInstanceState != null) incoming = savedInstanceState.getString("pendingIncoming")
         else if (acceptIntent(intent)) {
             finish()
@@ -272,7 +271,7 @@ private fun CloudScreenContent(
     }
     CloudTheme {
         key(model.app.profile.id) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(CloudBg)) {
                 AnimatedVisibility(
                     visible = !model.searching && managementPage == null,
                     enter = fadeIn(tween(120)),
@@ -307,7 +306,10 @@ private fun CloudScreenContent(
                                     scrollBehavior = if (model.page == 3) null else scrollBehavior,
                                     modifier = Modifier.testTag("compactTopBar"),
                                     colors =
-                                        TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
+                                        TopAppBarDefaults.topAppBarColors(
+                                            containerColor = CloudBg,
+                                            scrolledContainerColor = CloudBg,
+                                        ),
                                     actions = {
                                         if (model.page == 0)
                                             IconButton(

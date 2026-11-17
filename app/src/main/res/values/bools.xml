@@ -1,0 +1,4 @@
+<resources>
+    <!-- On Android 10/11 no persistent per-app splash qualifier exists. Draw our themed window directly. -->
+    <bool name="cloud_disable_starting_preview">true</bool>
+</resources>

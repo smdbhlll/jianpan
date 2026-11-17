@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
@@ -216,7 +215,7 @@ class LoginBackupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyCloudWindowTheme()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableCloudEdgeToEdge()
         setContent {
             CloudTheme {
                 val exporter =
@@ -255,7 +254,11 @@ class LoginBackupActivity : ComponentActivity() {
                                     CloudIcon("back")
                                 }
                             },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
+                            colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = CloudBg,
+                                    scrolledContainerColor = CloudBg,
+                                ),
                         )
                     },
                 ) { padding ->

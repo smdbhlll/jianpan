@@ -7,13 +7,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
+import androidx.core.graphics.drawable.toDrawable
 
 /** Shared layout scale for screens and controls; all text still follows system font scaling. */
 object CloudSpacing {
@@ -133,12 +134,16 @@ fun Activity.applyCloudWindowTheme() {
             Configuration.UI_MODE_NIGHT_YES
     setTheme(
         if (app.themeMode.dark(systemDark)) R.style.Theme_CloudDrive_Dark
-        else R.style.Theme_CloudDrive
+        else R.style.Theme_CloudDrive_Light
     )
 }
 
 @Composable
-fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
+fun CloudTheme(
+    mode: ThemeMode? = null,
+    transparentWindow: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as CloudApp
     val dark = (mode ?: app.themeMode).dark(isSystemInDarkTheme())
@@ -221,9 +226,9 @@ fun CloudTheme(mode: ThemeMode? = null, content: @Composable () -> Unit) {
             )
     SideEffect {
         (context as? Activity)?.let { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
+            activity.applyCloudSystemBars(dark)
+            if (!transparentWindow) {
+                activity.window.setBackgroundDrawable(scheme.background.toArgb().toDrawable())
             }
         }
     }

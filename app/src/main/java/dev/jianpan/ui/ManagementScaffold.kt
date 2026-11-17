@@ -60,7 +60,11 @@ fun ManagementScaffold(
                     TextButton(onClick = refresh, enabled = !refreshing) { Text("刷新") }
                 },
                 expandedHeight = 48.dp,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = CloudBg,
+                        scrolledContainerColor = CloudBg,
+                    ),
             )
         },
         bottomBar = bottomBar,

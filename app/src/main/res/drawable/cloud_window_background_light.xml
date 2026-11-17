@@ -1,0 +1,4 @@
+<!-- Android 14 applies the task's splash night override only when windowBackground has a resource ID. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#F5F7FB" />
+</shape>

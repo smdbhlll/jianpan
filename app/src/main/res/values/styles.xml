@@ -1,26 +1,43 @@
 <resources>
-    <style name="Theme.CloudDrive" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item><item name="android:colorAccent">#3155D9</item>
-        <item name="android:navigationBarColor">#F5F7FB</item><item name="android:statusBarColor">#F5F7FB</item>
+    <!-- The manifest theme must resolve -night before Android creates the starting window. -->
+    <style name="Theme.CloudDrive" parent="Theme.CloudDrive.Light" />
+    <style name="Theme.CloudDrive.Starting" parent="Theme.CloudDrive" />
+    <style name="Theme.CloudDrive.Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#3155D9</item>
+        <item name="android:colorBackground">#F5F7FB</item>
+        <item name="android:windowBackground">@drawable/cloud_window_background_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowDisablePreview">@bool/cloud_disable_starting_preview</item>
     </style>
     <style name="Theme.CloudDrive.Dark" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#ADC1FF</item>
-        <item name="android:windowBackground">#101318</item>
-        <item name="android:navigationBarColor">#101318</item>
-        <item name="android:statusBarColor">#101318</item>
+        <item name="android:colorBackground">#101318</item>
+        <item name="android:windowBackground">@drawable/cloud_window_background_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowDisablePreview">@bool/cloud_disable_starting_preview</item>
     </style>
     <style name="Theme.CloudDrive.Player" parent="Theme.CloudDrive">
         <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">#000000</item>
         <item name="android:navigationBarColor">#000000</item>
     </style>
-    <style name="Theme.CloudDrive.CloudDownload" parent="Theme.CloudDrive">
+    <style name="Theme.CloudDrive.CloudDownload" parent="Theme.CloudDrive.Light">
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

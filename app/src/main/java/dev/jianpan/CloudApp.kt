@@ -50,6 +50,7 @@ class CloudApp : Application() {
     fun setTheme(mode: ThemeMode) {
         themeMode = mode
         cachePrefs.edit().putString("themeMode", mode.name).apply()
+        syncCloudPlatformTheme(mode)
     }
 
     val magnetMetadata by lazy { MagnetMetadataResolver(File(cacheDir, "magnet-metadata")) }
@@ -135,6 +136,7 @@ class CloudApp : Application() {
             cachePrefs.getInt("cacheLimitMb", 256).takeIf { it in listOf(64, 128, 256, 512, 1024) }
                 ?: 256
         themeMode = ThemeMode.parse(cachePrefs.getString("themeMode", null))
+        syncCloudPlatformTheme(themeMode)
         cachePrefs.edit().remove("autoTranscode115").remove("videoDecoderMode115").apply()
         profiles = AccountProfiles(this)
         connectProfile()

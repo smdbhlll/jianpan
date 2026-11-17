@@ -1,0 +1,4 @@
+<!-- Keep a resource ID: an inline windowBackground color bypasses the splash config override. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#101318" />
+</shape>
