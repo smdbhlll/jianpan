@@ -236,6 +236,7 @@ class MagnetDownloadTest {
                     confirmEnabled()
                 }
                 await("确认下载").click()
+                assertTrue(device.wait(Until.gone(By.text("115 云下载")), 5000))
                 eventually("Manual submission must use the synchronized directory") {
                     f.sends.size == 1
                 }
@@ -245,7 +246,6 @@ class MagnetDownloadTest {
                         it.owner == f.owner && it.status == CLOUD_ACCEPTED
                     }
                 }
-                await("关闭").click()
                 device.findObjects(By.text("设置")).maxBy { it.visibleBounds.centerY() }.click()
                 scrollTo("默认云下载目录")
                 await("/88")
@@ -342,6 +342,43 @@ class MagnetDownloadTest {
                 assertEquals("0,3", f.sends.single().getString("wanted"))
                 assertEquals("77", f.sends.single().getString("wp_path_id"))
                 eventually("Submission must be accepted") {
+                    app.cloudSubmissions.state.value.any {
+                        it.owner == f.owner && it.status == CLOUD_ACCEPTED
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun manualConfirmClosesDialogBeforeServerResponseAndKeepsMainActivityOpen() {
+        Fixture().use { f ->
+            app.cloudDownloadDefaults.setFilter(f.owner, MagnetFileFilter(enabled = false))
+            val gate = CountDownLatch(1)
+            f.gate = gate
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("我的网盘")
+                device.wait(Until.findObject(By.desc("更多操作")), 10000)!!.click()
+                await("115 云下载").click()
+                device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)!!.text =
+                    TorrentFixture.magnet
+                eventually("Manual confirmation must become available") { confirmEnabled() }
+                try {
+                    await("确认下载").click()
+                    assertTrue(device.wait(Until.gone(By.text("115 云下载")), 5000))
+                    await("我的网盘")
+                    assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, scenario.state)
+                    eventually("Manual task must reach 115") { f.sends.size == 1 }
+                    assertEquals("add_task_url", f.sends.single().getString("ac"))
+                    assertTrue(
+                        app.cloudSubmissions.state.value.any {
+                            it.owner == f.owner && it.status == CLOUD_SENDING
+                        }
+                    )
+                } finally {
+                    gate.countDown()
+                }
+                eventually("Manual task acceptance must remain in the submission history") {
                     app.cloudSubmissions.state.value.any {
                         it.owner == f.owner && it.status == CLOUD_ACCEPTED
                     }

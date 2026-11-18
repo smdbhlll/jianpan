@@ -47,7 +47,6 @@ fun CloudDownloadDialog(
     var submitting by remember { mutableStateOf(false) }
     var loadingTasks by remember { mutableStateOf(false) }
     var tasks by remember(owner) { mutableStateOf<List<CloudTask115>>(emptyList()) }
-    var status by remember(owner) { mutableStateOf("") }
     var error by remember(owner) { mutableStateOf("") }
     var manifest by remember(owner, link) { mutableStateOf<TorrentManifest?>(null) }
     var metadataLoading by remember { mutableStateOf(false) }
@@ -191,10 +190,7 @@ fun CloudDownloadDialog(
                         }
                     }
                 }
-                if (loadingTasks || submitting && !external)
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (status.isNotBlank())
-                    Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                if (loadingTasks) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotBlank())
                     Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 TextButton(onClick = ::load, enabled = !loadingTasks && loggedIn) {
@@ -249,19 +245,14 @@ fun CloudDownloadDialog(
                                         filterSnapshot = filter.takeIf { it.enabled },
                                     ),
                                 )
-                            if (external) {
-                                Toast.makeText(
-                                        model.app,
-                                        if (task.status == CLOUD_ACCEPTED) "115 已接收此任务"
-                                        else "已加入后台提交队列",
-                                        Toast.LENGTH_SHORT,
-                                    )
-                                    .show()
-                                close()
-                            } else {
-                                link = ""
-                                status = "已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果"
-                            }
+                            Toast.makeText(
+                                    model.app,
+                                    if (task.status == CLOUD_ACCEPTED) "115 已接收此任务"
+                                    else "已加入后台提交队列",
+                                    Toast.LENGTH_SHORT,
+                                )
+                                .show()
+                            close()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -274,9 +265,9 @@ fun CloudDownloadDialog(
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    // Keep the button's text dimensions while saving the external task.
-                    Text("确认下载", Modifier.alpha(if (external && submitting) 0f else 1f))
-                    if (external && submitting)
+                    // Preserve the button size while saving the task.
+                    Text("确认下载", Modifier.alpha(if (submitting) 0f else 1f))
+                    if (submitting)
                         CircularProgressIndicator(
                             modifier =
                                 Modifier.size(18.dp).semantics { contentDescription = "正在添加任务" },

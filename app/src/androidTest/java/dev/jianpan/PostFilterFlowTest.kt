@@ -581,7 +581,9 @@ class PostFilterFlowTest {
                 }
                 shot("ed2k-manual")
                 await("确认下载").click()
-                await("已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果")
+                eventually("Manual ed2k form must close after queuing") {
+                    !device.hasObject(By.text("115 云下载"))
+                }
                 eventually("Manual ed2k must reach 115") {
                     f.sends.size == 1 && f.task().status == CLOUD_ACCEPTED
                 }
