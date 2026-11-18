@@ -3,6 +3,7 @@ package dev.jianpan
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -293,6 +294,59 @@ class FileInteractionTest {
 
         private fun json(data: JSONObject) =
             MockResponse().setHeader("Content-Type", "application/json").setBody(data.toString())
+    }
+
+    @Test
+    fun videoRowsShowSavedProgressAndUpdateWithoutRefreshingTheDirectory() {
+        Fixture().use { f ->
+            val video = f.items.first { it.name == "视频01.mp4" }
+            val owner = app.session.accountId()
+            val prefs = app.getSharedPreferences("playback_progress", 0)
+            val key = playbackProgressKey(owner, video)
+            val previous = prefs.getString(key, null)
+            fun progressFor(name: String): Float? {
+                fun search(node: AccessibilityNodeInfo): Float? {
+                    val children = (0 until node.childCount).mapNotNull(node::getChild)
+                    if (children.any { it.text?.toString() == name })
+                        return children.firstNotNullOfOrNull { it.rangeInfo?.current }
+                    return children.firstNotNullOfOrNull(::search)
+                }
+                ins.uiAutomation.clearCache()
+                return ins.uiAutomation.rootInActiveWindow?.let(::search)
+            }
+            fun awaitProgress(name: String, expected: Float) {
+                repeat(70) {
+                    val current = progressFor(name)
+                    if (current != null && kotlin.math.abs(current - expected) < .01f) return
+                    Thread.sleep(100)
+                }
+                shot("video-progress-failure")
+                error("$name 应显示 $expected，实际 ${progressFor(name)}")
+            }
+            try {
+                val history = app.playbackHistory.open(owner, video)!!
+                ins.runOnMainSync { history.record(4_000, 10_000, completed = false) }
+                f.launch().use {
+                    text("待删除.txt")
+                    assertNull(progressFor("待删除.txt"))
+                    text("视频目录").click()
+                    text("第二层").click()
+                    text(video.name)
+                    awaitProgress(video.name, .4f)
+                    awaitProgress("视频02.mp4", 0f)
+                    val reads = f.listReads.get()
+                    shot("video-progress-light")
+                    ins.runOnMainSync { history.record(10_000, 10_000, completed = true) }
+                    awaitProgress(video.name, 1f)
+                    assertEquals(reads, f.listReads.get())
+                    ins.runOnMainSync { app.setTheme(ThemeMode.DARK) }
+                    awaitProgress(video.name, 1f)
+                    shot("video-progress-dark")
+                }
+            } finally {
+                prefs.edit().putString(key, previous).apply()
+            }
+        }
     }
 
     @Test

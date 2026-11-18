@@ -319,6 +319,7 @@ internal fun FileItem(
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
                 )
+                if (!node.directory && node.video) VideoProgress(model, node)
             }
             if (!selectionMode)
                 Box {
@@ -343,5 +344,29 @@ internal fun FileItem(
                     )
                 }
         }
+    }
+}
+
+@Composable
+private fun VideoProgress(model: CloudModel, node: Node) {
+    val owner = model.app.session.accountId()
+    val history = model.app.playbackHistory
+    key(owner, node) {
+        val progress =
+            if (owner.isBlank()) 0f
+            else {
+                val updates = remember(history) { history.observeWatchedFraction(owner, node) }
+                val initial = remember(history) { history.read(owner, node)?.watchedFraction ?: 0f }
+                updates.collectAsState(initial).value
+            }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(3.dp)
+                .semantics { contentDescription = "播放进度" },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.outlineVariant,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
     }
 }

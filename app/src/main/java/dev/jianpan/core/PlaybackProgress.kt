@@ -15,6 +15,13 @@ data class PlaybackProgress(
     val completed: Boolean = false,
     val pendingSync: Boolean = false,
 ) {
+    val watchedFraction: Float
+        get() = when {
+            completed -> 1f
+            durationMs > 0 -> (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
+            else -> 0f
+        }
+
     fun resumePosition() =
         when {
             completed -> 0L

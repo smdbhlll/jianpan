@@ -2,6 +2,9 @@ package dev.jianpan
 
 import android.content.ComponentName
 import android.content.Intent
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -143,6 +146,45 @@ class PlaybackTest {
                             assertTrue("隐藏后不应再次弹出，paused=$paused", controlsHidden())
                         }
                     }
+                    fun doubleTapVideo() {
+                        val position = IntArray(2)
+                        scenario.onActivity {
+                            view.getLocationOnScreen(position)
+                            position[0] += (view.width * .15f).toInt()
+                            position[1] += view.height / 2
+                        }
+                        repeat(2) {
+                            val down = SystemClock.uptimeMillis()
+                            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                                val touch = MotionEvent.obtain(
+                                    down, SystemClock.uptimeMillis(), action,
+                                    position[0].toFloat(), position[1].toFloat(), 0,
+                                )
+                                touch.source = InputDevice.SOURCE_TOUCHSCREEN
+                                try {
+                                    assertTrue(ins.uiAutomation.injectInputEvent(touch, true))
+                                } finally {
+                                    touch.recycle()
+                                }
+                            }
+                            Thread.sleep(65)
+                        }
+                    }
+                    fun playWhenReady(): Boolean {
+                        var playing = false
+                        ins.runOnMainSync { playing = controller!!.playWhenReady }
+                        return playing
+                    }
+                    scenario.onActivity {
+                        controller!!.play()
+                        view.hideController()
+                    }
+                    eventually("双击前应正在播放", ::playWhenReady)
+                    doubleTapVideo()
+                    eventually("双击画面应暂停") { !playWhenReady() }
+                    Thread.sleep(450)
+                    doubleTapVideo()
+                    eventually("再次双击画面应继续播放", ::playWhenReady)
                 }
         } finally {
             ins.runOnMainSync {

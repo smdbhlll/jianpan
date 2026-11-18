@@ -1,5 +1,6 @@
 package dev.jianpan.playback
 
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -10,6 +11,11 @@ import dev.jianpan.core.*
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -55,6 +61,21 @@ class PlaybackHistory(private val app: CloudApp) {
 
     @Synchronized
     fun read(owner: String, node: Node): PlaybackProgress? = read(playbackProgressKey(owner, node))
+
+    fun observeWatchedFraction(owner: String, node: Node): Flow<Float> {
+        val key = playbackProgressKey(owner, node)
+        return callbackFlow {
+                fun publish() { trySend(read(key)?.watchedFraction ?: 0f) }
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+                    if (changed == key || changed == null) publish()
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                publish()
+                awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            }
+            .conflate()
+            .distinctUntilChanged()
+    }
 
     private fun read(key: String): PlaybackProgress? = runCatching {
         val j = JSONObject(prefs.getString(key, null) ?: return null)

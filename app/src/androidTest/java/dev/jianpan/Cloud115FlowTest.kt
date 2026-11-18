@@ -56,6 +56,64 @@ class Cloud115FlowTest {
     }
 
     @Test
+    fun switchingMagnetSitesRestoresThePreviousResultsWithoutAnotherRequest() {
+        val originalProfile = app.profile.id
+        val originalSearch = app.magnetSearch
+        lateinit var profile: AccountProfile
+        val searchField = app.javaClass.getDeclaredField("magnetSearch").apply { isAccessible = true }
+        val btsowMagnet = "a".repeat(40)
+        val nyaaMagnet = "magnet:?xt=urn:btih:${"b".repeat(40)}"
+        MockWebServer().use { server ->
+            val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+            val tls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+            server.useHttps(
+                HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(),
+                false,
+            )
+            server.enqueue(MockResponse().setBody(
+                """{"code":200,"data":[{"hash":"$btsowMagnet","name":"Ubuntu BTSOW 测试结果"}]}"""
+            ))
+            server.enqueue(MockResponse().setBody(
+                """<table class="torrent-list"><tbody><tr><td></td>
+                    <td><a title="Ubuntu Nyaa 测试结果" href="/view/1">Ubuntu</a></td>
+                    <td><a href="$nyaaMagnet">magnet</a></td><td>1 GiB</td><td></td>
+                    <td>2</td><td>1</td><td>3</td></tr></tbody></table>""".trimIndent()
+            ))
+            val base = server.url("/").toString()
+            val repository = MagnetSearchRepository(
+                mapOf(MagnetSource.BTSOW to listOf(base), MagnetSource.NYAA to listOf(base)),
+                OkHttpClient.Builder().sslSocketFactory(tls.sslSocketFactory(), tls.trustManager).build(),
+            )
+            ins.runOnMainSync {
+                profile = app.profiles.add(CloudProvider.CLOUD115)
+                app.activateProfile(profile.id)
+                searchField.set(app, repository)
+            }
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    await("磁力搜索").click()
+                    device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text = "Ubuntu"
+                    device.wait(Until.findObject(By.desc("搜索磁力")), 5000)!!.click()
+                    await("Ubuntu BTSOW 测试结果")
+                    await("BTSOW ▾").click()
+                    await("Nyaa").click()
+                    await("Ubuntu Nyaa 测试结果")
+                    await("Nyaa ▾").click()
+                    await("BTSOW").click()
+                    await("Ubuntu BTSOW 测试结果")
+                    assertEquals(2, server.requestCount)
+                }
+            } finally {
+                ins.runOnMainSync {
+                    searchField.set(app, originalSearch)
+                    app.activateProfile(originalProfile)
+                    app.profiles.remove(profile.id)
+                }
+            }
+        }
+    }
+
+    @Test
     fun ckOnlyUiAndEncryptedSessionStayOn115Domains() {
         app.ensureProvider(CloudProvider.CLOUD115)
         app.session.clear()

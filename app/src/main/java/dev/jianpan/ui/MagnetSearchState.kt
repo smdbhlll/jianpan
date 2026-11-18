@@ -34,14 +34,11 @@ class MagnetSearchState(
     var submitted by mutableStateOf("")
         private set
 
-    var results by mutableStateOf<List<MagnetResult>>(emptyList())
-        private set
-
-    var page by mutableIntStateOf(0)
-        private set
-
-    var next by mutableStateOf(false)
-        private set
+    private var loaded by mutableStateOf<MagnetPage?>(null)
+    val results get() = loaded?.items.orEmpty()
+    val page get() = loaded?.page ?: 0
+    val next get() = loaded?.hasNext == true
+    val notice get() = loaded?.notice.orEmpty()
 
     var busy by mutableStateOf(false)
         private set
@@ -49,11 +46,10 @@ class MagnetSearchState(
     var error by mutableStateOf("")
         private set
 
-    var notice by mutableStateOf("")
-        private set
-
     private var job: Job? = null
     private var generation = 0
+    private var cachedTerm = ""
+    private val cachedSites = mutableMapOf<MagnetSource, MagnetPage>()
 
     fun cancel() {
         job?.cancel()
@@ -65,12 +61,16 @@ class MagnetSearchState(
         if (source == value) return
         cancel()
         source = value
-        results = emptyList()
+        loaded = null
         submitted = ""
-        page = 0
-        next = false
         error = ""
-        notice = ""
+        if (cachedTerm.isBlank() || query.trim() != cachedTerm) return
+        val cached = cachedSites[value]
+        if (cached == null) submit(reset = true)
+        else {
+            submitted = cachedTerm
+            loaded = cached
+        }
     }
 
     fun submit(reset: Boolean) {
@@ -81,26 +81,30 @@ class MagnetSearchState(
         val chosen = source
         val targetPage = if (reset) 1 else page + 1
         if (reset) {
-            results = emptyList()
-            page = 0
-            next = false
+            if (cachedTerm != term) {
+                cachedSites.clear()
+                cachedTerm = term
+            }
+            loaded = null
             submitted = term
         }
         busy = true
         error = ""
-        notice = ""
         job = scope.launch {
             try {
                 val response = repository.search(chosen, term, targetPage)
                 if (version == generation) {
                     val combined = (results + response.items).distinctBy { it.hash }
-                    results = combined.take(100)
-                    page = response.page
-                    next = response.hasNext && combined.size < 100
-                    notice =
-                        response.notice.ifBlank {
+                    val snapshot = response.copy(
+                        items = combined.take(100),
+                        hasNext = response.hasNext && combined.size < 100,
+                        notice = response.notice.ifBlank {
                             if (combined.size >= 100) "已显示最多 100 条，请缩小关键词" else ""
-                        }
+                        },
+                    )
+                    loaded = snapshot
+                    if (snapshot.items.isNotEmpty()) cachedSites[chosen] = snapshot
+                    else cachedSites.remove(chosen)
                 }
             } catch (e: TimeoutCancellationException) {
                 if (version == generation) error = "搜索超时，可重试或切换来源"

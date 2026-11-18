@@ -6,7 +6,9 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Rational
+import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -43,6 +45,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.*
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -482,7 +485,7 @@ class PlayerActivity : ComponentActivity() {
                                             )
                                         }
                                         keepScreenOn = true
-                                        videoGesture = PlayerGestures()
+                                        videoGesture = PlayerGestures(this)
                                         playerView = this
                                         findViewById<View>(R.id.player_back).setOnClickListener {
                                             exitPlayback()
@@ -536,6 +539,10 @@ class PlayerActivity : ComponentActivity() {
                                             rotate()
                                         }
                                     }
+                            },
+                            onRelease = { view ->
+                                (view.videoGesture as? PlayerGestures)?.release()
+                                view.videoGesture = null
                             },
                             update = { view ->
                                 view.player = controller
@@ -1077,7 +1084,7 @@ class PlayerActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private inner class PlayerGestures : View.OnTouchListener {
+    private inner class PlayerGestures(private val view: View) : View.OnTouchListener {
         private var x = 0f
         private var y = 0f
         private var boosting = false
@@ -1091,6 +1098,42 @@ class PlayerActivity : ComponentActivity() {
         private var initialVolume = 0
         private var initialBrightness = .5f
         private val handler = android.os.Handler(mainLooper)
+        private val holdDelayMs = 350L
+        private fun acceptsTaps() = visible && !locked && !inPip && view.isAttachedToWindow
+
+        private val taps =
+            GestureDetector(this@PlayerActivity, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    // PlayerView toggles its controls and sends the accessibility click event.
+                    return acceptsTaps() && view.performClick()
+                }
+
+                override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+                    if (e.actionMasked != MotionEvent.ACTION_UP || !acceptsTaps()) return false
+                    val player = controller ?: return false
+                    val resume = Util.shouldShowPlayButton(player)
+                    if (!Util.handlePlayPauseButtonAction(player)) return false
+                    hint = if (resume) "继续播放" else "已暂停"
+                    return true
+                }
+            }).apply { setIsLongpressEnabled(false) }
+
+        private fun cancelTaps(event: MotionEvent? = null) {
+            val time = SystemClock.uptimeMillis()
+            val cancel = if (event == null)
+                MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            else MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            taps.onTouchEvent(cancel)
+            cancel.recycle()
+        }
+
+        fun release() {
+            handler.removeCallbacks(boost)
+            cancelTaps()
+        }
+
         private val boost = Runnable {
             if (!locked && !moving) {
                 prior = controller?.playbackParameters?.speed ?: 1f
@@ -1102,9 +1145,10 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
-            if (locked) return true
+            if (locked || inPip) return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    taps.onTouchEvent(e)
                     x = e.x
                     y = e.y
                     moving = false
@@ -1115,10 +1159,11 @@ class PlayerActivity : ComponentActivity() {
                     seekDuration = controller?.duration ?: C.TIME_UNSET
                     initialVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                     initialBrightness = window.attributes.screenBrightness.takeIf { it >= 0 } ?: .5f
-                    handler.postDelayed(boost, 350)
+                    handler.postDelayed(boost, holdDelayMs)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    taps.onTouchEvent(e)
                     val dx = e.x - x
                     val dy = y - e.y
                     if (boosting) {
@@ -1171,13 +1216,13 @@ class PlayerActivity : ComponentActivity() {
                         if (e.actionMasked == MotionEvent.ACTION_UP)
                             seekTarget?.let { controller?.seekTo(it) }
                         hint = ""
-                    } else if (!moving && e.actionMasked == MotionEvent.ACTION_UP) {
-                        // PlayerView.performClick already toggles the controller and sends
-                        // accessibility events. A second toggle would reopen it during hiding.
-                        v.performClick()
                     }
+                    if (!moving && !boosting && e.actionMasked == MotionEvent.ACTION_UP &&
+                        e.eventTime - e.downTime < holdDelayMs
+                    ) taps.onTouchEvent(e) else cancelTaps(e)
                     boosting = false
                 }
+                else -> taps.onTouchEvent(e)
             }
             return true
         }

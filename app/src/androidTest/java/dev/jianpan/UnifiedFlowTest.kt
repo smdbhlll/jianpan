@@ -279,6 +279,8 @@ class UnifiedFlowTest {
                         }
                         ready
                     }
+                    // The first fullscreen tutorial can cover the video and intercept swipes.
+                    device.wait(Until.findObject(By.res("com.android.systemui:id/ok")), 4000)?.click()
                     var duration = 0L
                     scenario.onActivity {
                         controller!!.pause()
