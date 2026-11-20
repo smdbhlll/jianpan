@@ -1,11 +1,14 @@
 package dev.jianpan
 
+import android.os.Build
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.jianpan.core.*
 import dev.jianpan.transfer.*
+import dev.jianpan.ui.CloudModel
 import java.io.File
 import org.junit.After
 import org.junit.Assert.*
@@ -87,12 +90,17 @@ class UiRefreshTest {
         }
     }
 
-    private fun text(label: String): UiObject2 =
-        device.wait(Until.findObject(By.text(label)), 15000) ?: error("未显示 $label")
+    private fun text(label: String): UiObject2 {
+        if (Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+        return device.wait(Until.findObject(By.text(label)), 15000) ?: error("未显示 $label")
+    }
+
+    private fun desc(label: String): UiObject2 =
+        device.wait(Until.findObject(By.desc(label)), 10000) ?: error("未显示 $label")
 
     private fun tab(label: String) {
         repeat(3) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+            if (Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
             val item =
                 device.wait(Until.findObjects(By.text(label)), 5000)?.maxByOrNull {
                     it.visibleBounds.bottom
@@ -140,7 +148,7 @@ class UiRefreshTest {
             assertFalse(device.hasObject(By.text("首页")))
             assertNotNull(device.findObject(By.desc("已选文件删除")))
             shot("selection-light")
-            text("取消").click()
+            desc("退出多选").click()
             shot("selection-cancelled")
             tab("设置")
             text("林间的云")
@@ -156,6 +164,61 @@ class UiRefreshTest {
             text("工作资料")
             assertEquals(ThemeMode.DARK, app.themeMode)
             assertNotNull(device.findObject(By.selected(true).hasDescendant(By.text("首页"))))
+        }
+    }
+
+    @Test
+    fun selectionReusesTopBarAndInvertsOnlyDisplayedItems() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: CloudModel
+            scenario.onActivity { model = ViewModelProvider(it)[CloudModel::class.java] }
+            fun assertSelection(expected: Set<String>) {
+                scenario.onActivity {
+                    assertEquals("当前列表：${model.sortedFiles().map { it.path }}", expected, model.selected)
+                }
+            }
+
+            val deadline = System.currentTimeMillis() + 10000
+            while (true) {
+                var ready = false
+                scenario.onActivity { ready = !model.busy && !model.listingLoading && model.files.size == 6 }
+                if (ready) break
+                check(System.currentTimeMillis() < deadline) { "文件列表未完成初次加载" }
+                Thread.sleep(80)
+            }
+            val originalBounds = text("工作资料").visibleBounds
+            val titleBounds = text("我的网盘").visibleBounds
+            text("工作资料").longClick()
+            val countBounds = text("已选 1 项").visibleBounds
+            assertTrue(countBounds.top < titleBounds.bottom)
+            assertEquals(originalBounds, text("工作资料").visibleBounds)
+            assertFalse(device.hasObject(By.text("我的网盘")))
+            assertSelection(setOf("/1"))
+
+            text("反选").click()
+            assertSelection(setOf("/2", "/3", "/4", "/5", "/6"))
+            try {
+                text("已选 5 项")
+            } catch (failure: IllegalStateException) {
+                shot("inversion-count-missing")
+                throw failure
+            }
+            text("全选").click()
+            text("已选 6 项")
+            assertSelection(nodes.map { it.path }.toSet())
+            text("反选").click()
+            text("我的网盘")
+            assertSelection(emptySet())
+
+            desc("更多操作").click()
+            text("筛选文件类型").click()
+            text("其他").click()
+            text("项目笔记.pdf").longClick()
+            text("全选").click()
+            assertSelection(setOf("/6"))
+            text("反选").click()
+            text("我的网盘")
+            assertSelection(emptySet())
         }
     }
 

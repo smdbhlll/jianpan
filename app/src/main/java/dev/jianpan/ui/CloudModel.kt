@@ -635,6 +635,10 @@ constructor(
         selected = if (f.path in selected) selected - f.path else selected + f.path
     }
 
+    fun selectDisplayedFiles(invert: Boolean = false) {
+        selected = sortedFiles().asSequence().map { it.path }.filterNot { invert && it in selected }.toSet()
+    }
+
     fun selection() = (if (searching) searchResults else files).filter { it.path in selected }
 
     fun mkdir(name: String) {

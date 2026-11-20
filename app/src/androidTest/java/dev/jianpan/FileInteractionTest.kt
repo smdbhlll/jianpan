@@ -445,6 +445,39 @@ class FileInteractionTest {
     }
 
     @Test
+    fun searchSelectionReusesHeaderAndInvertsAllLoadedResults() {
+        Fixture().use { fixture ->
+            fixture.launch().use { scenario ->
+                val model = fixture.model(scenario)
+                scenario.onActivity { model.search("视频") }
+                eventually("搜索加载") { !model.searchLoading && model.searchResults.size == 61 }
+                desc("关闭搜索")
+                val originalBounds = text("视频目录").visibleBounds
+                text("视频目录").longClick()
+                text("已选 1 项")
+                assertFalse(device.hasObject(By.desc("关闭搜索")))
+                assertEquals(originalBounds, text("视频目录").visibleBounds)
+
+                text("反选").click()
+                text("已选 60 项")
+                scenario.onActivity {
+                    assertEquals(
+                        model.searchResults.filterNot { it.directory }.map { it.path }.toSet(),
+                        model.selected,
+                    )
+                }
+                device.pressBack()
+                desc("关闭搜索")
+                scenario.onActivity {
+                    assertTrue(model.searching)
+                    assertEquals("视频", model.query)
+                    assertTrue(model.selected.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
     fun acknowledgedNoOpDeleteKeepsSelectionAndShowsFailure() {
         Fixture().use { f ->
             f.noOpDelete = true

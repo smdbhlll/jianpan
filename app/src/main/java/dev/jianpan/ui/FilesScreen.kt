@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -14,7 +15,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -125,25 +125,6 @@ internal fun FilesScreen(
             }
             return
         }
-        if (model.selected.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = { model.selected = emptySet() }) { Text("取消") }
-                Text(
-                    "已选 " + model.selected.size + " 项",
-                    Modifier.weight(1f),
-                    fontWeight = FontWeight.Medium,
-                )
-                TextButton(
-                    onClick = { model.selected = model.sortedFiles(false).map { it.path }.toSet() }
-                ) {
-                    Text("全选")
-                }
-            }
-        }
-
         val files = model.sortedFiles(false)
         val listState = model.listState(false)
         PullToRefreshBox(
@@ -216,7 +197,7 @@ internal fun FilesScreen(
                         n,
                         n.path in model.selected,
                         model.selected.isNotEmpty(),
-                        open = { if (model.selected.isNotEmpty()) model.toggle(n) else open(n) },
+                        open = { open(n) },
                         select = { model.toggle(n) },
                         action = { name -> action(name, listOf(n)) },
                     )
@@ -237,21 +218,23 @@ internal fun FileItem(
     action: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val interaction =
+        if (selectionMode)
+            Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { select() })
+        else
+            Modifier.combinedClickable(
+                onClick = open,
+                onLongClick = select,
+                onLongClickLabel = if (node.directory) "选择文件夹" else "选择文件",
+                role = Role.Button,
+            )
     Surface(
         shape = MaterialTheme.shapes.medium,
         color =
             if (selected) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surface,
         border = if (selected) BorderStroke(1.dp, CloudBlue.copy(alpha = .5f)) else null,
-        modifier =
-            Modifier.fillMaxWidth()
-                .semantics { this.selected = selected }
-                .combinedClickable(
-                    onClick = open,
-                    onLongClick = { if (!selected) select() },
-                    onLongClickLabel = "选择文件",
-                    role = Role.Button,
-                ),
+        modifier = Modifier.fillMaxWidth().then(interaction),
     ) {
         Row(
             Modifier.heightIn(min = 76.dp)
@@ -263,7 +246,6 @@ internal fun FileItem(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (selectionMode) Checkbox(checked = selected, onCheckedChange = { select() })
             Box(
                 Modifier.size(46.dp)
                     .semantics { contentDescription = "文件类型 " + node.name }
@@ -321,8 +303,10 @@ internal fun FileItem(
                 )
                 if (!node.directory && node.video) VideoProgress(model, node)
             }
-            if (!selectionMode)
-                Box {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (selectionMode) {
+                    Checkbox(checked = selected, onCheckedChange = null)
+                } else {
                     IconButton(
                         onClick = { menu = true },
                         modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
@@ -343,6 +327,7 @@ internal fun FileItem(
                         },
                     )
                 }
+            }
         }
     }
 }

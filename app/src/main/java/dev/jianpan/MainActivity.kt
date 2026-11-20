@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -282,7 +283,9 @@ private fun CloudScreenContent(
                         containerColor = CloudBg,
                         topBar = {
                             CollapsingSearchHeader(barState, model.page == 3) {
-                                TopAppBar(
+                                if (model.page == 0 && model.selected.isNotEmpty()) {
+                                    FileSelectionTopBar(model)
+                                } else TopAppBar(
                                     title = {
                                         Text(
                                             if (model.page == 0) "我的网盘"
@@ -770,12 +773,18 @@ private fun SearchPanel(model: CloudModel, close: () -> Unit) {
     var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
+    val selectionMode = model.selected.isNotEmpty()
     LaunchedEffect(Unit) {
         delay(320)
-        focus.requestFocus()
+        if (model.selected.isEmpty()) focus.requestFocus()
+    }
+    LaunchedEffect(selectionMode) {
+        if (selectionMode) keyboard?.hide()
     }
     Column(Modifier.padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (selectionMode) {
+            FileSelectionTopBar(model, expandedHeight = 56.dp, windowInsets = WindowInsets(0, 0, 0, 0))
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = {
                     keyboard?.hide()
@@ -813,7 +822,7 @@ private fun SearchPanel(model: CloudModel, close: () -> Unit) {
                 },
             )
         }
-        if (value.isBlank() && model.history.isNotEmpty()) {
+        if (!selectionMode && value.isBlank() && model.history.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("搜索历史", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 TextButton(
@@ -1360,21 +1369,6 @@ private fun SearchScreen(
     Surface(Modifier.fillMaxSize().semantics { paneTitle = "搜索文件" }, color = CloudBg) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchPanel(model, close)
-            if (model.selected.isNotEmpty())
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { model.selected = emptySet() }) { Text("取消") }
-                    Text("已选 ${model.selected.size} 项", Modifier.weight(1f))
-                    TextButton(
-                        onClick = {
-                            model.selected = model.sortedFiles(true).map { it.path }.toSet()
-                        }
-                    ) {
-                        Text("全选")
-                    }
-                }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (model.searchLoading && model.searchResults.isEmpty())
                     CircularProgressIndicator(
@@ -1400,9 +1394,7 @@ private fun SearchScreen(
                                 n,
                                 n.path in model.selected,
                                 model.selected.isNotEmpty(),
-                                open = {
-                                    if (model.selected.isNotEmpty()) model.toggle(n) else open(n)
-                                },
+                                open = { open(n) },
                                 select = { model.toggle(n) },
                                 action = { name -> action(name, listOf(n)) },
                             )
@@ -1457,6 +1449,45 @@ private fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, star
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileSelectionTopBar(
+    model: CloudModel,
+    expandedHeight: Dp = 48.dp,
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+) {
+    TopAppBar(
+        title = {
+            Text(
+                "已选 ${model.selected.size} 项",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            IconButton(
+                onClick = { model.selected = emptySet() },
+                modifier = Modifier.semantics { contentDescription = "退出多选" },
+            ) {
+                CloudIcon("close")
+            }
+        },
+        actions = {
+            TextButton(onClick = { model.selectDisplayedFiles() }) {
+                Text("全选", maxLines = 1)
+            }
+            TextButton(onClick = { model.selectDisplayedFiles(invert = true) }) {
+                Text("反选", maxLines = 1)
+            }
+        },
+        expandedHeight = expandedHeight,
+        windowInsets = windowInsets,
+        modifier = Modifier.testTag("compactTopBar"),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
+    )
 }
 
 @Composable
