@@ -5,8 +5,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -45,7 +47,7 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
     val indicator = key(is115) {
         liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
     }
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    NavigationSurface {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -95,6 +97,19 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NavigationSurface(content: @Composable () -> Unit) {
+    val ripple = remember {
+        RippleConfiguration(
+            rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.10f, hoveredAlpha = 0.08f, pressedAlpha = 0f),
+        )
+    }
+    CompositionLocalProvider(LocalRippleConfiguration provides ripple) {
+        Surface(color = MaterialTheme.colorScheme.surface, content = content)
     }
 }
 
