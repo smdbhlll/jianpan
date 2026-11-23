@@ -133,6 +133,28 @@ class UiRefreshTest {
     }
 
     @Test
+    fun navigationRetargetsWithoutMovingTouchAreas() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            text("工作资料")
+            val labels = listOf("首页", "磁力搜索", "传输", "设置")
+            fun navigationTab(label: String): UiObject2 =
+                device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.bottom }?.parent
+                    ?: error("未显示导航 $label")
+            val bounds = labels.associateWith { navigationTab(it).visibleBounds }
+            listOf("设置", "传输", "磁力搜索", "首页", "传输").forEach { label ->
+                val area = bounds.getValue(label)
+                device.click(area.centerX(), area.centerY())
+            }
+            assertTrue(device.wait(Until.hasObject(By.selected(true).hasDescendant(By.text("传输"))), 5000))
+            labels.forEach { label ->
+                val item = navigationTab(label)
+                assertEquals(label == "传输", item.isSelected)
+                assertEquals(bounds.getValue(label), item.visibleBounds)
+            }
+        }
+    }
+
+    @Test
     fun fileSelectionThemesAndSettingsRemainUsable() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             text("工作资料")

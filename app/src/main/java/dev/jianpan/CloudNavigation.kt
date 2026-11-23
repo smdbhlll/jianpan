@@ -1,18 +1,38 @@
 package dev.jianpan
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
 
 private data class CloudDestination(val page: Int, val label: String, val icon: String)
+
+private const val NavigationDuration = 260
+private val NavigationLeadingEdge = CubicBezierEasing(0.18f, 0.74f, 0.26f, 1f)
 
 /** Compact tabs retain full 48dp touch targets and expose their selection to accessibility. */
 @Composable
@@ -21,6 +41,10 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
         listOf(CloudDestination(0, "首页", "home")) +
             (if (is115) listOf(CloudDestination(3, "磁力搜索", "search")) else emptyList()) +
             listOf(CloudDestination(1, "传输", "transfer"), CloudDestination(2, "设置", "settings"))
+    val pillBounds = remember(is115) { mutableStateMapOf<Int, Rect>() }
+    val indicator = key(is115) {
+        liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
+    }
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
@@ -29,9 +53,10 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
                     Modifier.widthIn(max = CloudSpacing.contentWidth)
                         .fillMaxWidth()
                         .height(52.dp)
+                        .then(indicator)
                         .testTag("compactBottomBar")
                 ) {
-                    destinations.forEach { destination ->
+                    destinations.forEachIndexed { index, destination ->
                         val selected = page == destination.page
                         val color = if (selected) CloudBlue else CloudMuted
                         Column(
@@ -47,11 +72,13 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
                             Box(
                                 Modifier.width(52.dp)
                                     .height(27.dp)
-                                    .background(
-                                        if (selected) MaterialTheme.colorScheme.primaryContainer
-                                        else androidx.compose.ui.graphics.Color.Transparent,
-                                        MaterialTheme.shapes.medium,
-                                    ),
+                                    .onGloballyPositioned { icon ->
+                                        val row = icon.parentLayoutCoordinates?.parentLayoutCoordinates
+                                            ?: return@onGloballyPositioned
+                                        pillBounds[index] = Rect(
+                                            row.localPositionOf(icon, Offset.Zero), icon.size.toSize(),
+                                        )
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CloudIcon(destination.icon, color, 20.dp)
@@ -69,4 +96,35 @@ internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun liquidNavigationIndicator(selectedSlot: Int, pillBounds: Map<Int, Rect>): Modifier {
+    if (selectedSlot < 0) return Modifier
+    val color = MaterialTheme.colorScheme.primaryContainer
+    val shape = MaterialTheme.shapes.medium
+    val target = selectedSlot.toFloat()
+    val leading = animateFloatAsState(target, tween(NavigationDuration, easing = NavigationLeadingEdge), label = "Pill lead")
+    val trailing = animateFloatAsState(target, tween(NavigationDuration), label = "Pill tail")
+
+    return Modifier.drawBehind {
+        val front = pillBounds.atSlot(leading.value) ?: return@drawBehind
+        val tail = pillBounds.atSlot(trailing.value) ?: return@drawBehind
+        val maxStretch = front.width * 0.58f
+        if (maxStretch <= 0f || front.height <= 0f) return@drawBehind
+        val stretch = (tail.center.x - front.center.x).coerceIn(-maxStretch, maxStretch)
+        val width = front.width + abs(stretch)
+        val height = front.height * (1f - 0.22f * abs(stretch) / maxStretch)
+        val outline = shape.createOutline(Size(width, height), layoutDirection, this)
+        translate(front.left + min(0f, stretch), front.center.y - height / 2f) {
+            drawOutline(outline, color)
+        }
+    }
+}
+
+private fun Map<Int, Rect>.atSlot(slot: Float): Rect? {
+    val index = slot.toInt()
+    val start = this[index] ?: return null
+    val end = this[ceil(slot).toInt()] ?: return null
+    return lerp(start, end, slot - index)
 }
