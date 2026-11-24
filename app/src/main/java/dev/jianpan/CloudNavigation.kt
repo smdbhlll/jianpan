@@ -9,7 +9,6 @@ import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,15 +37,12 @@ private val NavigationLeadingEdge = CubicBezierEasing(0.18f, 0.74f, 0.26f, 1f)
 
 /** Compact tabs retain full 48dp touch targets and expose their selection to accessibility. */
 @Composable
-internal fun CloudNavigation(page: Int, is115: Boolean, select: (Int) -> Unit) {
+internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
     val destinations =
-        listOf(CloudDestination(0, "首页", "home")) +
-            (if (is115) listOf(CloudDestination(3, "磁力搜索", "search")) else emptyList()) +
-            listOf(CloudDestination(1, "传输", "transfer"), CloudDestination(2, "设置", "settings"))
-    val pillBounds = remember(is115) { mutableStateMapOf<Int, Rect>() }
-    val indicator = key(is115) {
-        liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
-    }
+        listOf(CloudDestination(0, "首页", "home"), CloudDestination(3, "资源搜索", "search"),
+            CloudDestination(1, "传输", "transfer"), CloudDestination(2, "设置", "settings"))
+    val pillBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val indicator = liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
     NavigationSurface {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))

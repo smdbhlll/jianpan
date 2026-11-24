@@ -23,6 +23,7 @@ data class Node(
     val remoteId: String = id.toString(),
     val pickCode: String = "",
     val sha1: String = "",
+    val shareContentUrl: String = "",
 ) {
     val extension
         get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -239,9 +240,12 @@ data class ShareLink(val url: String, val shortId: String, val password: String)
     companion object {
         private val links =
             Regex(
-                "https?://(?:(?:www\\.)?(?:115\\.com|115cdn\\.com|115share\\.com|anxia\\.com)/s/[A-Za-z0-9]+|(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|share/(?:init|link)))(?:[?&#][^\\s<>\\\"'，。；（）]*)?",
+                "https?://(?:(?:www\\.)?(?:115\\.com|115cdn\\.com|115share\\.com|anxia\\.com)/s/[A-Za-z0-9]+|(?:pan|yun)\\.baidu\\.com/(?:s/[A-Za-z0-9_-]+|(?:share|wap)/(?:init|link)))(?:[?&#][^\\s<>\\\"'，。；（）]*)?",
                 RegexOption.IGNORE_CASE,
             )
+
+        private val labeledCode = Regex("(?:提取[码碼]|访问码|訪問碼|接收[码碼]|密[码碼])\\s*[:：]?\\s*([A-Za-z0-9]{4})(?![A-Za-z0-9])")
+        fun codeIn(text: String) = labeledCode.find(text)?.groupValues?.get(1).orEmpty()
 
         fun parse(text: String): ShareLink {
             val matches =
@@ -266,14 +270,8 @@ data class ShareLink(val url: String, val shortId: String, val password: String)
                     }
                     .toMap()
             val password =
-                query["password"]
-                    ?: query["pwd"]
-                    ?: query["receive_code"]
-                    ?: Regex("(?:提取码|访问码|密码|提取碼)\\s*[:：]?\\s*([A-Za-z0-9]{4})")
-                        .find(text)
-                        ?.groupValues
-                        ?.get(1)
-                        .orEmpty()
+                listOf("password", "pwd", "receive_code").firstNotNullOfOrNull { query[it]?.takeIf(String::isNotBlank) }
+                    ?: codeIn(text)
             if (u.host.lowercase() !in setOf("pan.baidu.com", "yun.baidu.com"))
                 return ShareLink(
                     "https://115.com/s/${u.path.substringAfterLast('/')}",
@@ -284,9 +282,7 @@ data class ShareLink(val url: String, val shortId: String, val password: String)
                 if (u.path.startsWith("/s/", true))
                     u.path.substringAfterLast('/').let { if (it.startsWith('1')) it else "1$it" }
                 else
-                    query["surl"].orEmpty().let {
-                        if (it.isNotBlank() && !it.startsWith('1')) "1$it" else it
-                    }
+                    query["surl"]?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { "1$it" }.orEmpty()
             val canonical =
                 if (id.isNotBlank()) "https://pan.baidu.com/s/$id"
                 else "https://pan.baidu.com${u.rawPath}" + (u.rawQuery?.let { "?$it" } ?: "")

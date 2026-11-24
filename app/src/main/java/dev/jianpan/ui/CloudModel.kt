@@ -61,6 +61,7 @@ constructor(
                 it.getString("owner") == app.session.accountId()
         }
     val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
+    val resourceSearch by lazy { ResourceSearchState(app.resourceSearch, viewModelScope) }
     var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 3) ?: 0)
     var path by
         mutableStateOf(
@@ -130,7 +131,13 @@ constructor(
     var filter by mutableIntStateOf(restoredBrowse?.getInt("filter")?.coerceIn(0, 4) ?: 0)
     var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
-    var shareSelected by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var shareFolders by mutableStateOf<List<Node>>(emptyList())
+        private set
+    data class ShareChoice(val node: Node, val parents: Set<String>)
+    var shareSelected by mutableStateOf<Map<String, ShareChoice>>(emptyMap())
+        private set
+    val shareParentSelected get() = shareFolders.any { it.remoteId in shareSelected }
     var hdrMode by
         mutableStateOf(
             HdrMode.parse(app.getSharedPreferences("settings", 0).getString("hdrMode", null))
@@ -306,13 +313,12 @@ constructor(
         downloadFolderName = prefs.getString("downloadFolderName", "尚未选择目录").orEmpty()
         autoBackground = prefs.getBoolean("autoBackground", false)
         pendingDownloads = null
-        shareListing = null
+        closeShare()
         shareInput = ""
         error = ""
         message = ""
         listingLoading = false
         filter = 0
-        if (!is115 && page == 3) page = 0
         verifiedOwner = owner
         hasSession = loggedIn
         account = restoreAccount()
@@ -723,30 +729,62 @@ constructor(
             .onFailure { error = it.message.orEmpty() }
     }
 
-    fun openShare(text: String, password: String) = runTask {
+    suspend fun openShare(text: String, password: String) {
         val link = ShareLink.parse(text)
-        require(link.provider == app.profile.provider) {
-            "请打开当前网盘的分享链接"
+        val profile = app.profile.id
+        val shareApi = api
+        require(link.provider == app.profile.provider) { "请打开当前网盘的分享链接" }
+        gate.withLock {
+            check(profile == app.profile.id && shareApi === api) { "账号已切换，请重新打开分享" }
+            val owner = app.session.accountId()
+            val code = password.ifBlank { link.password }
+            val listing = io { shareApi.openShare(link.copy(password = code), code) }
+            currentCoroutineContext().ensureActive()
+            check(profile == app.profile.id && shareApi === api && owner == app.session.accountId()) { "账号已切换，请重新打开分享" }
+            closeShare()
+            shareListing = listing
         }
-        shareListing = io { api.openShare(link, password.ifBlank { link.password }) }
-        shareSelected = shareListing!!.nodes.map { it.remoteId }.toSet()
     }
 
-    fun shareDirectory(dir: String) = runTask {
-        shareListing?.let {
-            shareListing = io { api.shareList(it, dir) }
-            shareSelected = emptySet()
+    fun closeShare() {
+        shareListing = null
+        shareFolders = emptyList()
+        shareSelected = emptyMap()
+    }
+
+    fun toggleShareNode(node: Node) {
+        if (busy || shareParentSelected) return
+        val id = node.remoteId
+        shareSelected = if (id in shareSelected) shareSelected - id else
+            shareSelected.filterValues { id !in it.parents } +
+                (id to ShareChoice(node, shareFolders.map { it.remoteId }.toSet()))
+    }
+
+    fun shareDirectory(folder: Node?) {
+        val current = shareListing ?: return
+        val next = if (folder == null) shareFolders.dropLast(1) else shareFolders + folder
+        val directory = if (is115) next.lastOrNull()?.remoteId ?: "0" else next.lastOrNull()?.path ?: "/"
+        runTask {
+            if (shareListing !== current) return@runTask
+            val listing = io { api.shareList(current, directory) }
+            if (shareListing === current) {
+                shareFolders = next
+                shareListing = listing
+            }
         }
     }
 
     fun saveShare(destination: String) = runTask {
         val s = shareListing ?: return@runTask
+        require(s.link.provider == app.profile.provider) { "请使用分享所属网盘的账号保存" }
+        val files = shareSelected.values.map { it.node }
+        require(files.isNotEmpty()) { "请勾选要保存的文件或文件夹" }
         io {
-            api.saveShare(s, s.nodes.filter { it.remoteId in shareSelected }, destination)
+            api.saveShare(s, files, destination)
             app.directoryCache.invalidate(app.session.accountId(), listOf(destination))
             app.searchCache.invalidate()
         }
-        shareListing = null
+        closeShare()
         shareInput = ""
         message = "分享资源已保存到 $destination"
         if (account != null) reload()
@@ -1009,7 +1047,7 @@ constructor(
         restoreSort()
         searching = false
         query = ""
-        shareListing = null
+        closeShare()
         closeSearch()
         pendingDownloads = null
     }

@@ -91,7 +91,8 @@ class Cloud115FlowTest {
             }
             try {
                 ActivityScenario.launch(MainActivity::class.java).use {
-                    await("磁力搜索").click()
+                    await("资源搜索").click()
+                    await("磁力").click()
                     device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text = "Ubuntu"
                     device.wait(Until.findObject(By.desc("搜索磁力")), 5000)!!.click()
                     await("Ubuntu BTSOW 测试结果")
@@ -632,7 +633,7 @@ class Cloud115FlowTest {
                     device.findObject(By.clazz("android.widget.EditText")).text,
                 )
                 assertEquals(0, cloudAdds.get())
-                assertFalse(device.hasObject(By.text("磁力搜索")))
+                assertFalse(device.hasObject(By.text("资源搜索")))
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("readme.txt").click()
@@ -690,9 +691,10 @@ class Cloud115FlowTest {
                         System.currentTimeMillis() < saveDeadline
                 ) Thread.sleep(50)
                 assertEquals("/77", app.cloudDownloadDefaults.get(app.session.accountId())?.path)
-                await("磁力搜索").click()
+                await("资源搜索").click()
+                await("磁力").click()
                 val tabs =
-                    listOf("首页", "磁力搜索", "传输", "设置").map { label ->
+                    listOf("首页", "资源搜索", "传输", "设置").map { label ->
                         device
                             .findObjects(By.text(label))
                             .maxBy { it.visibleBounds.centerY() }
@@ -755,7 +757,7 @@ class Cloud115FlowTest {
                 await("Ubuntu Linux 测试镜像")
                 await("传输").click()
                 await("上传与下载共用队列 · 支持暂停和继续")
-                device.findObjects(By.text("磁力搜索")).maxBy { it.visibleBounds.centerY() }.click()
+                device.findObjects(By.text("资源搜索")).maxBy { it.visibleBounds.centerY() }.click()
                 await("Ubuntu Linux 测试镜像")
                 assertEquals(
                     "Ubuntu Linux",

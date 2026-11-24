@@ -225,9 +225,21 @@ class MagnetSearchRepository(
             )
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.7")
 
-    private suspend fun fetch(request: Request): String =
+    private suspend fun fetch(request: Request) = http.fetchSearchPage(request)
+
+    companion object {
+        val DEFAULT_ENDPOINTS =
+            mapOf(
+                MagnetSource.BTSOW to listOf("https://btsow.live/"),
+                MagnetSource.CILIMAO to listOf("https://clm10.xyz/", "https://clm45.com/"),
+                MagnetSource.NYAA to listOf("https://nyaa.si/"),
+            )
+    }
+}
+
+internal suspend fun OkHttpClient.fetchSearchPage(request: Request): String =
         suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
+            val call = newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -268,16 +280,6 @@ class MagnetSearchRepository(
                 }
             )
         }
-
-    companion object {
-        val DEFAULT_ENDPOINTS =
-            mapOf(
-                MagnetSource.BTSOW to listOf("https://btsow.live/"),
-                MagnetSource.CILIMAO to listOf("https://clm10.xyz/", "https://clm45.com/"),
-                MagnetSource.NYAA to listOf("https://nyaa.si/"),
-            )
-    }
-}
 
 internal data class MagnetCandidate(
     val title: String,

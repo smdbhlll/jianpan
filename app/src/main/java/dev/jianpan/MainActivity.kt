@@ -2,6 +2,7 @@ package dev.jianpan
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -124,8 +125,16 @@ class MainActivity : ComponentActivity() {
 fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
     // Key the remembered dialog state itself, not only the rendered children.
     var accountLogin by remember { mutableStateOf(false) }
+    var resourceProfile by rememberSaveable { mutableStateOf("") }
+    var resourceLink by rememberSaveable { mutableStateOf<String?>(null) }
     key(model.app.profile.id) {
-        CloudScreenContent(model, incoming, consume, accountLogin) { accountLogin = it }
+        CloudScreenContent(model, incoming, consume, accountLogin, { accountLogin = it },
+            resourceLink.takeIf { model.app.profile.id == resourceProfile }, { resourceLink = null },
+        ) { target, link ->
+            if (target != model.app.profile.id) model.switchProfile(target)
+            resourceProfile = target
+            resourceLink = link
+        }
     }
 }
 
@@ -137,6 +146,9 @@ private fun CloudScreenContent(
     consume: () -> Unit,
     accountLogin: Boolean,
     requestAccountLogin: (Boolean) -> Unit,
+    resourceLink: String?,
+    consumeResource: () -> Unit,
+    routeResource: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val managementOwner = model.app.session.accountId()
@@ -183,6 +195,37 @@ private fun CloudScreenContent(
     var destination by remember { mutableStateOf<Pair<String, List<Node>>?>(null) }
     var sharing by remember { mutableStateOf<List<Node>?>(null) }
     var openLink by rememberSaveable { mutableStateOf<String?>(null) }
+    var switchResource by rememberSaveable { mutableStateOf<String?>(null) }
+    val login =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) model.verify()
+        }
+    fun officialShare(text: String, code: String = "", verifyBaidu: Boolean = false) {
+        runCatching {
+            val link = ShareLink.parse(text)
+            val uri = Uri.parse(link.url).buildUpon().apply {
+                val password = code.ifBlank { link.password }
+                if (password.isNotBlank()) appendQueryParameter(if (link.provider == CloudProvider.CLOUD115) "password" else "pwd", password)
+            }.build()
+            if (verifyBaidu && link.provider == CloudProvider.BAIDU) {
+                login.launch(Intent(context, LoginActivity::class.java).putExtra("shareUrl", uri.toString()))
+            } else {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                    selector = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/"))
+                })
+            }
+        }.onFailure { model.error = if (it is android.content.ActivityNotFoundException) "没有可用的浏览器，请复制链接在官方端查看" else requestError(it, "无法打开官方分享页") }
+    }
+    fun requestResource(value: String, provider: CloudProvider) {
+        if (provider == model.app.profile.provider) routeResource(model.app.profile.id, value)
+        else switchResource = value
+    }
+    LaunchedEffect(resourceLink, model.hasSession) {
+        if (resourceLink != null && model.hasSession && resourceLink.startsWith("magnet:")) {
+            searchSave = resourceLink
+            consumeResource()
+        }
+    }
     var details by remember { mutableStateOf<Node?>(null) }
     var textPreview by remember { mutableStateOf<Node?>(null) }
     var picture by remember { mutableStateOf<Node?>(null) }
@@ -190,11 +233,6 @@ private fun CloudScreenContent(
     val downloadFolderPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) model.chooseDownloadTree(uri)
-        }
-    val login =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result
-            ->
-            if (result.resultCode == android.app.Activity.RESULT_OK) model.verify()
         }
     val notifications =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -243,7 +281,11 @@ private fun CloudScreenContent(
                 runCatching { CloudDownloadLink.fromText(incoming) }
                     .onSuccess { openCloudDownload(it.url) }
                     .onFailure { model.error = it.message ?: "下载链接无效" }
-            else openLink = incoming
+            else {
+                consumeResource()
+                model.closeShare()
+                openLink = incoming
+            }
             consume()
         }
     }
@@ -293,7 +335,7 @@ private fun CloudScreenContent(
                                                 when (model.page) {
                                                     1 -> "传输"
                                                     2 -> "设置"
-                                                    3 -> "磁力搜索"
+                                                    3 -> "资源搜索"
                                                     else -> "我的网盘"
                                                 },
                                             fontWeight = FontWeight.SemiBold,
@@ -532,13 +574,13 @@ private fun CloudScreenContent(
                                         }
                                     },
                                 )
-                                if (model.page == 3) MagnetSearchControls(model.magnetSearch)
+                                if (model.page == 3) ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                             }
                         },
                         bottomBar = {
                             if (model.page == 0 && model.selected.isNotEmpty()) {
                                 SelectionActionBar(model, ::action, navigationPadding = true)
-                            } else CloudNavigation(model.page, model.is115) { model.page = it }
+                            } else CloudNavigation(model.page) { model.page = it }
                         },
                     ) { padding ->
                         Box(
@@ -587,11 +629,12 @@ private fun CloudScreenContent(
                                             settingsList,
                                             { managementPage = it },
                                         )
-                                    3 ->
+                                    3 -> if (model.resourceSearch.tab == ResourceTab.MAGNET)
                                         MagnetSearchScreen(
                                             model.magnetSearch,
-                                            save = { searchSave = it },
+                                            save = { requestResource(it, CloudProvider.CLOUD115) },
                                         )
+                                    else ResourceSearchScreen(model.resourceSearch) { requestResource(it.text, it.link.provider) }
                                 }
                             }
                         }
@@ -643,15 +686,21 @@ private fun CloudScreenContent(
                             model.confirmDownload()
                         },
                     )
-                if (model.error.isNotBlank())
-                    CloudDialog(
-                        onDismissRequest = { model.error = "" },
-                        title = { Text("操作提示") },
-                        text = { Text(model.error) },
-                        confirmButton = {
-                            TextButton(onClick = { model.error = "" }) { Text("知道了") }
-                        },
-                    )
+                switchResource?.let { value ->
+                    val target = if (value.startsWith("magnet:")) CloudProvider.CLOUD115 else ShareLink.parse(value).provider
+                    ResourceAccountDialog(model, target, if (value.startsWith("magnet:")) null else ({ officialShare(value) }), { switchResource = null }) { profile ->
+                        switchResource = null
+                        routeResource(profile, value)
+                    }
+                }
+                if (resourceLink != null && !model.hasSession && !cookieDialog)
+                    CloudDialog(onDismissRequest = consumeResource, title = { Text("登录${model.app.profile.provider.label}") },
+                        text = { Column {
+                            Text("搜索无需登录。请先登录目标账号，再打开或保存这条资源。")
+                            if (!resourceLink.startsWith("magnet:")) TextButton(onClick = { officialShare(resourceLink) }) { Text("先在官方分享页查看") }
+                        } },
+                        confirmButton = { TextButton(onClick = { doLogin() }) { Text("登录") } },
+                        dismissButton = { TextButton(onClick = consumeResource) { Text("取消") } })
                 searchSave?.let { value ->
                     MagnetSaveDialog(model, value) { searchSave = null }
                 }
@@ -709,24 +758,15 @@ private fun CloudScreenContent(
                     }
                 }
                 sharing?.let { list -> CreateShareDialog(model, list) { sharing = null } }
-                openLink?.let { initial ->
-                    OpenShareDialog(
-                        model,
-                        initial,
-                        { openLink = null },
-                        { url ->
-                            runCatching { ShareLink.parse(url).url }
-                                .onSuccess {
-                                    login.launch(
-                                        Intent(context, LoginActivity::class.java)
-                                            .putExtra("shareUrl", it)
-                                    )
-                                }
-                                .onFailure { model.error = it.message.orEmpty() }
-                        },
-                    )
+                val searchedShare = resourceLink?.takeIf { model.hasSession && !it.startsWith("magnet:") }
+                (searchedShare ?: openLink)?.let { initial ->
+                    key(initial) {
+                        OpenShareDialog(model, initial, searchedShare != null,
+                            { if (searchedShare != null) consumeResource() else openLink = null },
+                            { url, code -> officialShare(url, code, verifyBaidu = !model.is115) })
+                    }
                 }
-                model.shareListing?.let { ShareBrowserDialog(model) }
+                model.shareListing?.let { listing -> ShareBrowserDialog(model) { officialShare(listing.link.url, listing.link.password) } }
                 details?.let { node ->
                     FileInfoDialog(node, { details = null }) {
                         details = null
@@ -735,6 +775,15 @@ private fun CloudScreenContent(
                 }
                 picture?.let { node -> PictureDialog(model, node) { picture = null } }
                 textPreview?.let { node -> TextPreviewDialog(model, node) { textPreview = null } }
+                if (model.error.isNotBlank())
+                    CloudDialog(
+                        onDismissRequest = { model.error = "" },
+                        title = { Text("操作提示") },
+                        text = { Text(model.error) },
+                        confirmButton = {
+                            TextButton(onClick = { model.error = "" }) { Text("知道了") }
+                        },
+                    )
             }
         }
     }
@@ -1121,11 +1170,28 @@ fun DestinationDialog(
 private fun OpenShareDialog(
     model: CloudModel,
     initial: String,
+    autoRead: Boolean,
     close: () -> Unit,
-    official: (String) -> Unit,
+    official: (String, String) -> Unit,
 ) {
-    var value by rememberSaveable(initial) { mutableStateOf(initial) }
-    var pwd by rememberSaveable(initial) { mutableStateOf("") }
+    val parsed = remember(initial) { runCatching { ShareLink.parse(initial) }.getOrNull() }
+    var value by rememberSaveable(initial) { mutableStateOf(parsed?.url ?: initial) }
+    var pwd by rememberSaveable(initial) { mutableStateOf(parsed?.password.orEmpty()) }
+    var reading by rememberSaveable { mutableStateOf(autoRead) }
+    var failure by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(reading) {
+        if (reading) {
+            try {
+                model.openShare(value, pwd)
+                close()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                failure = requestError(error, "无法读取分享")
+                reading = false
+            }
+        }
+    }
     CloudDialog(
         onDismissRequest = close,
         title = { Text(if (model.is115) "打开 115 分享" else "打开百度网盘分享") },
@@ -1133,48 +1199,48 @@ private fun OpenShareDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CloudTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    enabled = !reading,
+                    onValueChange = { input ->
+                        val pasted = runCatching { ShareLink.parse(input) }.getOrNull()
+                        if (pasted != null && (pasted.password.isNotEmpty() ||
+                            pasted.url != runCatching { ShareLink.parse(value).url }.getOrNull())) pwd = pasted.password
+                        value = input
+                    },
                     label = { Text("分享链接") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                 )
                 CloudTextField(
                     value = pwd,
-                    onValueChange = { pwd = it.take(4) },
+                    enabled = !reading,
+                    onValueChange = { pwd = it.trim().take(4) },
                     label = { Text("提取码（可留空）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
                 Text(
-                    if (model.is115) "使用当前 CK 浏览及转存分享；权限与安全验证由 115 决定。"
-                    else "客户端会先尝试官方接口；需要安全验证时可跳转百度官方页面。",
+                    if (reading) "正在读取分享文件，不会自动保存…" else "先查看分享，再勾选需要保存的项目。需要验证时可打开官方页面。",
                     fontSize = 12.sp,
                     color = CloudMuted,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { official(value, pwd) }, enabled = value.isNotBlank()) { Text("官方页面") }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = value.isNotBlank() && !model.busy,
+                enabled = value.isNotBlank() && !reading,
                 onClick = {
-                    close()
-                    model.openShare(value, pwd)
+                    failure = ""
+                    reading = true
                 },
             ) {
                 Text("打开并读取")
             }
         },
-        dismissButton = {
-            TextButton(
-                onClick = {
-                    if (!model.is115) official(value)
-                    close()
-                }
-            ) {
-                Text(if (model.is115) "取消" else "官方页面")
-            }
-        },
+        dismissButton = { TextButton(onClick = close) { Text("取消") } },
     )
 }
 
@@ -1264,73 +1330,63 @@ private fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) 
 }
 
 @Composable
-private fun ShareBrowserDialog(model: CloudModel) {
+private fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
     val share = model.shareListing ?: return
     var destination by
         rememberSaveable(model.app.session.accountId(), share.link.url) {
             mutableStateOf(model.path)
         }
     var chooseDestination by remember { mutableStateOf(false) }
+    var previewId by rememberSaveable(share.link.url, share.directory) { mutableStateOf<String?>(null) }
     CloudDialog(
-        onDismissRequest = { model.shareListing = null },
-        title = { Text("分享资源") },
+        onDismissRequest = model::closeShare,
+        title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShareProviderIcon(share.link.provider)
+            Text("分享内容")
+        } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    share.link.url,
-                    maxLines = 1,
+                    (listOf("分享根目录") + model.shareFolders.map { it.name }).joinToString(" / "),
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = CloudBlue,
                 )
                 Text(
-                    "${share.directory} · ${share.nodes.size} 项",
+                    "本层 ${share.nodes.size} 项 · 已选 ${model.shareSelected.size} 项",
                     fontSize = 12.sp,
                     color = CloudMuted,
                 )
-                if (share.directory != (if (model.is115) "0" else "/"))
-                    TextButton(
-                        onClick = {
-                            model.shareDirectory(
-                                if (model.is115) "0" else parentPath(share.directory)
-                            )
-                        }
-                    ) {
-                        Text("返回上级")
-                    }
-                LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                Text("点名称查看内容，勾选要保存的项目。", style = MaterialTheme.typography.bodySmall)
+                Row {
+                    if (model.shareFolders.isNotEmpty()) TextButton(enabled = !model.busy, onClick = { model.shareDirectory(null) }) { Text("返回上级") }
+                    TextButton(onClick = official) { Text("官方分享页") }
+                }
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (share.nodes.isEmpty()) Text("此目录没有文件")
+                key(share.directory) { LazyColumn(Modifier.heightIn(max = 280.dp)) {
                     items(share.nodes, key = { it.remoteId }) { n ->
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().clickable(enabled = !model.busy) {
+                                if (n.directory) model.shareDirectory(n) else previewId = n.remoteId
+                            },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
-                                checked = n.remoteId in model.shareSelected,
-                                onCheckedChange = {
-                                    model.shareSelected =
-                                        if (n.remoteId in model.shareSelected)
-                                            model.shareSelected - n.remoteId
-                                        else model.shareSelected + n.remoteId
-                                },
+                                checked = n.remoteId in model.shareSelected || model.shareParentSelected,
+                                enabled = !model.busy && !model.shareParentSelected,
+                                onCheckedChange = { model.toggleShareNode(n) },
+                                modifier = Modifier.semantics { contentDescription = "勾选 ${n.name}" },
                             )
-                            Text(
-                                n.name,
-                                Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (n.directory)
-                                TextButton(
-                                    onClick = {
-                                        model.shareDirectory(
-                                            if (model.is115) n.remoteId else n.path
-                                        )
-                                    }
-                                ) {
-                                    Text("打开")
-                                }
+                            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                                Text(n.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(if (n.directory) "文件夹" else listOfNotNull(n.extension.uppercase().ifBlank { null }, bytes(n.size)).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                            }
+                            CloudIcon("chevron", CloudMuted, 18.dp)
                         }
                     }
-                }
+                } }
                 CloudFolderField("保存目录", model.api.displayPath(destination), !model.busy) {
                     chooseDestination = true
                 }
@@ -1342,11 +1398,14 @@ private fun ShareBrowserDialog(model: CloudModel) {
                     !model.busy && model.shareSelected.isNotEmpty() && destination.isNotBlank(),
                 onClick = { model.saveShare(destination) },
             ) {
-                Text("保存已选")
+                Text(if (model.is115) "保存到 115" else "保存到百度")
             }
         },
-        dismissButton = { TextButton(onClick = { model.shareListing = null }) { Text("关闭") } },
+        dismissButton = { TextButton(onClick = model::closeShare) { Text("关闭") } },
     )
+    previewId?.let { id -> share.nodes.find { it.remoteId == id }?.let { node ->
+        ShareFilePreviewDialog(model, share, node, official) { previewId = null }
+    } }
     if (chooseDestination)
         DestinationDialog(
             model,

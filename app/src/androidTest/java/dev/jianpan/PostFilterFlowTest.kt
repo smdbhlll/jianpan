@@ -764,7 +764,7 @@ class PostFilterFlowTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("我的网盘")
                 enter115Share()
-                await("分享资源")
+                await("分享内容")
                 await("共享文件.txt")
                 assertEquals(
                     listOf("/share/snap", "/share/snap", "/android/2.0/share/snap"),
@@ -776,7 +776,8 @@ class PostFilterFlowTest {
                 assertEquals(before, app.session.header("115.com"))
                 assertTrue(app.session.loggedIn())
                 shot("share-app-fallback")
-                await("保存已选").click()
+                device.findObject(By.desc("勾选 共享文件.txt")).click()
+                await("保存到 115").click()
                 eventually("Compatible share save must reach server") { f.transfers.size == 1 }
                 assertEquals("0", f.transfers.single()["cid"])
                 scenario.onActivity {
@@ -808,7 +809,7 @@ class PostFilterFlowTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("我的网盘")
                 enter115Share()
-                await("操作提示")
+                assertTrue(device.wait(Until.hasObject(By.textContains("分享读取 未通过登录校验")), 12000))
                 ins.uiAutomation.clearCache()
                 assertTrue(device.hasObject(By.textContains("分享读取 未通过登录校验")))
                 assertFalse(device.hasObject(By.textContains("CK 已失效")))
@@ -822,7 +823,7 @@ class PostFilterFlowTest {
                     assertNotNull(model.account)
                 }
                 shot("share-denied-session-kept")
-                await("知道了").click()
+                await("取消").click()
                 scenario.onActivity {
                     androidx.lifecycle
                         .ViewModelProvider(it)[dev.jianpan.ui.CloudModel::class.java]
@@ -854,7 +855,7 @@ class PostFilterFlowTest {
                     if (provider == CloudProvider.CLOUD115) "https://115.com/s/test"
                     else "https://pan.baidu.com/s/1test"
                 await("打开并读取").click()
-                await("分享资源")
+                await("分享内容")
                 await("共享文件.txt")
                 assertFalse(device.hasObject(By.clazz("android.widget.EditText")))
                 fun pick(cancel: Boolean) {
@@ -866,7 +867,7 @@ class PostFilterFlowTest {
                     }
                     if (cancel) await("取消").click()
                     else device.findObject(By.desc("确认选择目录"))!!.click()
-                    await("分享资源")
+                    await("分享内容")
                 }
                 pick(true)
                 assertTrue(device.hasObject(By.desc("保存目录：/")))
@@ -875,10 +876,11 @@ class PostFilterFlowTest {
                     device.hasObject(By.desc("保存目录：/分享保存"))
                 }
                 scenario.recreate()
-                await("分享资源")
+                await("分享内容")
                 assertTrue(device.hasObject(By.desc("保存目录：/分享保存")))
                 shot("share-picker-${provider.id}")
-                await("保存已选").click()
+                device.findObject(By.desc("勾选 共享文件.txt")).click()
+                await(if (provider == CloudProvider.CLOUD115) "保存到 115" else "保存到百度").click()
                 eventually("Share must save to chosen folder") { f.transfers.isNotEmpty() }
                 assertEquals(
                     if (provider == CloudProvider.CLOUD115) "90" else "/分享保存",

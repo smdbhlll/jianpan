@@ -29,13 +29,14 @@ import dev.jianpan.core.*
 import kotlinx.coroutines.*
 
 @Composable
-fun MagnetSearchControls(state: MagnetSearchState) {
+fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchState) {
     val keyboard = LocalSoftwareKeyboardController.current
     var sources by remember { mutableStateOf(false) }
     var filters by remember { mutableStateOf(false) }
     var filterPage by remember { mutableStateOf<String?>(null) }
     fun search() {
         keyboard?.hide()
+        resources.submit(state.query)
         state.submit(true)
     }
     with(state) {
@@ -48,7 +49,7 @@ fun MagnetSearchControls(state: MagnetSearchState) {
                     IconButton(
                         onClick = { search() },
                         enabled = query.isNotBlank(),
-                        modifier = Modifier.semantics { contentDescription = "搜索磁力" },
+                        modifier = Modifier.semantics { contentDescription = if (resources.tab == ResourceTab.MAGNET) "搜索磁力" else "搜索资源" },
                     ) {
                         CloudIcon("search", MaterialTheme.colorScheme.onSurfaceVariant, 20.dp)
                     }
@@ -58,7 +59,13 @@ fun MagnetSearchControls(state: MagnetSearchState) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { search() }),
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResourceTab.entries.forEach { tab ->
+                    FilterChip(selected = resources.tab == tab, onClick = { resources.tab = tab; keyboard?.hide() },
+                        label = { Text(tab.label) })
+                }
+            }
+            if (resources.tab == ResourceTab.MAGNET) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     TextButton(
                         onClick = {

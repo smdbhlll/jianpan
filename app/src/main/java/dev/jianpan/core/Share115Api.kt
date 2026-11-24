@@ -97,11 +97,12 @@ internal class Share115Api(
             val entries = data.optJSONArray("list") ?: throw dataFailure("115 未返回分享文件列表")
             var added = 0
             for (i in 0 until entries.length()) {
+                val entry = entries.getJSONObject(i)
                 val n =
                     Pan115Api.node(
-                        entries.getJSONObject(i),
+                        entry,
                         if (directory == "0") "/" else "/$directory",
-                    )
+                    ).copy(shareContentUrl = entry.optString("dlink"))
                 if (found.put(n.remoteId, n) == null) added++
             }
             offset += entries.length()

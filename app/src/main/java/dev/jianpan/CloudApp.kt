@@ -33,6 +33,8 @@ class CloudApp : Application() {
     val loginBackups by lazy { LoginBackupRepository(this) }
     var magnetSearch = MagnetSearchRepository()
         private set
+    var resourceSearch = ResourceSearchRepository()
+        private set
 
     lateinit var session: SessionStore
         private set

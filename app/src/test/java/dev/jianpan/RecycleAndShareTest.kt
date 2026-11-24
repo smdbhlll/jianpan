@@ -38,6 +38,10 @@ class RecycleAndShareTest {
             assertEquals("xY12", link.password)
         }
         assertEquals("ab12", ShareLink.parse("https://115cdn.com/s/abc123#password=ab12").password)
+        assertEquals("Ab12", ShareLink.parse("https://115.com/s/abc123?password=\n接收码：Ab12").password)
+        val mobile = ShareLink.parse("https://pan.baidu.com/wap/init?surl=1Abc&pwd=De34")
+        assertEquals("https://pan.baidu.com/s/11Abc", mobile.url)
+        assertEquals("De34", mobile.password)
         val baidu = ShareLink.parse("HTTPS://PAN.BAIDU.COM/s/1Ab_C-d?pwd=a1b2")
         assertEquals(CloudProvider.BAIDU, baidu.provider)
         assertEquals("a1b2", baidu.password)

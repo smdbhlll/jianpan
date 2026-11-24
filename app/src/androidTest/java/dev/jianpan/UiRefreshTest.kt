@@ -136,12 +136,12 @@ class UiRefreshTest {
     fun navigationRetargetsWithoutMovingTouchAreas() {
         ActivityScenario.launch(MainActivity::class.java).use {
             text("工作资料")
-            val labels = listOf("首页", "磁力搜索", "传输", "设置")
+            val labels = listOf("首页", "资源搜索", "传输", "设置")
             fun navigationTab(label: String): UiObject2 =
                 device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.bottom }?.parent
                     ?: error("未显示导航 $label")
             val bounds = labels.associateWith { navigationTab(it).visibleBounds }
-            listOf("设置", "传输", "磁力搜索", "首页", "传输").forEach { label ->
+            listOf("设置", "传输", "资源搜索", "首页", "传输").forEach { label ->
                 val area = bounds.getValue(label)
                 device.click(area.centerX(), area.centerY())
             }
@@ -307,7 +307,7 @@ class UiRefreshTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             text("工作资料")
             assertVisibleWithinScreen(text(longName))
-            for (label in listOf("首页", "磁力搜索", "传输", "设置")) assertVisibleWithinScreen(text(label))
+            for (label in listOf("首页", "资源搜索", "传输", "设置")) assertVisibleWithinScreen(text(label))
             shot("files-large-text")
             tab("设置")
             text("林间的云")

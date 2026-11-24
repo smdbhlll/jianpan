@@ -2,11 +2,13 @@ package dev.jianpan.core
 
 import java.io.IOException
 import java.util.Base64
+import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,24 +38,26 @@ class PanApi(
         path: String,
         params: Map<String, String> = emptyMap(),
         form: Map<String, String>? = null,
+        referer: String = "https://pan.baidu.com/disk/main",
     ): JSONObject {
         val b =
             Request.Builder()
                 .url(url(path, params))
                 .header("User-Agent", WEB_UA)
-                .header("Referer", "https://pan.baidu.com/disk/main")
+                .header("Referer", referer)
         if (form != null)
             b.post(FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build())
         return requestJson(b.build())
     }
 
-    fun requestJson(request: Request): JSONObject =
-        client.newCall(request).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("服务返回 HTTP ${r.code}")
-            val raw = r.body?.string().orEmpty()
-            if (!raw.trimStart().startsWith('{')) throw IOException("百度未返回接口数据，可能需要在登录页完成安全验证")
-            checked(JSONObject(raw))
-        }
+    fun requestJson(request: Request): JSONObject = client.newCall(request).execute().use(::readJson)
+
+    private fun readJson(response: Response): JSONObject {
+        if (!response.isSuccessful) throw IOException("服务返回 HTTP ${response.code}")
+        val raw = response.body?.string().orEmpty()
+        if (!raw.trimStart().startsWith('{')) throw IOException("百度未返回接口数据，可能需要在登录页完成安全验证")
+        return checked(JSONObject(raw))
+    }
 
     private fun template(fields: List<String>) =
         json("/api/gettemplatevariable", mapOf("fields" to JSONArray(fields).toString()))
@@ -125,13 +129,14 @@ class PanApi(
     private fun paged(
         pageSize: Int = 1000,
         progress: (List<Node>) -> Unit = {},
+        parse: (JSONObject) -> List<Node> = { nodes(it) },
         fetch: (Int) -> JSONObject,
     ): List<Node> {
         val all = linkedMapOf<String, Node>()
         for (page in 1..1000) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val j = fetch(page)
-            val batch = nodes(j)
+            val batch = parse(j)
             var added = 0
             batch.forEach { if (all.put(it.path, it) == null) added++ }
             progress(all.values.toList())
@@ -469,56 +474,48 @@ class PanApi(
     }
 
     override fun openShare(link: ShareLink, password: String): ShareListing {
-        if (password.isNotBlank()) {
-            require(link.shortId.isNotBlank()) { "旧式链接请通过官方页面完成提取码验证" }
-            val j =
-                json(
-                    "/share/verify",
-                    mapOf("surl" to link.shortId.removePrefix("1"), "bdstoken" to token()),
-                    mapOf("pwd" to password, "vcode" to "", "vcode_str" to ""),
-                )
-            val randsk = j.optString("randsk")
-            if (randsk.isBlank()) throw IOException("分享提取码验证未完成，请通过官方页面验证")
-            client.cookieJar.saveFromResponse(
-                "https://pan.baidu.com/".toHttpUrl(),
-                listOf(
-                    okhttp3.Cookie.Builder()
-                        .name("BDCLND")
-                        .value(java.net.URLEncoder.encode(randsk, "UTF-8"))
-                        .domain("pan.baidu.com")
-                        .path("/")
-                        .secure()
-                        .httpOnly()
-                        .expiresAt(System.currentTimeMillis() + 24 * 3600_000L)
-                        .build()
-                ),
-            )
+        val request = Request.Builder().url(link.url).header("User-Agent", WEB_UA).build()
+        val (pageUrl, html) = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("分享页返回 HTTP ${response.code}")
+            response.request.url to response.body?.string().orEmpty()
         }
-        val html =
-            client
-                .newCall(
-                    Request.Builder()
-                        .url(link.url)
-                        .header("User-Agent", NETDISK_UA)
-                        .header("Referer", "https://pan.baidu.com/disk/main")
-                        .build()
-                )
-                .execute()
-                .use { r ->
-                    if (!r.isSuccessful) throw IOException("分享页返回 HTTP ${r.code}")
-                    r.body?.string().orEmpty()
-                }
         if (html.contains("platform-non-found") || html.contains("error-404"))
             throw IOException("分享已失效或不存在")
-        val info = extractShareData(html) ?: throw IOException("分享页需要验证或接口已变化，可使用“官方页面”继续保存")
+        val info = extractShareData(html) ?: throw IOException("未读到百度分享信息，可在官方页面检查链接或完成验证")
         val id = info.optString("shareid").ifBlank { info.optString("share_id") }
         val owner = info.optString("share_uk").ifBlank { info.optString("uk") }
         require(id.isNotBlank() && owner.isNotBlank()) { "未获得分享标识，请使用官方页面" }
-        return shareList(ShareListing(link, id, owner, emptyList()), "/")
+        if (password.isNotBlank()) {
+            val params = mutableMapOf("shareid" to id, "uk" to owner)
+            if (link.shortId.isNotEmpty()) params["surl"] = link.shortId.removePrefix("1")
+            val form = FormBody.Builder().add("pwd", password).add("vcode", "").add("vcode_str", "")
+                .add("bdstoken", info.optString("bdstoken")).build()
+            val verify = Request.Builder().url(url("/share/verify", params)).post(form)
+                .header("User-Agent", WEB_UA).header("Origin", origin.trimEnd('/'))
+                .header("Referer", pageUrl.toString()).build()
+            client.newCall(verify).execute().use { response ->
+                val result = readJson(response)
+                val endpoint = response.request.url
+                if (Cookie.parseAll(endpoint, response.headers).none { it.name == "BDCLND" }) {
+                    val ticket = result.optString("randsk").takeIf { it.isNotBlank() && it != "null" }
+                        ?: throw IOException("百度未返回分享访问凭据，请在官方页面验证")
+                    val cookie = Cookie.Builder().name("BDCLND").value(ticket).hostOnlyDomain(endpoint.host)
+                        .secure().httpOnly().path("/").build()
+                    client.cookieJar.saveFromResponse(endpoint, listOf(cookie))
+                }
+            }
+        }
+        return shareList(ShareListing(link.copy(password = password), id, owner, emptyList()), "/")
     }
 
     override fun shareList(share: ShareListing, directory: String): ShareListing {
-        val list = paged { page ->
+        val list = paged(parse = { response ->
+            val entries = response.getJSONArray("list")
+            (0 until entries.length()).map { index ->
+                val entry = entries.getJSONObject(index)
+                Node.from(entry).copy(shareContentUrl = entry.optString("dlink"))
+            }
+        }) { page ->
             json(
                 "/share/list",
                 mapOf(
@@ -530,6 +527,7 @@ class PanApi(
                     "num" to "1000",
                     "order" to "name",
                 ),
+                referer = share.link.url,
             )
         }
         return share.copy(nodes = list, directory = directory)

@@ -1,3 +1,9 @@
+网盘来源图标 / Provider marks
+
+百度网盘：https://pan.baidu.com/ （官网品牌资源 https://nd-static.bdstatic.com/m-static/wp-brand/img/logo-pan.6af52c5e.png）
+115：https://115.com/favicon.ico （取用官方站点图标中的 PNG 图层）
+以上品牌标志归各自权利人所有，仅用于标识资源所属网盘，不表示官方出品或合作。
+
 libtorrent
 https://raw.githubusercontent.com/arvidn/libtorrent/RC_2_0/LICENSE
 

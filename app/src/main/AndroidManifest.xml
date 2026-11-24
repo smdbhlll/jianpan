@@ -19,6 +19,12 @@
                 <data android:host="${shareHost}" /><data android:host="${legacyShareHost}" />
                 <data android:pathPrefix="/s/" /><data android:pathPrefix="/share/" />
             </intent-filter>
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" /><data android:scheme="http" />
+                <data android:host="${shareHost}" /><data android:host="${legacyShareHost}" />
+                <data android:path="/wap/init" /><data android:path="/wap/link" />
+            </intent-filter>
         </activity>
         <activity android:name=".ui.LoginActivity" android:exported="false" />
         <activity android:name=".ui.LoginBackupActivity" android:exported="false" />
