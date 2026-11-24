@@ -1,7 +1,5 @@
 package dev.jianpan.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -57,12 +55,7 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
                     if (document != null)
                         TextButton(
                             onClick = {
-                                model.app
-                                    .getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(
-                                        ClipData.newPlainText(node.name, document!!.content)
-                                    )
-                                model.message = "已复制全文"
+                                model.app.copyPlainText(node.name, document!!.content, "已复制全文")
                             }
                         ) {
                             Text("复制全文")

@@ -216,7 +216,7 @@ class TrackSelectionTest {
                     scenario.onActivity {
                         it.findViewById<PlayerView>(R.id.cloud_player).hideController()
                     }
-                    assertTrue(device.wait(Until.gone(By.text("字幕设置已更新")), 3000))
+                    assertTrue(device.wait(Until.gone(By.desc("播放菜单")), 3000))
                     device.executeShellCommand(
                         "screencap -p /data/local/tmp/jianpan-multi-subtitles.png"
                     )

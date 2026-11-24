@@ -28,6 +28,7 @@ class CloudApp : Application() {
     private val sessions = mutableMapOf<String, SessionStore>()
     private val connections = mutableMapOf<String, Pair<OkHttpClient, CloudApi>>()
     val mediaAuths = MediaAuthRegistry()
+    internal var browsePlaybackQueue: dev.jianpan.playback.BrowsePlaybackQueue? = null
     val playbackHints = PlaybackHints()
     val playbackHistory by lazy { dev.jianpan.playback.PlaybackHistory(this) }
     val loginBackups by lazy { LoginBackupRepository(this) }
@@ -214,6 +215,7 @@ class CloudApp : Application() {
     }
 
     fun stopAccountWork() {
+        browsePlaybackQueue = null
         PlaybackService.endPlayback(this)
         transfers.state.value
             .filter { it.status in setOf(RUNNING, QUEUED) }

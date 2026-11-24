@@ -311,7 +311,8 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                                     model.refresh()
                                 }
                                 selected = emptySet()
-                                status = "操作已完成"
+                                if (operation == "delete" && targets.size > 1)
+                                    status = "已删除 ${targets.size} 个项目"
                                 // Clear stale items even if the subsequent refresh fails.
                                 entries =
                                     if (operation == "clear") emptyList()

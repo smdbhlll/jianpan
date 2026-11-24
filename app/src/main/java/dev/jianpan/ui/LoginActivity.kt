@@ -111,8 +111,7 @@ class LoginActivity : ComponentActivity() {
                         }
                     }
                 setDownloadListener { _, _, _, _, _ ->
-                    Toast.makeText(this@LoginActivity, "请完成网页登录，客户端无需额外下载", Toast.LENGTH_SHORT)
-                        .show()
+                    hint.text = "请在当前网页完成登录，无需下载其他应用。"
                 }
             }
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))

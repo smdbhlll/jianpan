@@ -243,11 +243,8 @@ class PlaybackArtworkTest {
                                     val ids =
                                         listOf(
                                             R.id.player_back,
-                                            R.id.player_info,
-                                            R.id.player_background,
-                                            R.id.player_audio,
-                                            R.id.player_pip,
-                                            R.id.player_auto,
+                                            R.id.player_tracks,
+                                            R.id.player_more,
                                         )
                                     val rectangles = ids.map { id ->
                                         val rect = android.graphics.Rect()

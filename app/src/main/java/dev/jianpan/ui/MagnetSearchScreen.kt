@@ -10,11 +10,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,7 +25,6 @@ import dev.jianpan.CloudMenuChoice
 import dev.jianpan.CloudMenuLink
 import dev.jianpan.CloudTextField
 import dev.jianpan.core.*
-import kotlinx.coroutines.*
 
 @Composable
 fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchState) {
@@ -152,9 +150,7 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
 
 @Composable
 fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     with(state) {
         val visible = visibleResults
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
@@ -189,8 +185,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                 onClick = {},
                                 onLongClickLabel = "复制磁力链接",
                                 onLongClick = {
-                                    clipboard.setText(AnnotatedString(item.magnet))
-                                    scope.launch { snackbar.showSnackbar("已复制磁力链接") }
+                                    context.copyPlainText("磁力链接", item.magnet, "已复制磁力链接")
                                 },
                             )
                     ) {
@@ -229,7 +224,6 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                         }
                     }
             }
-            SnackbarHost(snackbar)
         }
     }
 }

@@ -42,6 +42,18 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+    private var sleepAt = 0L
+    private val pauseAtDeadline = Runnable {
+        sleepAt = 0L
+        session?.player?.pause()
+    }
+
+    private fun setSleep(delayMs: Long) {
+        diagnosticsHandler.removeCallbacks(pauseAtDeadline)
+        sleepAt = if (delayMs > 0) android.os.SystemClock.elapsedRealtime() + delayMs else 0
+        if (delayMs > 0) diagnosticsHandler.postDelayed(pauseAtDeadline, delayMs)
+    }
+
     override fun onCreate() {
         super.onCreate()
         activeService = this
@@ -254,6 +266,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        setSleep(0)
         diagnosticsHandler.removeCallbacks(diagnosticsTick)
         sampleDiagnostics = null
         recorder?.close()
@@ -270,10 +283,19 @@ class PlaybackService : MediaSessionService() {
     companion object {
         @Volatile private var activeService: PlaybackService? = null
 
+        internal fun sleepRemainingMs() =
+            ((activeService?.sleepAt ?: 0L) - android.os.SystemClock.elapsedRealtime())
+                .coerceAtLeast(0)
+
+        internal fun setSleepTimer(delayMs: Long) {
+            activeService?.setSleep(delayMs)
+        }
+
         fun endPlayback(context: Context) {
             val appContext = context.applicationContext
             val stop = {
                 activeService?.let { service ->
+                    service.setSleep(0)
                     service.recorder?.close()
                     service.recorder = null
                     service.session?.let { current ->

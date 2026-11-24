@@ -21,6 +21,9 @@ import dev.jianpan.core.*
 import dev.jianpan.transfer.*
 import kotlinx.coroutines.*
 
+internal val CloudSubmission.enqueueConfirmation: String
+    get() = if (status == CLOUD_ACCEPTED) "115 已接收此任务" else "已加入提交队列"
+
 @Composable
 fun CloudDownloadDialog(
     model: CloudModel,
@@ -247,8 +250,7 @@ fun CloudDownloadDialog(
                                 )
                             Toast.makeText(
                                     model.app,
-                                    if (task.status == CLOUD_ACCEPTED) "115 已接收此任务"
-                                    else "已加入后台提交队列",
+                                    task.enqueueConfirmation,
                                     Toast.LENGTH_SHORT,
                                 )
                                 .show()

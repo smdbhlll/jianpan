@@ -1,0 +1,9 @@
+<resources>
+    <item name="player_unlock" type="id" />
+    <style name="PlaybackAction">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:background">@drawable/player_button</item>
+    </style>
+</resources>

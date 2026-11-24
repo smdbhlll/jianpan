@@ -55,6 +55,15 @@ class Cloud115FlowTest {
         error(label)
     }
 
+    private fun assertCopiedMagnet(hash: String) {
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        eventually("磁力链接应写入剪贴板") {
+            clipboard.primaryClip?.getItemAt(0)?.text?.contains(hash) == true
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            assertFalse(device.hasObject(By.pkg(app.packageName).text("已复制磁力链接")))
+    }
+
     @Test
     fun switchingMagnetSitesRestoresThePreviousResultsWithoutAnotherRequest() {
         val originalProfile = app.profile.id
@@ -101,7 +110,8 @@ class Cloud115FlowTest {
                     await("Ubuntu Nyaa 测试结果")
                     await("Nyaa ▾").click()
                     await("BTSOW").click()
-                    await("Ubuntu BTSOW 测试结果")
+                    await("Ubuntu BTSOW 测试结果").longClick()
+                    assertCopiedMagnet(btsowMagnet)
                     assertEquals(2, server.requestCount)
                 }
             } finally {
@@ -164,6 +174,7 @@ class Cloud115FlowTest {
 
     @Test
     fun hdrModeCanBeSelectedAndPersists() {
+        Configurator.getInstance().waitForIdleTimeout = 200
         app.ensureProvider(CloudProvider.CLOUD115)
         val prefs = app.getSharedPreferences("settings", 0)
         val saved = prefs.getString("hdrMode", null)
@@ -173,12 +184,14 @@ class Cloud115FlowTest {
                 val list =
                     device.wait(Until.findObject(By.scrollable(true)), 5000) ?: error("设置列表未就绪")
                 for (attempt in 0..5) {
-                    if (device.wait(Until.hasObject(By.text("HDR / 杜比视界")), 1000)) break
+                    val row = device.findObject(By.text("HDR / 杜比视界"))
+                    if (row != null && row.visibleCenter.y < list.visibleBounds.centerY()) break
                     list.scroll(Direction.DOWN, .35f)
                 }
                 await("HDR / 杜比视界").click()
                 await("系统 SDR 映射").click()
                 assertEquals("SDR", prefs.getString("hdrMode", null))
+                await("已设置系统 SDR 映射，请重新打开视频")
                 await("系统 SDR 映射")
             }
         } finally {
@@ -727,18 +740,7 @@ class Cloud115FlowTest {
                 await("Ubuntu Linux 测试镜像")
                 assertEquals(1, searchRequests.get())
                 await("Ubuntu Linux 测试镜像").longClick()
-                await("已复制磁力链接")
-                ins.runOnMainSync {
-                    val clipboard =
-                        app.getSystemService(android.content.ClipboardManager::class.java)
-                    assertTrue(
-                        clipboard.primaryClip!!
-                            .getItemAt(0)
-                            .text
-                            .toString()
-                            .contains("0123456789abcdef0123456789abcdef01234567")
-                    )
-                }
+                assertCopiedMagnet("0123456789abcdef0123456789abcdef01234567")
                 assertFalse(device.hasObject(By.text("复制磁力")))
                 device.takeScreenshot(File(app.getExternalFilesDir(null), "compact-magnet.png"))
                 val width = device.displayWidth

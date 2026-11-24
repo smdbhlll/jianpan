@@ -429,7 +429,6 @@ constructor(
                 restoreSort()
                 closeSearch()
                 loadDirectory(path, true, ++browseVersion)
-                message = "登录成功"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -538,7 +537,6 @@ constructor(
     fun clearCache() = runTask {
         io { app.clearCloudCache() }
         cacheBytes = 0
-        message = "缓存已清理"
     }
 
     fun beginSearch() {
@@ -665,7 +663,6 @@ constructor(
                 app.searchCache.invalidate()
             }
             reload()
-            message = "文件夹已创建"
         }
     }
 
@@ -714,7 +711,7 @@ constructor(
                 throw failure
             }
             selected = emptySet()
-            message = if (op == "delete") "已删除 ${target.size} 个项目" else "操作已完成"
+            if (op == "delete" && target.size > 1) message = "已删除 ${target.size} 个项目"
         }
 
     private suspend fun reload() {
@@ -801,12 +798,15 @@ constructor(
 
     fun play(node: Node, transcode: Boolean = false) {
         saveBrowseState()
+        val queue = dev.jianpan.playback.BrowsePlaybackQueue.capture(app.session.accountId(), app.profile.id, sortedFiles(), node)
+        app.browsePlaybackQueue = queue
         app.startActivity(
             Intent(app, PlayerActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("node", node.json().toString())
                 .putExtra("owner", app.session.accountId())
                 .putExtra("title", node.name)
+                .putExtra("queueToken", queue.token)
                 .putExtra("compatible", transcode)
                 .putExtra("background", autoBackground)
         )

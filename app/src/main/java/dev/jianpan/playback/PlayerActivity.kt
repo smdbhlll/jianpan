@@ -9,17 +9,21 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,16 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -54,8 +54,6 @@ import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import dev.jianpan.CloudApp
-import dev.jianpan.CloudDropdownMenu
-import dev.jianpan.CloudMenuBack
 import dev.jianpan.CloudMenuChoice
 import dev.jianpan.CloudMenuLink
 import dev.jianpan.CloudMenuNote
@@ -91,42 +89,68 @@ class PlayerActivity : ComponentActivity() {
         get() = background || audioOnly
 
     private var locked by mutableStateOf(false)
+
+    private enum class TapSide(val gravity: Int, val alignment: Alignment) {
+        LEFT(Gravity.LEFT, AbsoluteAlignment.CenterLeft),
+        RIGHT(Gravity.RIGHT, AbsoluteAlignment.CenterRight),
+    }
+
+    private var unlockSide by mutableStateOf<TapSide?>(null)
     private var ready by mutableStateOf(false)
     private var inPip by mutableStateOf(false)
     private var hint by mutableStateOf("")
     private var error by mutableStateOf("")
-    private var information by mutableStateOf(false)
-    private var trackMenu by mutableStateOf(false)
-    private var menuAnchor by mutableStateOf(IntRect.Zero)
+    private var panels by mutableStateOf(emptyList<Panel>())
+    private val options by lazy { getSharedPreferences("player_controls", MODE_PRIVATE) }
+    private var resizeMode by
+        mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
+    private var zoom by mutableFloatStateOf(1f)
+    private var zonedTap by mutableStateOf(false)
+    private var remainingTime = false
+    private var muted by mutableStateOf(false)
+    private var repeating by mutableStateOf(false)
+    private var sequence by mutableStateOf(false)
+    private var subtitleSize by mutableFloatStateOf(1f)
+    private var subtitle: MediaItem.SubtitleConfiguration? = null
+    private var selectSubtitle = false
+    private var subtitleFor: String? = null
+    private var baseItem: MediaItem? = null
+    private var restoreJob: Job? = null
+    private val document =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) loadSubtitle(uri, subtitleFor) else finishSubtitlePicker()
+        }
     private var tracks by mutableStateOf(Tracks.EMPTY)
     private var selection by mutableStateOf(TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT)
     private var canSelectTracks by mutableStateOf(false)
     private var manualOrientation = false
-    private val cloudNode by lazy {
-        intent.getStringExtra("node")?.let { Node.from(JSONObject(it)) }
-    }
+    private var cloudNode by mutableStateOf<Node?>(null)
     private val prepared by lazy { intent.getStringExtra("prepared")?.let(::JSONObject) }
     private val playbackOwner by lazy {
         intent.getStringExtra("owner") ?: (application as CloudApp).session.accountId()
     }
-    private val defaultRoutes by lazy {
-        cloudNode
-            ?.let {
-                (application as CloudApp)
-                    .playbackHints
-                    .order(playbackOwner, it, intent.getBooleanExtra("compatible", false))
+    private val queue by lazy {
+        val app = application as CloudApp
+        app.browsePlaybackQueue
+            ?.takeIf {
+                it.token == intent.getStringExtra("queueToken") &&
+                    it.profile == app.profile.id &&
+                    it.owner == playbackOwner
             }
-            .orEmpty()
+            ?.items ?: listOfNotNull(cloudNode)
     }
+    private val queueIndex
+        get() = queue.indexOfFirst { it.path == cloudNode?.path }
+
+    private var defaultRoutes: List<PlaybackRoute> = emptyList()
+    private var resumeAfterRoute = true
     private var forcedRoutes: List<PlaybackRoute>? = null
     private val routes
         get() = forcedRoutes ?: defaultRoutes
 
-    private var speedMenu by mutableStateOf(false)
     private var speed by mutableFloatStateOf(1f)
     private var routeIndex by mutableIntStateOf(-1)
     private var resolving by mutableStateOf(false)
-    private var routeMenu by mutableStateOf(false)
     private var resolveJob: Job? = null
     private var resolveVersion = 0
     private var refreshedRoute = -1
@@ -143,21 +167,36 @@ class PlayerActivity : ComponentActivity() {
     private val routeErrors = mutableListOf<String>()
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
-    private fun anchorMenu(view: View) {
-        val location = IntArray(2)
-        view.getLocationInWindow(location)
-        menuAnchor =
-            IntRect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+    private fun openPage(page: Panel) {
+        panels = listOf(page)
+        playerView?.hideController()
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        // Freeze the owner before starting any asynchronous resolution or service connection.
-        playbackOwner
-        if (!dev.jianpan.BuildConfig.DEBUG && cloudNode == null) {
-            finish()
-            return
-        }
+    private fun go(page: Panel) {
+        panels = panels + page
+    }
+
+    private fun closePanel() {
+        panels = emptyList()
+    }
+
+    private fun backPanel() {
+        panels = panels.dropLast(1)
+    }
+
+    private fun beginHistory() {
+        defaultRoutes =
+            cloudNode
+                ?.let {
+                    (application as CloudApp)
+                        .playbackHints
+                        .order(
+                            playbackOwner,
+                            it,
+                            intent.getBooleanExtra("compatible", false),
+                        )
+                }
+                .orEmpty()
         cloudNode?.let { node ->
             historySession = (application as CloudApp).playbackHistory.open(playbackOwner, node)
             val history = historySession
@@ -165,10 +204,15 @@ class PlayerActivity : ComponentActivity() {
             resumePosition = initial?.resumePosition() ?: 0L
             if (history != null) {
                 history.beginRestore()
-                lifecycleScope.launch {
+                restoreJob = lifecycleScope.launch {
                     val restored = withContext(Dispatchers.IO) { history.restore() }
                     controllerReady.await()
-                    if (exitRequested || isFinishing || !history.belongsToCurrentProfile())
+                    if (
+                        exitRequested ||
+                            isFinishing ||
+                            historySession !== history ||
+                            !history.belongsToCurrentProfile()
+                    )
                         return@launch
                     if (
                         restored != null && (restored != initial || history.pendingResume != null)
@@ -196,6 +240,44 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cloudNode =
+            (savedInstanceState?.getString("currentNode") ?: intent.getStringExtra("node"))?.let {
+                Node.from(JSONObject(it))
+            }
+        playbackOwner
+        if (!dev.jianpan.BuildConfig.DEBUG && cloudNode == null) {
+            finish()
+            return
+        }
+        pins =
+            options
+                .getString("pins", "0,1,2")
+                .orEmpty()
+                .split(",")
+                .mapNotNull { it.toIntOrNull() }
+                .filter { it in pinIds.indices }
+                .distinct()
+                .take(3)
+        zonedTap = options.getBoolean("zonedTap", false)
+        resizeMode = options.getInt("resizeMode", resizeMode)
+        subtitleSize = options.getFloat("subtitleSize", 1f)
+        sequence = options.getBoolean("sequence", false)
+        remainingTime = options.getBoolean("remainingTime", false)
+        resumeAfterPicker = savedInstanceState?.getBoolean("resumeAfterPicker") ?: false
+        subtitleFor = savedInstanceState?.getString("subtitleFor")
+        savedInstanceState?.getString("subtitleUri")?.let { uri ->
+            subtitle =
+                subtitleConfig(
+                    Uri.parse(uri),
+                    savedInstanceState.getString("subtitleName").orEmpty(),
+                    savedInstanceState.getString("subtitleMime") ?: return@let,
+                )
+        }
+        beginHistory()
         manualOrientation = savedInstanceState?.getBoolean("manualOrientation") ?: false
         if (manualOrientation) {
             requestedOrientation =
@@ -231,6 +313,9 @@ class PlayerActivity : ComponentActivity() {
                 runCatching {
                     val c = future.get()
                     controller = c
+                    speed = c.playbackParameters.speed
+                    muted = c.volume == 0f
+                    repeating = c.repeatMode == Player.REPEAT_MODE_ONE
                     tracks = c.currentTracks
                     selection = c.trackSelectionParameters
                     canSelectTracks =
@@ -266,6 +351,31 @@ class PlayerActivity : ComponentActivity() {
                                     )
                             }
 
+                            override fun onRepeatModeChanged(repeatMode: Int) {
+                                repeating = repeatMode == Player.REPEAT_MODE_ONE
+                            }
+
+                            override fun onVolumeChanged(volume: Float) {
+                                muted = volume == 0f
+                            }
+
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                if (
+                                    playbackState == Player.STATE_ENDED &&
+                                        c.playWhenReady &&
+                                        sequence &&
+                                        !repeating &&
+                                        !resolving &&
+                                        !exitRequested &&
+                                        (visible || backgroundPlayback) &&
+                                        c.currentMediaItem
+                                            ?.requestMetadata
+                                            ?.extras
+                                            ?.getString("cloudPath") == cloudNode?.path
+                                )
+                                    switchTo(queueIndex + 1)
+                            }
+
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
                                 if (isPlaying) playbackStarted = true
                             }
@@ -290,6 +400,21 @@ class PlayerActivity : ComponentActivity() {
 
                             override fun onTracksChanged(tracks: Tracks) {
                                 this@PlayerActivity.tracks = tracks
+                                if (selectSubtitle) {
+                                    tracks.groups
+                                        .filter { it.type == C.TRACK_TYPE_TEXT }
+                                        .forEach { g ->
+                                            val i =
+                                                (0 until g.length).firstOrNull {
+                                                    g.getTrackFormat(it).label == subtitle?.label
+                                                }
+                                            if (i != null && g.isTrackSupported(i)) {
+                                                selectSubtitle = false
+                                                selectTrack(C.TRACK_TYPE_TEXT, g, i)
+                                                return@forEach
+                                            }
+                                        }
+                                }
                                 // Track metadata arrives before the first decoded frame, including
                                 // when the media is still buffering.
                                 tracks.groups
@@ -352,6 +477,7 @@ class PlayerActivity : ComponentActivity() {
                                                 .orEmpty()
                                 if (cloudNode != null && !resolving) {
                                     resumePosition = c.currentPosition.coerceAtLeast(0)
+                                    resumeAfterRoute = c.playWhenReady
                                     // IO errors (2xxx) are often an expired link or a brief network
                                     // drop: fetch a fresh URL for the same route once per minute
                                     // before falling back to a lower-quality route.
@@ -393,16 +519,25 @@ class PlayerActivity : ComponentActivity() {
                             forcedRoutes =
                                 extras.getStringArray("routes")?.map { PlaybackRoute.valueOf(it) }
                             routeIndex = extras.getInt("routeIndex", 0)
+                            baseItem = current
                             orient(c.videoSize)
                         } else {
                             c.pause() // Flush the previous file before replacing its media item.
-                            if (prepared != null) playPrepared(c, prepared!!) else resolveRoute(0)
+                            if (
+                                prepared != null &&
+                                    cloudNode?.path ==
+                                        intent.getStringExtra("node")?.let {
+                                            Node.from(JSONObject(it)).path
+                                        }
+                            )
+                                playPrepared(c, prepared!!)
+                            else resolveRoute(0)
                         }
                     } else if (dev.jianpan.BuildConfig.DEBUG) {
                         // Private activity test fixtures exercise the decoder; no local-file picker
                         // or exported entry exists.
                         intent.getStringExtra("url")?.let { url ->
-                            c.setMediaItem(
+                            val item =
                                 MediaItem.Builder()
                                     .setUri(url)
                                     .setMediaId(url)
@@ -412,7 +547,8 @@ class PlayerActivity : ComponentActivity() {
                                             .build()
                                     )
                                     .build()
-                            )
+                            baseItem = item
+                            c.setMediaItem(withSubtitle(item))
                             c.prepare()
                             c.play()
                         }
@@ -442,27 +578,17 @@ class PlayerActivity : ComponentActivity() {
                 colorScheme =
                     darkColorScheme(primary = Color(0xFFA5BCFF), surface = Color(0xFF191C24))
             ) {
-                val density = LocalDensity.current
-                var menuOrigin by remember { mutableStateOf(IntOffset.Zero) }
-                var menuAreaSize by remember { mutableStateOf(IntSize.Zero) }
-                var trackPage by remember(trackMenu) { mutableStateOf<Int?>(null) }
-                LaunchedEffect(menuAreaSize, inPip) {
-                    speedMenu = false
-                    routeMenu = false
-                    trackMenu = false
-                }
                 BackHandler(enabled = true) {
-                    if (locked) hint = "已锁定，请先解锁" else exitPlayback()
+                    when {
+                        panels.isNotEmpty() -> backPanel()
+                        locked -> if (unlockSide == null) unlockSide = TapSide.RIGHT
+                        else -> exitPlayback()
+                    }
                 }
                 Box(
                     Modifier.fillMaxSize()
                         .background(Color.Black)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .onGloballyPositioned {
-                            val p = it.positionInWindow()
-                            menuOrigin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
-                            menuAreaSize = it.size
-                        }
                 ) {
                     if (ready)
                         AndroidView(
@@ -487,57 +613,7 @@ class PlayerActivity : ComponentActivity() {
                                         keepScreenOn = true
                                         videoGesture = PlayerGestures(this)
                                         playerView = this
-                                        findViewById<View>(R.id.player_back).setOnClickListener {
-                                            exitPlayback()
-                                        }
-                                        findViewById<View>(R.id.player_background)
-                                            .setOnClickListener {
-                                                if (audioOnly) hint = "仅音频模式需要后台播放"
-                                                else {
-                                                    this@PlayerActivity.background =
-                                                        !this@PlayerActivity.background
-                                                    hint =
-                                                        if (this@PlayerActivity.background)
-                                                            "后台播放已开启"
-                                                        else "后台播放已关闭"
-                                                }
-                                            }
-                                        findViewById<View>(R.id.player_audio).setOnClickListener {
-                                            applyAudioOnly(!audioOnly)
-                                        }
-                                        findViewById<View>(R.id.player_pip).setOnClickListener {
-                                            pip()
-                                        }
-                                        findViewById<View>(R.id.player_auto).setOnClickListener {
-                                            manualOrientation = false
-                                            controller?.let { orient(it.videoSize) }
-                                            hint = "自动方向已开启"
-                                        }
-                                        findViewById<View>(R.id.player_info).setOnClickListener {
-                                            information = true
-                                        }
-                                        findViewById<View>(R.id.player_tracks).setOnClickListener {
-                                            anchor ->
-                                            anchorMenu(anchor)
-                                            trackMenu = true
-                                        }
-                                        findViewById<View>(R.id.player_quality)
-                                            .setOnClickListener { anchor ->
-                                                anchorMenu(anchor)
-                                                routeMenu = true
-                                            }
-                                        findViewById<View>(R.id.player_speed).setOnClickListener {
-                                            anchor ->
-                                            anchorMenu(anchor)
-                                            speedMenu = true
-                                        }
-                                        findViewById<View>(R.id.player_lock).setOnClickListener {
-                                            locked = true
-                                            hideController()
-                                        }
-                                        findViewById<View>(R.id.player_rotate).setOnClickListener {
-                                            rotate()
-                                        }
+                                        bindActions(this)
                                     }
                             },
                             onRelease = { view ->
@@ -548,29 +624,7 @@ class PlayerActivity : ComponentActivity() {
                                 view.player = controller
                                 view.controlsLocked = locked
                                 view.useController = !locked && !inPip
-                                view.findViewById<TextView>(R.id.player_title).text =
-                                    cloudNode?.name ?: intent.getStringExtra("title") ?: "音视频播放"
-                                view.findViewById<ImageButton>(R.id.player_quality).apply {
-                                    visibility = if (cloudNode != null) View.VISIBLE else View.GONE
-                                    tooltipText = routes.getOrNull(routeIndex)?.label ?: "画质与线路"
-                                }
-                                view.findViewById<ImageButton>(R.id.player_speed).tooltipText =
-                                    String.format(java.util.Locale.ROOT, "%.1f×", speed)
-                                view.findViewById<ImageButton>(R.id.player_background).apply {
-                                    setColorFilter(
-                                        if (backgroundPlayback) 0xFFA5BCFF.toInt()
-                                        else android.graphics.Color.WHITE
-                                    )
-                                    isSelected = backgroundPlayback
-                                }
-                                view.findViewById<ImageButton>(R.id.player_audio).apply {
-                                    setColorFilter(
-                                        if (audioOnly) 0xFFA5BCFF.toInt()
-                                        else android.graphics.Color.WHITE
-                                    )
-                                    contentDescription = if (audioOnly) "恢复视频" else "仅音频"
-                                    isSelected = audioOnly
-                                }
+                                updateActions(view)
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -589,28 +643,39 @@ class PlayerActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                             )
-                            Text(
-                                "后台播放已开启",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
-                            )
                         }
                     if (locked && !inPip)
-                        AndroidView(
-                            factory = { context ->
-                                ImageButton(context).apply {
-                                    setImageResource(R.drawable.ic_player_unlock)
-                                    setBackgroundResource(R.drawable.player_button)
-                                    contentDescription = "解锁"
-                                    setOnClickListener {
-                                        locked = false
-                                        playerView?.showController()
+                        unlockSide?.let { side ->
+                            val timeout =
+                                LocalAccessibilityManager.current
+                                    ?.calculateRecommendedTimeoutMillis(
+                                        originalTimeoutMillis = 3000L,
+                                        containsIcons = true,
+                                        containsControls = true,
+                                    ) ?: 3000L
+                            LaunchedEffect(side, timeout) {
+                                delay(timeout)
+                                unlockSide = null
+                            }
+                            AndroidView(
+                                factory = { context ->
+                                    ImageButton(context).apply {
+                                        id = R.id.player_unlock
+                                        setImageResource(R.drawable.ic_player_unlock)
+                                        setBackgroundResource(R.drawable.player_button)
+                                        val inset =
+                                            (12 * resources.displayMetrics.density).roundToInt()
+                                        setPadding(inset, inset, inset, inset)
+                                        contentDescription = "解锁"
+                                        setOnClickListener { unlockControls() }
                                     }
-                                }
-                            },
-                            modifier =
-                                Modifier.align(Alignment.CenterEnd).padding(16.dp).size(48.dp),
-                        )
+                                },
+                                modifier =
+                                    Modifier.align(side.alignment)
+                                        .padding(horizontal = 16.dp)
+                                        .size(48.dp),
+                            )
+                        }
                     if (hint.isNotBlank() && !inPip)
                         Text(
                             hint,
@@ -677,90 +742,14 @@ class PlayerActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                    if ((speedMenu || routeMenu || trackMenu) && !inPip) {
-                        Box(
-                            Modifier.offset {
-                                    IntOffset(
-                                        menuAnchor.left - menuOrigin.x,
-                                        menuAnchor.top - menuOrigin.y,
-                                    )
-                                }
-                                .size(
-                                    with(density) { menuAnchor.width.toDp() },
-                                    with(density) { menuAnchor.height.toDp() },
-                                )
-                        ) {
-                            CloudDropdownMenu(
-                                expanded = true,
-                                onDismissRequest = {
-                                    speedMenu = false
-                                    routeMenu = false
-                                    trackMenu = false
-                                },
-                                pageKey = trackPage,
-                            ) {
-                                when {
-                                    speedMenu -> {
-                                        CloudMenuNote("播放速度")
-                                        listOf(.5f, 1f, 1.2f, 1.5f, 2f, 3f).forEach { value ->
-                                            CloudMenuChoice("${value}×", abs(speed - value) < .01) {
-                                                controller?.setPlaybackSpeed(value)
-                                                speedMenu = false
-                                            }
-                                        }
-                                        CloudMenuNote("长按画面临时加速，按住左右滑动可调整")
-                                    }
-                                    routeMenu -> {
-                                        CloudMenuNote("画质与线路")
-                                        CloudMenuChoice(
-                                            "自动",
-                                            forcedRoutes == null,
-                                            "优先原画，失败时尝试流畅转码",
-                                        ) {
-                                            selectRoutes(null)
-                                        }
-                                        val originals = defaultRoutes.filter { !it.transcode }
-                                        CloudMenuChoice(
-                                            "仅原画",
-                                            forcedRoutes == originals,
-                                            "依次尝试原文件接口",
-                                        ) {
-                                            selectRoutes(originals)
-                                        }
-                                        defaultRoutes.forEach { route ->
-                                            CloudMenuChoice(
-                                                route.label,
-                                                forcedRoutes == listOf(route),
-                                            ) {
-                                                selectRoutes(listOf(route))
-                                            }
-                                        }
-                                    }
-                                    trackMenu -> {
-                                        if (trackPage == null) {
-                                            CloudMenuNote("音轨与字幕")
-                                            CloudMenuLink("音轨") { trackPage = C.TRACK_TYPE_AUDIO }
-                                            CloudMenuLink("字幕") { trackPage = C.TRACK_TYPE_TEXT }
-                                        } else {
-                                            CloudMenuBack(
-                                                if (trackPage == C.TRACK_TYPE_AUDIO) "音轨" else "字幕"
-                                            ) {
-                                                trackPage = null
-                                            }
-                                            TrackChoices(
-                                                tracks,
-                                                selection,
-                                                canSelectTracks,
-                                                trackPage!!,
-                                            ) { type, group, index, disabled ->
-                                                selectTrack(type, group, index, disabled)
-                                            }
-                                        }
-                                    }
-                                }
+                    panels
+                        .lastOrNull()
+                        ?.takeUnless { inPip }
+                        ?.let { page ->
+                            PlayerPanel(page, panels.size > 1, ::backPanel, ::closePanel) {
+                                PanelContent(page)
                             }
                         }
-                    }
                 }
                 if (error.isNotEmpty())
                     AlertDialog(
@@ -787,50 +776,6 @@ class PlayerActivity : ComponentActivity() {
                         },
                         dismissButton = { TextButton(onClick = { error = "" }) { Text("关闭") } },
                     )
-                if (information)
-                    AlertDialog(
-                        onDismissRequest = { information = false },
-                        title = { Text("视频信息") },
-                        text = {
-                            val diagnostics by VideoDiagnostics.state.collectAsState()
-                            val c = controller
-                            val v = c?.videoSize
-                            val tracks =
-                                c?.currentTracks
-                                    ?.groups
-                                    ?.flatMap { g ->
-                                        (0 until g.length)
-                                            .filter { g.isTrackSelected(it) }
-                                            .map { g.getTrackFormat(it) }
-                                    }
-                                    .orEmpty()
-                            Column(
-                                Modifier.heightIn(max = 360.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if ((application as CloudApp).is115) {
-                                    Text(
-                                        VideoDiagnostics.describe(
-                                            this@PlayerActivity,
-                                            HdrMode.parse(
-                                                getSharedPreferences("settings", 0)
-                                                    .getString("hdrMode", null)
-                                            ),
-                                            diagnostics,
-                                        )
-                                    )
-                                    HorizontalDivider()
-                                }
-                                Text(
-                                    "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { information = false }) { Text("关闭") }
-                        },
-                    )
                 LaunchedEffect(hint) {
                     if (hint.isNotBlank()) {
                         delay(1600)
@@ -841,9 +786,571 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun toggleBackground() {
+        if (audioOnly) hint = "仅音频模式需要后台播放"
+        else background = !background
+    }
+
+    private fun autoOrient() {
+        manualOrientation = false
+        controller?.let { orient(it.videoSize) }
+    }
+
+    private fun placeLockButton(side: TapSide) {
+        val holder =
+            playerView?.findViewById<FrameLayout>(androidx.media3.ui.R.id.exo_center_controls)
+                ?: return
+        val params = holder.layoutParams as FrameLayout.LayoutParams
+        val gravity = Gravity.CENTER_VERTICAL or side.gravity
+        if (params.gravity != gravity) {
+            params.gravity = gravity
+            holder.layoutParams = params
+        }
+    }
+
+    private fun lockControls() {
+        unlockSide = null
+        locked = true
+        playerView?.hideController()
+    }
+
+    private fun unlockControls() {
+        val side = unlockSide ?: return
+        unlockSide = null
+        locked = false
+        hint = ""
+        placeLockButton(side)
+        playerView?.apply {
+            useController = true
+            showController()
+        }
+    }
+
+    private fun bindActions(view: GesturePlayerView) =
+        with(view) {
+            fun click(id: Int, action: () -> Unit) =
+                findViewById<View>(id).setOnClickListener { action() }
+            click(R.id.player_back, ::exitPlayback)
+            click(R.id.player_background, ::toggleBackground)
+            click(R.id.player_audio) { applyAudioOnly(!audioOnly) }
+            click(R.id.player_auto, ::autoOrient)
+            click(R.id.player_pip, ::pip)
+            click(R.id.player_info) { openPage(Panel.INFO) }
+            click(R.id.player_more) { openPage(Panel.MENU) }
+            click(R.id.player_speed) { openPage(Panel.SPEED) }
+            click(R.id.player_tracks) { openPage(Panel.TRACKS) }
+            click(R.id.player_quality) { openPage(Panel.ROUTE) }
+            click(R.id.player_queue) { openPage(Panel.QUEUE) }
+            click(R.id.player_previous) { switchTo(queueIndex - 1) }
+            click(R.id.player_next) { switchTo(queueIndex + 1) }
+            click(R.id.player_lock, ::lockControls)
+            click(R.id.player_rotate, ::rotate)
+            val position = findViewById<TextView>(androidx.media3.ui.R.id.exo_position)
+            val duration = findViewById<TextView>(androidx.media3.ui.R.id.exo_duration)
+            fun displayTime(ms: Long) {
+                if (remainingTime && (controller?.duration ?: 0) > 0)
+                    position.text = "−" + playbackClock(controller!!.duration - ms)
+            }
+            position.contentDescription = "切换已播或剩余时间"
+            val toggle = View.OnClickListener {
+                remainingTime = !remainingTime
+                options.edit().putBoolean("remainingTime", remainingTime).apply()
+                val ms = controller?.currentPosition ?: 0L
+                position.text = playbackClock(ms)
+                displayTime(ms)
+            }
+            position.setOnClickListener(toggle)
+            duration.setOnClickListener(toggle)
+            findViewById<androidx.media3.ui.PlayerControlView>(
+                    androidx.media3.ui.R.id.exo_controller
+                )
+                .setProgressUpdateListener { ms, _ -> displayTime(ms) }
+            addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) adaptToolbar(view)
+            }
+        }
+
+    private fun adaptToolbar(view: GesturePlayerView) =
+        with(view) {
+            val dp = width / resources.displayMetrics.density
+            fun show(id: Int, yes: Boolean) {
+                findViewById<View>(id).visibility = if (yes) View.VISIBLE else View.GONE
+            }
+            // Pin up to three optional actions on wide windows, one on a phone in portrait.
+            val slots = if (dp >= 600) 3 else if (dp >= 320) 1 else 0
+            val visiblePins = pins.take(slots)
+            for ((index, id) in pinIds.withIndex()) show(id, index in visiblePins)
+            val hasQueue = queue.size > 1
+            show(R.id.player_previous, hasQueue && dp >= 420)
+            show(R.id.player_next, hasQueue && dp >= 420)
+            show(R.id.player_queue, hasQueue)
+            show(R.id.player_quality, cloudNode != null && (dp >= 350 || !hasQueue))
+            show(R.id.player_rotate, dp >= 320)
+            show(R.id.player_speed, dp >= 245)
+            for ((id, enabled) in
+                listOf(
+                    R.id.player_previous to (queueIndex > 0),
+                    R.id.player_next to (queueIndex in 0 until queue.lastIndex),
+                )) {
+                findViewById<View>(id).apply {
+                    isEnabled = enabled
+                    alpha = if (enabled) 1f else .35f
+                }
+            }
+        }
+
+    private fun updateActions(view: GesturePlayerView) =
+        with(view) {
+            findViewById<TextView>(R.id.player_title).text =
+                cloudNode?.name ?: intent.getStringExtra("title") ?: "音视频播放"
+            findViewById<TextView>(R.id.player_speed).text = speedLabel(speed)
+            fun toggle(id: Int, on: Boolean) {
+                findViewById<ImageButton>(id).apply {
+                    isSelected = on
+                    setColorFilter(if (on) 0xFFA5BCFF.toInt() else android.graphics.Color.WHITE)
+                }
+            }
+            toggle(R.id.player_background, backgroundPlayback)
+            toggle(R.id.player_audio, audioOnly)
+            findViewById<View>(R.id.player_audio).contentDescription =
+                if (audioOnly) "恢复视频" else "仅音频"
+            view.resizeMode = this@PlayerActivity.resizeMode
+            findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.apply {
+                scaleX = if (inPip) 1f else zoom
+                scaleY = if (inPip) 1f else zoom
+            }
+            subtitleView?.setFractionalTextSize(
+                androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize
+            )
+            adaptToolbar(view)
+        }
+
+    private fun switchTo(index: Int) {
+        val node = queue.getOrNull(index) ?: return
+        val c = controller ?: return
+        if (node.path == cloudNode?.path || exitRequested) return
+        if ((application as CloudApp).session.accountId() != playbackOwner) {
+            exitPlayback()
+            return
+        }
+        val old = historySession
+        if (
+            c.currentMediaItem?.requestMetadata?.extras?.getString("historyId") == old?.id &&
+                c.duration > 0
+        )
+            old?.record(c.currentPosition, c.duration, c.playbackState == Player.STATE_ENDED, true)
+        restoreJob?.cancel()
+        resumeAfterRoute = true
+        c.pause()
+        c.stop()
+        c.clearMediaItems()
+        closePanel()
+        forcedRoutes = null
+        refreshedRoute = -1
+        routeErrors.clear()
+        routeIndex = -1
+        error = ""
+        resolvedSource = null
+        baseItem = null
+        subtitle = null
+        selectSubtitle = false
+        pendingResume = null
+        resumePosition = 0
+        userSought = false
+        playbackStarted = false
+        zoom = 1f
+        cloudNode = node
+        beginHistory()
+        resolveRoute(0)
+    }
+
+    private fun withSubtitle(item: MediaItem): MediaItem =
+        subtitle?.let { item.buildUpon().setSubtitleConfigurations(listOf(it)).build() } ?: item
+
+    private fun subtitleConfig(uri: Uri, label: String, mime: String) =
+        MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mime)
+            .setLabel(label)
+            .setId("user-caption")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+
+    private fun itemKey() = cloudNode?.path ?: intent.getStringExtra("url")
+
+    private fun finishSubtitlePicker() {
+        if (
+            resumeAfterPicker &&
+                subtitleFor == itemKey() &&
+                (visible || backgroundPlayback) &&
+                !exitRequested
+        )
+            controller?.play()
+        resumeAfterPicker = false
+    }
+
+    private fun loadSubtitle(uri: Uri, key: String?) {
+        if (uri.scheme != "content" || key == null || key != itemKey()) {
+            finishSubtitlePicker()
+            return
+        }
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val name =
+                        contentResolver
+                            .query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                            .orEmpty()
+                    val mime =
+                        when (name.substringAfterLast('.').lowercase(java.util.Locale.ROOT)) {
+                            "srt" -> MimeTypes.APPLICATION_SUBRIP
+                            "vtt" -> MimeTypes.TEXT_VTT
+                            "ssa",
+                            "ass" -> MimeTypes.TEXT_SSA
+                            "ttml",
+                            "dfxp" -> MimeTypes.APPLICATION_TTML
+                            else -> error("请选择 SRT、VTT、SSA、ASS 或 TTML 字幕")
+                        }
+                    require(contentResolver.openInputStream(uri)?.use { it.read() != -1 } == true) {
+                        "无法读取字幕文件"
+                    }
+                    subtitleConfig(uri, name, mime)
+                }
+            }
+            if (key != itemKey() || exitRequested) return@launch
+            val config = result.getOrElse {
+                hint = it.message ?: "无法读取字幕文件"
+                finishSubtitlePicker()
+                return@launch
+            }
+            val c = controller ?: return@launch
+            val base =
+                baseItem
+                    ?: run {
+                        finishSubtitlePicker()
+                        return@launch
+                    }
+            if (base.localConfiguration == null || resolving) {
+                hint = "请在线路就绪后重新选择字幕"
+                finishSubtitlePicker()
+                return@launch
+            }
+            subtitle = config
+            selectSubtitle = true
+            val resume = c.playWhenReady || resumeAfterPicker
+            resumeAfterPicker = false
+            c.trackSelectionParameters =
+                c.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            c.setMediaItem(withSubtitle(base), c.currentPosition.coerceAtLeast(0))
+            c.prepare()
+            c.playWhenReady = resume && (visible || backgroundPlayback)
+            closePanel()
+        }
+    }
+
+    private var resumeAfterPicker = false
+
+    private fun pickSubtitle() {
+        subtitleFor = itemKey()
+        resumeAfterPicker = controller?.playWhenReady == true
+        runCatching { document.launch(arrayOf("*/*")) }.onFailure { hint = "当前设备没有文件选择器" }
+    }
+
+    private val pinIds =
+        listOf(
+            R.id.player_tracks,
+            R.id.player_pip,
+            R.id.player_audio,
+            R.id.player_background,
+            R.id.player_auto,
+            R.id.player_info,
+        )
+    private val pinLabels = listOf("音轨与字幕", "画中画", "仅音频", "后台播放", "自动方向", "视频信息")
+    private var pins by mutableStateOf(listOf(0, 1, 2))
+
+    @Composable
+    private fun PanelContent(page: Panel) {
+        val c = controller
+        when (page) {
+            Panel.MENU -> {
+                fun link(label: String, icon: Int, dest: Panel) =
+                    PlayerTile(label, icon) { go(dest) }
+                fun action(label: String, icon: Int, active: Boolean = false, run: () -> Unit) =
+                    PlayerTile(label, icon, active) {
+                        closePanel()
+                        run()
+                    }
+                PlayerTiles(
+                    buildList {
+                        add(link("播放速度", R.drawable.ic_player_speed, Panel.SPEED))
+                        add(link("画面比例", R.drawable.ic_player_scale, Panel.SIZE))
+                        add(link("音轨与字幕", R.drawable.ic_player_tracks, Panel.TRACKS))
+                        if (cloudNode != null)
+                            add(link("画质与线路", R.drawable.ic_player_quality, Panel.ROUTE))
+                        if (queue.size > 1)
+                            add(link("播放列表", R.drawable.ic_player_queue, Panel.QUEUE))
+                        if (cloudNode != null)
+                            add(link("播放标记", R.drawable.ic_player_mark, Panel.MARKS))
+                        add(link("播放方式", R.drawable.ic_player_repeat, Panel.MODE))
+                        add(link("睡眠定时", R.drawable.ic_player_timer, Panel.TIMER))
+                        add(action("画中画", R.drawable.ic_player_pip, run = ::pip))
+                        add(
+                            action(
+                                if (audioOnly) "恢复视频" else "仅音频",
+                                R.drawable.ic_player_audio,
+                                audioOnly,
+                            ) {
+                                applyAudioOnly(!audioOnly)
+                            }
+                        )
+                        add(
+                            action(
+                                "后台播放",
+                                R.drawable.ic_player_background,
+                                backgroundPlayback,
+                                ::toggleBackground,
+                            )
+                        )
+                        add(
+                            action(if (muted) "取消静音" else "静音", R.drawable.ic_player_mute, muted) {
+                                c?.volume = if (muted) 1f else 0f
+                            }
+                        )
+                        add(action("旋转", R.drawable.ic_player_rotate, run = ::rotate))
+                        add(
+                            action(
+                                "自动方向",
+                                R.drawable.ic_player_auto,
+                                !manualOrientation,
+                                ::autoOrient,
+                            )
+                        )
+                        add(action("锁定", R.drawable.ic_player_lock, run = ::lockControls))
+                        if (c?.isCurrentMediaItemSeekable == true) {
+                            add(action("快退 10 秒", R.drawable.ic_player_rewind) { c.seekBack() })
+                            add(action("快进 10 秒", R.drawable.ic_player_forward) { c.seekForward() })
+                        }
+                        add(link("手势设置", R.drawable.ic_player_gesture, Panel.GESTURES))
+                        add(link("快捷按钮", R.drawable.ic_player_more, Panel.PINS))
+                        add(link("视频信息", R.drawable.ic_player_info, Panel.INFO))
+                    }
+                )
+            }
+            Panel.SPEED -> {
+                for (row in
+                    listOf(.25f, .5f, .75f, 1f, 1.2f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
+                        .chunked(3)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (value in row) FilterChip(
+                            abs(speed - value) < .01,
+                            {
+                                c?.setPlaybackSpeed(value)
+                                closePanel()
+                            },
+                            { Text(speedLabel(value)) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                CloudMenuNote("长按画面临时加速，松手恢复原速")
+            }
+            Panel.ROUTE -> {
+                CloudMenuChoice("自动", forcedRoutes == null, "优先原画，失败时尝试流畅转码") { selectRoutes(null) }
+                val originals = defaultRoutes.filter { !it.transcode }
+                if (originals.isNotEmpty())
+                    CloudMenuChoice("仅原画", forcedRoutes == originals, "依次尝试原文件接口") {
+                        selectRoutes(originals)
+                    }
+                defaultRoutes.forEach { r ->
+                    CloudMenuChoice(r.label, forcedRoutes == listOf(r)) { selectRoutes(listOf(r)) }
+                }
+            }
+            Panel.TRACKS -> {
+                CloudMenuLink("音轨") { go(Panel.AUDIO) }
+                CloudMenuLink("字幕") { go(Panel.SUBTITLE) }
+            }
+            Panel.AUDIO,
+            Panel.SUBTITLE -> {
+                TrackChoices(
+                    tracks,
+                    selection,
+                    canSelectTracks,
+                    if (page == Panel.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
+                    ::selectTrack,
+                )
+                if (page == Panel.SUBTITLE) {
+                    HorizontalDivider()
+                    CloudMenuLink("打开外挂字幕", subtitle?.label ?: "SRT、VTT、SSA、ASS、TTML") {
+                        pickSubtitle()
+                    }
+                    CloudMenuNote("字幕字号")
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("小" to .8f, "标准" to 1f, "大" to 1.35f).forEach { (label, size) ->
+                            FilterChip(
+                                subtitleSize == size,
+                                {
+                                    subtitleSize = size
+                                    options.edit().putFloat("subtitleSize", size).apply()
+                                },
+                                { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+            Panel.SIZE -> {
+                for ((label, mode) in listOf("适应屏幕" to 0, "裁剪铺满" to 4, "拉伸填满" to 3)) {
+                    CloudMenuChoice(label, resizeMode == mode && zoom == 1f) {
+                        resizeMode = mode
+                        zoom = 1f
+                        options.edit().putInt("resizeMode", mode).apply()
+                        closePanel()
+                    }
+                }
+                CloudMenuNote("双指捏合可自由缩放；选择比例可重置缩放")
+            }
+            Panel.MODE -> {
+                fun change(loop: Boolean, next: Boolean) {
+                    c?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                    sequence = next
+                    options.edit().putBoolean("sequence", next).apply()
+                    closePanel()
+                }
+                CloudMenuChoice("播完停止", !repeating && (!sequence || queue.size < 2)) {
+                    change(false, false)
+                }
+                CloudMenuChoice("单集循环", repeating) { change(true, false) }
+                CloudMenuChoice(
+                    "顺序连播",
+                    !repeating && sequence && queue.size > 1,
+                    "按列表顺序播放，到最后一集停止",
+                    enabled = queue.size > 1,
+                ) {
+                    change(false, true)
+                }
+            }
+            Panel.TIMER -> {
+                var left by remember { mutableLongStateOf(PlaybackService.sleepRemainingMs()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        left = PlaybackService.sleepRemainingMs()
+                        delay(1000)
+                    }
+                }
+                CloudMenuNote(if (left > 0) "将在 ${playbackClock(left + 999)} 后暂停" else "定时结束后暂停播放")
+                if (left > 0)
+                    CloudMenuLink("取消定时") {
+                        PlaybackService.setSleepTimer(0)
+                        closePanel()
+                    }
+                for (n in listOf(5, 15, 30, 45, 60, 90)) CloudMenuLink("${n} 分钟") {
+                    PlaybackService.setSleepTimer(n * 60_000L)
+                    closePanel()
+                }
+            }
+            Panel.QUEUE -> {
+                // Only compose nearby entries even when a paged cloud folder contains thousands of
+                // videos.
+                val current = queueIndex
+                var start by
+                    remember(current) { mutableIntStateOf(current.coerceAtLeast(0) / 30 * 30) }
+                if (start > 0) CloudMenuLink("前 30 项") { start -= 30 }
+                queue.drop(start).take(30).forEachIndexed { n, item ->
+                    CloudMenuChoice(
+                        item.name,
+                        start + n == current,
+                        if (start + n == current) "正在播放" else "",
+                    ) {
+                        if (current == start + n) closePanel() else switchTo(start + n)
+                    }
+                }
+                if (start + 30 < queue.size) CloudMenuLink("后 30 项") { start += 30 }
+            }
+            Panel.GESTURES -> {
+                CloudMenuNote("双击画面")
+                listOf("全屏暂停或继续" to false, "两侧跳转 10 秒，中间暂停" to true).forEach { (label, zones) ->
+                    CloudMenuChoice(label, zonedTap == zones) {
+                        zonedTap = zones
+                        options.edit().putBoolean("zonedTap", zones).apply()
+                    }
+                }
+                CloudMenuNote("左右滑动跳转进度；左侧上下滑动调亮度，右侧调音量。长按临时倍速，双指捏合缩放画面。")
+            }
+            Panel.PINS -> {
+                CloudMenuNote("按选择顺序排列。窄屏显示第一个，宽屏最多显示三个。")
+                pinLabels.forEachIndexed { i, label ->
+                    CloudMenuChoice(
+                        label,
+                        i in pins,
+                        if (i in pins) "第 ${pins.indexOf(i) + 1} 位" else "",
+                        enabled = i in pins || pins.size < 3,
+                    ) {
+                        pins = if (i in pins) pins - i else pins + i
+                        options.edit().putString("pins", pins.joinToString(",")).apply()
+                    }
+                }
+            }
+            Panel.MARKS -> PlaybackMarks(playbackOwner, cloudNode, c, ::closePanel)
+            Panel.INFO -> VideoInfo()
+        }
+    }
+
+    private fun speedLabel(value: Float) = "${value.toString().removeSuffix(".0")}×"
+
+    @Composable
+    private fun VideoInfo() {
+        val diagnostics by VideoDiagnostics.state.collectAsState()
+        val c = controller
+        val v = c?.videoSize
+        val tracks =
+            c?.currentTracks
+                ?.groups
+                ?.flatMap { g ->
+                    (0 until g.length).filter { g.isTrackSelected(it) }.map { g.getTrackFormat(it) }
+                }
+                .orEmpty()
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if ((application as CloudApp).is115) {
+                Text(
+                    VideoDiagnostics.describe(
+                        this@PlayerActivity,
+                        HdrMode.parse(
+                            getSharedPreferences("settings", 0).getString("hdrMode", null)
+                        ),
+                        diagnostics,
+                    )
+                )
+                HorizontalDivider()
+            }
+            Text(
+                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
+            )
+        }
+    }
+
     private fun selectRoutes(selected: List<PlaybackRoute>?) {
-        routeMenu = false
+        closePanel()
         resumePosition = controller?.currentPosition?.coerceAtLeast(0) ?: 0
+        if (!resolving) resumeAfterRoute = controller?.playWhenReady ?: true
         controller?.pause()
         forcedRoutes = selected
         routeErrors.clear()
@@ -871,8 +1378,7 @@ class PlayerActivity : ComponentActivity() {
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
         c.trackSelectionParameters = builder.build()
         selection = c.trackSelectionParameters
-        trackMenu = false
-        hint = if (type == C.TRACK_TYPE_AUDIO) "音轨设置已更新" else if (disabled) "字幕已关闭" else "字幕设置已更新"
+        closePanel()
     }
 
     private fun playPrepared(c: MediaController, data: JSONObject) {
@@ -901,7 +1407,8 @@ class PlayerActivity : ComponentActivity() {
                 .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
                 .setMediaMetadata(mediaMetadata(cloudNode!!))
                 .build()
-        c.setMediaItem(item, resumePosition)
+        baseItem = item
+        c.setMediaItem(withSubtitle(item), resumePosition)
         c.prepare()
         c.playWhenReady = visible || backgroundPlayback
     }
@@ -981,11 +1488,11 @@ class PlayerActivity : ComponentActivity() {
                         .setMediaMetadata(mediaMetadata(node))
                         .build()
                 controller?.let { c ->
-                    c.setMediaItem(item, resumePosition)
+                    baseItem = item
+                    c.setMediaItem(withSubtitle(item), resumePosition)
                     c.prepare()
-                    c.playWhenReady = visible || backgroundPlayback
+                    c.playWhenReady = resumeAfterRoute && (visible || backgroundPlayback)
                 }
-                hint = "已切换到${routes[routeIndex].label}"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1060,6 +1567,7 @@ class PlayerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        if (inPip) closePanel()
     }
 
     override fun onStop() {
@@ -1069,6 +1577,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("currentNode", cloudNode?.json()?.toString())
+        outState.putBoolean("resumeAfterPicker", resumeAfterPicker)
+        outState.putString("subtitleFor", subtitleFor)
+        subtitle?.let {
+            outState.putString("subtitleUri", it.uri.toString())
+            outState.putString("subtitleName", it.label)
+            outState.putString("subtitleMime", it.mimeType)
+        }
         outState.putBoolean("background", background)
         outState.putBoolean("audio", audioOnly)
         outState.putBoolean("manualOrientation", manualOrientation)
@@ -1099,37 +1615,77 @@ class PlayerActivity : ComponentActivity() {
         private var initialBrightness = .5f
         private val handler = android.os.Handler(mainLooper)
         private val holdDelayMs = 350L
-        private fun acceptsTaps() = visible && !locked && !inPip && view.isAttachedToWindow
+
+        private fun acceptsTaps() = visible && !inPip && panels.isEmpty() && view.isAttachedToWindow
 
         private val taps =
-            GestureDetector(this@PlayerActivity, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent) = true
+            GestureDetector(
+                    this@PlayerActivity,
+                    object : GestureDetector.SimpleOnGestureListener() {
+                        override fun onDown(e: MotionEvent) = true
 
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    // PlayerView toggles its controls and sends the accessibility click event.
-                    return acceptsTaps() && view.performClick()
-                }
+                        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                            if (!acceptsTaps()) return false
+                            val side = if (e.x < view.width / 2f) TapSide.LEFT else TapSide.RIGHT
+                            if (locked) {
+                                unlockSide = if (unlockSide == side) null else side
+                                return true
+                            }
+                            if (playerView?.isControllerFullyVisible == false) placeLockButton(side)
+                            return view.performClick()
+                        }
 
-                override fun onDoubleTapEvent(e: MotionEvent): Boolean {
-                    if (e.actionMasked != MotionEvent.ACTION_UP || !acceptsTaps()) return false
-                    val player = controller ?: return false
-                    val resume = Util.shouldShowPlayButton(player)
-                    if (!Util.handlePlayPauseButtonAction(player)) return false
-                    hint = if (resume) "继续播放" else "已暂停"
-                    return true
-                }
-            }).apply { setIsLongpressEnabled(false) }
+                        override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+                            if (locked || e.actionMasked != MotionEvent.ACTION_UP || !acceptsTaps())
+                                return false
+                            val player = controller ?: return false
+                            if (zonedTap && (e.x < view.width * .33f || e.x > view.width * .67f)) {
+                                if (!player.isCurrentMediaItemSeekable) {
+                                    hint = "当前视频不支持跳转"
+                                    return true
+                                }
+                                if (e.x < view.width / 2) {
+                                    player.seekBack()
+                                    hint = "快退 10 秒"
+                                } else {
+                                    player.seekForward()
+                                    hint = "快进 10 秒"
+                                }
+                                return true
+                            }
+                            return Util.handlePlayPauseButtonAction(player)
+                        }
+                    },
+                )
+                .apply { setIsLongpressEnabled(false) }
 
         private fun cancelTaps(event: MotionEvent? = null) {
             val time = SystemClock.uptimeMillis()
-            val cancel = if (event == null)
-                MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-            else MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            val cancel =
+                if (event == null)
+                    MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+                else MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
             taps.onTouchEvent(cancel)
             cancel.recycle()
         }
 
+        private var multiple = false
+        private val scale =
+            ScaleGestureDetector(
+                    this@PlayerActivity,
+                    object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        override fun onScale(detector: ScaleGestureDetector): Boolean {
+                            zoom = (zoom * detector.scaleFactor).coerceIn(.5f, 3f)
+                            hint = "缩放 ${(zoom * 100).roundToInt()}%"
+                            return true
+                        }
+                    },
+                )
+                .apply { isQuickScaleEnabled = false }
+
         fun release() {
+            if (boosting) controller?.setPlaybackSpeed(prior)
+            boosting = false
             handler.removeCallbacks(boost)
             cancelTaps()
         }
@@ -1140,12 +1696,32 @@ class PlayerActivity : ComponentActivity() {
                 boosting = true
                 playerView?.hideController()
                 controller?.setPlaybackSpeed(2f)
-                hint = "2.0× · 左右滑动调整"
+                hint = "2.0×"
             }
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
-            if (locked || inPip) return true
+            if (inPip || panels.isNotEmpty()) return true
+            if (locked) {
+                // Only confirmed taps may reveal the unlock action. Discard holds and pinches.
+                if (
+                    e.pointerCount > 1 ||
+                        e.actionMasked == MotionEvent.ACTION_UP &&
+                            e.eventTime - e.downTime >= holdDelayMs
+                )
+                    cancelTaps(e)
+                else taps.onTouchEvent(e)
+                return true
+            }
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) multiple = false
+            if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                multiple = true
+                release()
+                seekTarget = null
+                playerView?.hideController()
+            }
+            scale.onTouchEvent(e)
+            if (multiple) return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     taps.onTouchEvent(e)
@@ -1202,7 +1778,7 @@ class PlayerActivity : ComponentActivity() {
                             val vol =
                                 (initialVolume + dy / v.height * max).roundToInt().coerceIn(0, max)
                             audio.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
-                            hint = "音量 ${vol*100/max}%"
+                            hint = "音量 ${vol*100/max.coerceAtLeast(1)}%"
                         }
                     }
                 }
@@ -1217,9 +1793,14 @@ class PlayerActivity : ComponentActivity() {
                             seekTarget?.let { controller?.seekTo(it) }
                         hint = ""
                     }
-                    if (!moving && !boosting && e.actionMasked == MotionEvent.ACTION_UP &&
-                        e.eventTime - e.downTime < holdDelayMs
-                    ) taps.onTouchEvent(e) else cancelTaps(e)
+                    if (
+                        !moving &&
+                            !boosting &&
+                            e.actionMasked == MotionEvent.ACTION_UP &&
+                            e.eventTime - e.downTime < holdDelayMs
+                    )
+                        taps.onTouchEvent(e)
+                    else cancelTaps(e)
                     boosting = false
                 }
                 else -> taps.onTouchEvent(e)

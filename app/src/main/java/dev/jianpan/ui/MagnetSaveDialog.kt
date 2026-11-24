@@ -64,7 +64,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                                 "账号已变化，请重新保存"
                             }
                             enqueuing = true
-                            CloudSubmissionWorker.enqueue(
+                            val task = CloudSubmissionWorker.enqueue(
                                 model.app,
                                 CloudSubmission(
                                     profile = profile,
@@ -77,7 +77,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                                     filterSnapshot = filter.takeIf { it.enabled },
                                 ),
                             )
-                            model.message = "已加入后台提交队列，可在设置 → 云下载 → 提交记录查看结果"
+                            model.message = task.enqueueConfirmation
                             close()
                         } catch (e: CancellationException) {
                             throw e

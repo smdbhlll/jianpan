@@ -130,10 +130,7 @@ internal fun SettingsScreen(
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            CloudFilterSettings(model) {
-                                filterExpanded = false
-                                model.message = "过滤设置已保存"
-                            }
+                            CloudFilterSettings(model) { filterExpanded = false }
                         }
                     }
                 }
@@ -242,10 +239,7 @@ internal fun SettingsScreen(
                 SettingAction(
                     "搜索历史",
                     "清空 ${model.history.size} 条历史记录",
-                    {
-                        model.removeHistory(model.history.toSet())
-                        model.message = "搜索历史已清空"
-                    },
+                    { model.removeHistory(model.history.toSet()) },
                 )
             }
         }
@@ -267,7 +261,6 @@ internal fun SettingsScreen(
         ) { path ->
             model.app.cloudDownloadDefaults.set(owner, path, model.api.displayPath(path))
             cloudFolder = false
-            model.message = "默认云下载目录已保存"
         }
     }
     if (logout)

@@ -378,6 +378,7 @@ class PlaybackTest {
         device.wait(Until.hasObject(By.desc("锁定")), 5000)
         device.executeShellCommand("screencap -p /data/local/tmp/player-landscape.png")
         (device.wait(Until.findObject(By.desc("锁定")), 5000) ?: error("未显示控件：锁定")).click()
+        device.click(device.displayWidth / 4, device.displayHeight / 2)
         (device.wait(Until.findObject(By.desc("解锁")), 5000) ?: error("未显示解锁")).click()
         scenario.onActivity {
             it.findViewById<androidx.media3.ui.PlayerView>(R.id.cloud_player).apply {
