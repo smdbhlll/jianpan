@@ -1,6 +1,12 @@
 package dev.jianpan.core
 
-fun sortedNodes(files: List<Node>, sort: Int, descending: Boolean, filter: Int = 0): List<Node> {
+fun sortedNodes(
+    files: List<Node>,
+    sort: Int,
+    descending: Boolean,
+    filter: Int = 0,
+    foldersFirst: Boolean = true,
+): List<Node> {
     val shown =
         if (filter == 0) files
         else
@@ -19,5 +25,7 @@ fun sortedNodes(files: List<Node>, sort: Int, descending: Boolean, filter: Int =
             else -> Comparator<Node> { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
         }
     val ordered = if (descending) comparator.reversed() else comparator
-    return shown.sortedWith(compareByDescending<Node> { it.directory }.then(ordered))
+    return shown.sortedWith(
+        if (foldersFirst) compareByDescending<Node> { it.directory }.then(ordered) else ordered
+    )
 }

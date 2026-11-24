@@ -21,6 +21,12 @@ data class ResolvedFolderSort(
  * inheritance.
  */
 class FolderSortPreferences(private val prefs: SharedPreferences) {
+    var foldersFirst: Boolean
+        get() = prefs.getBoolean("foldersFirst", true)
+        set(value) {
+            prefs.edit().putBoolean("foldersFirst", value).apply()
+        }
+
     fun defaultOrder(): FileSortOrder {
         val mode = prefs.getInt("sort", 0).takeIf { it in 0..2 } ?: 0
         return FileSortOrder(mode, prefs.getBoolean("sortDescending", mode != 0))

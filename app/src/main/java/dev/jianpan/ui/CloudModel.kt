@@ -89,6 +89,9 @@ constructor(
         get() = FolderSortPreferences(prefs)
 
     private var defaultOrder by mutableStateOf(sortPreferences.defaultOrder())
+    var foldersFirst by mutableStateOf(sortPreferences.foldersFirst)
+        private set
+
     private var resolvedSort by
         mutableStateOf(sortPreferences.resolve(app.session.accountId(), path))
     private val activeOrder
@@ -159,7 +162,7 @@ constructor(
         get() = listKey(searching)
 
     private fun listKey(searchMode: Boolean) =
-        "${app.session.accountId()}:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter"
+        "${app.session.accountId()}:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter:$foldersFirst"
 
     fun listState(searchMode: Boolean = searching): LazyListState =
         listStates
@@ -593,10 +596,10 @@ constructor(
     }
 
     private val displayedFiles by derivedStateOf {
-        sortedNodes(files, sort, sortDescending, filter)
+        sortedNodes(files, sort, sortDescending, filter, foldersFirst)
     }
     private val displayedSearch by derivedStateOf {
-        sortedNodes(searchResults, sort, sortDescending, filter)
+        sortedNodes(searchResults, sort, sortDescending, filter, foldersFirst)
     }
 
     fun sortedFiles(searchMode: Boolean = searching) =
@@ -614,8 +617,14 @@ constructor(
     }
 
     private fun restoreSort() {
+        foldersFirst = sortPreferences.foldersFirst
         defaultOrder = sortPreferences.defaultOrder()
         resolvedSort = sortPreferences.resolve(app.session.accountId(), path)
+    }
+
+    fun updateFoldersFirst(enabled: Boolean) {
+        sortPreferences.foldersFirst = enabled
+        foldersFirst = enabled
     }
 
     fun setOnlyCurrentFolderSort(enabled: Boolean) {

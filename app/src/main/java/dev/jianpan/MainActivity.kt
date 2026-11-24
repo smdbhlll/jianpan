@@ -389,61 +389,22 @@ private fun CloudScreenContent(
                                                 when (morePage) {
                                                     "sort" -> {
                                                         CloudMenuBack("排序方式") { morePage = null }
-                                                        Row(
-                                                            Modifier.fillMaxWidth()
-                                                                .toggleable(
-                                                                    value =
-                                                                        model.onlyCurrentFolderSort,
-                                                                    role = Role.Switch,
-                                                                    onValueChange =
-                                                                        model::
-                                                                            setOnlyCurrentFolderSort,
-                                                                )
-                                                                .padding(
-                                                                    horizontal = 16.dp,
-                                                                    vertical = 4.dp,
-                                                                ),
-                                                            verticalAlignment =
-                                                                Alignment.CenterVertically,
-                                                            horizontalArrangement =
-                                                                Arrangement.spacedBy(8.dp),
-                                                        ) {
-                                                            Text("仅当前文件夹", Modifier.weight(1f))
-                                                            Switch(
-                                                                model.onlyCurrentFolderSort,
-                                                                onCheckedChange = null,
-                                                            )
-                                                        }
+                                                        SortSwitch(
+                                                            "文件夹靠前",
+                                                            model.foldersFirst,
+                                                            model::updateFoldersFirst,
+                                                        )
+                                                        SortSwitch(
+                                                            "仅当前文件夹",
+                                                            model.onlyCurrentFolderSort,
+                                                            model::setOnlyCurrentFolderSort,
+                                                        )
                                                         if (model.onlyCurrentFolderSort) {
-                                                            Row(
-                                                                Modifier.fillMaxWidth()
-                                                                    .toggleable(
-                                                                        value =
-                                                                            model
-                                                                                .sortIncludesChildren,
-                                                                        role = Role.Switch,
-                                                                        onValueChange =
-                                                                            model::
-                                                                                setSortIncludesChildren,
-                                                                    )
-                                                                    .padding(
-                                                                        horizontal = 16.dp,
-                                                                        vertical = 4.dp,
-                                                                    ),
-                                                                verticalAlignment =
-                                                                    Alignment.CenterVertically,
-                                                                horizontalArrangement =
-                                                                    Arrangement.spacedBy(8.dp),
-                                                            ) {
-                                                                Text(
-                                                                    "同时应用于子文件夹",
-                                                                    Modifier.weight(1f),
-                                                                )
-                                                                Switch(
-                                                                    model.sortIncludesChildren,
-                                                                    onCheckedChange = null,
-                                                                )
-                                                            }
+                                                            SortSwitch(
+                                                                "同时应用于子文件夹",
+                                                                model.sortIncludesChildren,
+                                                                model::setSortIncludesChildren,
+                                                            )
                                                         }
                                                         CloudMenuNote(model.sortSourceDescription)
                                                         HorizontalDivider(
@@ -786,6 +747,20 @@ private fun CloudScreenContent(
                     )
             }
         }
+    }
+}
+
+@Composable
+private fun SortSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
     }
 }
 

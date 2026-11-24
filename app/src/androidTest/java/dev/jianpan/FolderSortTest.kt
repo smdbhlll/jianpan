@@ -240,13 +240,108 @@ class FolderSortTest {
         }
     }
 
-    private fun await(text: String) =
-        device.wait(Until.findObject(By.text(text)), 10000) ?: error("未显示：$text")
+    private fun await(text: String): UiObject2 {
+        val until = System.currentTimeMillis() + 10000
+        while (System.currentTimeMillis() < until) {
+            // API 36 can retain old menu text in its accessibility cache after a sort change.
+            if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+            device.findObject(By.text(text))?.let {
+                return it
+            }
+            Thread.sleep(100)
+        }
+        val dir = File(app.getExternalFilesDir(null), "folder-sort").apply { mkdirs() }
+        device.dumpWindowHierarchy(File(dir, "failure.xml"))
+        device.takeScreenshot(File(dir, "failure.png"))
+        error("未显示：$text")
+    }
 
     private fun menu() {
         device.wait(Until.findObject(By.desc("更多操作")), 5000)!!.click()
         device.wait(Until.findObject(By.textStartsWith("排序方式 ")), 5000)!!.click()
         await("仅当前文件夹")
+    }
+
+    @Test
+    fun folderPriorityIsAccountWideIndependentOfLocalRulesAndPersistsWithMenuToggle() {
+        Configurator.getInstance().waitForIdleTimeout = 200
+        val original = app.profile.id
+        for (provider in CloudProvider.entries) {
+            lateinit var profile: AccountProfile
+            ins.runOnMainSync {
+                profile = app.profiles.add(provider)
+                app.activateProfile(profile.id)
+                app.session.bindAccount("folder-priority-owner")
+                bindFixture()
+            }
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    lateinit var model: CloudModel
+                    scenario.onActivity {
+                        model = ViewModelProvider(it)[CloudModel::class.java]
+                        model.account = Account("文件夹优先验证", "", 0, 0, 100)
+                    }
+                    browse(model, "/parent")
+                    val mixed = fixtureFiles + Node(4, "/parent/B", "B", true, 20, 25)
+                    ins.runOnMainSync {
+                        model.files = mixed
+                        assertTrue(model.foldersFirst)
+                        assertEquals("B", model.sortedFiles().first().name)
+                    }
+                    menu()
+                    await("仅当前文件夹").click()
+                    await("同时应用于子文件夹").click()
+                    await("文件夹靠前").click()
+                    eventually("文件夹优先开关未关闭") { !model.foldersFirst }
+                    ins.runOnMainSync {
+                        assertTrue(model.onlyCurrentFolderSort)
+                        assertTrue(model.sortIncludesChildren)
+                        assertEquals(
+                            listOf("A.txt", "B", "M.txt", "Z.txt"),
+                            model.sortedFiles().map { it.name },
+                        )
+                    }
+                    val out =
+                        File(app.getExternalFilesDir(null), "folder-priority").apply { mkdirs() }
+                    device.takeScreenshot(File(out, "${provider.id}-disabled.png"))
+                    device.dumpWindowHierarchy(File(out, "${provider.id}-disabled.xml"))
+                    await("仅当前文件夹").click()
+                    eventually("关闭目录独立排序不应重设文件夹优先") {
+                        !model.onlyCurrentFolderSort && !model.foldersFirst
+                    }
+                    device.pressBack()
+                    browse(model, "/elsewhere")
+                    ins.runOnMainSync {
+                        assertFalse(model.foldersFirst)
+                        model.beginSearch()
+                        model.searchResults = mixed
+                        assertEquals(
+                            listOf("A.txt", "B", "M.txt", "Z.txt"),
+                            model.sortedFiles().map { it.name },
+                        )
+                        model.closeSearch()
+                    }
+                    scenario.recreate()
+                    scenario.onActivity {
+                        model = ViewModelProvider(it)[CloudModel::class.java]
+                        assertFalse(model.foldersFirst)
+                    }
+                    val recreated = model()
+                    assertFalse(recreated.foldersFirst)
+                    menu()
+                    await("文件夹靠前").click()
+                    eventually("文件夹优先开关未开启") { model.foldersFirst }
+                    assertFalse(model.onlyCurrentFolderSort)
+                    device.pressBack()
+                    ins.runOnMainSync {
+                        model.files = mixed
+                        assertEquals("B", model.sortedFiles().first().name)
+                    }
+                }
+            } finally {
+                remove(profile, original)
+            }
+        }
     }
 
     @Test
@@ -347,6 +442,7 @@ class FolderSortTest {
             ins.runOnMainSync {
                 model.setOnlyCurrentFolderSort(true)
                 model.changeSort(0)
+                model.updateFoldersFirst(false)
             }
             // Wait for the actual preference file, not another read of the in-memory cache.
             val saved =
@@ -377,6 +473,7 @@ class FolderSortTest {
                 bindFixture()
             }
             val model = model()
+            assertFalse(model.foldersFirst)
             browse(model, "/")
             order(model, 0, true, true)
             browse(model, "/10")
