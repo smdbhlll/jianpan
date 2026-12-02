@@ -1,14 +1,17 @@
 package dev.jianpan
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -24,6 +27,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import kotlin.math.abs
@@ -45,18 +49,27 @@ internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
     val indicator = liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
     NavigationSurface {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = CloudColors.cardBorder.copy(alpha = 0.85f),
+            )
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(
                     Modifier.widthIn(max = CloudSpacing.contentWidth)
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(56.dp)
+                        .padding(horizontal = CloudSpacing.sm)
                         .then(indicator)
                         .testTag("compactBottomBar")
                 ) {
                     destinations.forEachIndexed { index, destination ->
                         val selected = page == destination.page
-                        val color = if (selected) CloudBlue else CloudMuted
+                        val color by
+                            animateColorAsState(
+                                if (selected) CloudBlue else CloudMuted,
+                                tween(180),
+                                label = "NavTint",
+                            )
                         Column(
                             Modifier.weight(1f).fillMaxHeight().selectable(
                                 selected,
@@ -68,8 +81,8 @@ internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Box(
-                                Modifier.width(52.dp)
-                                    .height(27.dp)
+                                Modifier.width(56.dp)
+                                    .height(28.dp)
                                     .onGloballyPositioned { icon ->
                                         val row = icon.parentLayoutCoordinates?.parentLayoutCoordinates
                                             ?: return@onGloballyPositioned
@@ -79,14 +92,17 @@ internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CloudIcon(destination.icon, color, 20.dp)
+                                CloudIcon(destination.icon, color, 20.dp, filled = selected)
                             }
+                            Spacer(Modifier.height(1.dp))
                             Text(
                                 destination.label,
                                 color = color,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight =
                                     if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -105,7 +121,7 @@ private fun NavigationSurface(content: @Composable () -> Unit) {
         )
     }
     CompositionLocalProvider(LocalRippleConfiguration provides ripple) {
-        Surface(color = MaterialTheme.colorScheme.surface, content = content)
+        Surface(color = CloudColors.navSurface, content = content)
     }
 }
 
@@ -113,7 +129,7 @@ private fun NavigationSurface(content: @Composable () -> Unit) {
 private fun liquidNavigationIndicator(selectedSlot: Int, pillBounds: Map<Int, Rect>): Modifier {
     if (selectedSlot < 0) return Modifier
     val color = MaterialTheme.colorScheme.primaryContainer
-    val shape = MaterialTheme.shapes.medium
+    val shape = RoundedCornerShape(14.dp)
     val target = selectedSlot.toFloat()
     val leading = animateFloatAsState(target, tween(NavigationDuration, easing = NavigationLeadingEdge), label = "Pill lead")
     val trailing = animateFloatAsState(target, tween(NavigationDuration), label = "Pill tail")

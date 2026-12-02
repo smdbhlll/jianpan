@@ -1,14 +1,23 @@
 package dev.jianpan.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,20 +42,60 @@ internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
     val all by model.transfers.collectAsState()
     val shown = all.filter { transferCategory(it) == tab }.asReversed()
     Column(Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = tab, containerColor = CloudBg) {
-            listOf("进行中", "已完成", "错误").forEachIndexed { i, label ->
-                Tab(
-                    selected = tab == i,
-                    onClick = { tab = i },
-                    text = { Text("$label (${all.count { transferCategory(it) == i }})") },
-                )
+        Surface(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+            shape = RoundedCornerShape(16.dp),
+            color = CloudColors.cardSurface,
+            border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("进行中", "已完成", "错误").forEachIndexed { index, label ->
+                    val count = all.count { transferCategory(it) == index }
+                    val selected = tab == index
+                    val bg by
+                        animateColorAsState(
+                            if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else Color.Transparent,
+                            tween(180),
+                            label = "TransferTabBg",
+                        )
+                    val fg by
+                        animateColorAsState(
+                            if (selected) MaterialTheme.colorScheme.onPrimaryContainer else CloudMuted,
+                            tween(180),
+                            label = "TransferTabFg",
+                        )
+                    Box(
+                        Modifier.weight(1f)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bg)
+                            .selectable(selected = selected, role = Role.Tab) { tab = index }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "$label ($count)",
+                            color = fg,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
         Text(
             "上传与下载共用队列 · 支持暂停和继续",
             style = MaterialTheme.typography.bodySmall,
             color = CloudMuted,
-            modifier = Modifier.padding(CloudSpacing.lg),
+            modifier = Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
         )
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -59,8 +108,13 @@ internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding =
-                    PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+                    PaddingValues(
+                        start = CloudSpacing.lg,
+                        end = CloudSpacing.lg,
+                        top = CloudSpacing.xs,
+                        bottom = CloudSpacing.lg,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 items(shown, key = { it.id }) { task ->
                     TransferCard(
@@ -112,40 +166,48 @@ private fun TransferCard(
     export: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val palette = CloudColors
     val active = task.status == RUNNING || task.status == QUEUED
     val progress = if (task.total > 0) (task.done.toFloat() / task.total).coerceIn(0f, 1f) else null
-    val statusColor =
+    val (statusColor, statusBg) =
         when (task.status) {
-            ERROR -> scheme.error
-            DONE -> scheme.secondary
-            RUNNING -> scheme.primary
-            else -> scheme.onSurfaceVariant
+            ERROR -> palette.danger to palette.dangerContainer
+            DONE -> palette.success to palette.successContainer
+            RUNNING -> scheme.primary to scheme.primaryContainer
+            PAUSED -> palette.warning to palette.warningContainer
+            else -> scheme.onSurfaceVariant to scheme.surfaceContainerHigh
         }
-    Surface(
+    CloudCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = scheme.surface,
+        shape = RoundedCornerShape(18.dp),
     ) {
         Column(
-            Modifier.padding(CloudSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+            Modifier.padding(horizontal = CloudSpacing.md, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = scheme.primaryContainer, shape = MaterialTheme.shapes.small) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        CloudIcon(if (task.upload) "upload" else "download", CloudBlue, 20.dp)
-                    }
-                }
+                CloudIconBadge(
+                    icon = if (task.upload) "upload" else "download",
+                    tint = if (task.upload) palette.audio else CloudBlue,
+                    containerColor = if (task.upload) palette.audioContainer else scheme.primaryContainer,
+                    boxSize = 40.dp,
+                    iconSize = 19.dp,
+                    shape = RoundedCornerShape(12.dp),
+                )
                 Column(Modifier.weight(1f).padding(horizontal = CloudSpacing.md)) {
                     Text(
                         task.node.name,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (task.upload) "上传" else "下载",
+                        if (task.upload) "上传"
+                        else if (task.status == RUNNING)
+                            recentWriteSpeed(task)?.let { "下载 · ${bytes(it)}/s" } ?: "下载"
+                        else "下载",
                         style = MaterialTheme.typography.bodySmall,
                         color = CloudMuted,
                     )
@@ -154,7 +216,7 @@ private fun TransferCard(
                     onClick = remove,
                     modifier = Modifier.semantics { contentDescription = "移除 ${task.node.name}" },
                 ) {
-                    CloudIcon("close", CloudMuted, 18.dp)
+                    CloudIcon("close", CloudMuted, 17.dp)
                 }
             }
             Row(
@@ -162,37 +224,26 @@ private fun TransferCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                Surface(
-                    color = statusColor.copy(alpha = .1f),
-                    shape = MaterialTheme.shapes.extraSmall,
-                ) {
-                    Text(
-                        task.status,
-                        color = statusColor,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier =
-                            Modifier.padding(
-                                horizontal = CloudSpacing.sm,
-                                vertical = CloudSpacing.xs,
-                            ),
-                    )
-                }
+                CloudPillTag(task.status, statusColor, statusBg)
                 Text(
                     if (task.total > 0) "${bytes(task.done)} / ${bytes(task.total)}"
                     else "${bytes(task.done)} · 大小未知",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (progress != null && task.status != DONE)
                     Text(
                         "${(progress * 100).toInt()}%",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CloudMuted,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor,
                     )
             }
             if (active || task.status == PAUSED) {
-                val track = Modifier.fillMaxWidth().height(4.dp).clip(MaterialTheme.shapes.small)
+                val track = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
                 if (progress != null) {
                     LinearProgressIndicator(
                         progress = { progress },
@@ -203,14 +254,25 @@ private fun TransferCard(
                         drawStopIndicator = {},
                     )
                 } else if (active) {
-                    LinearProgressIndicator(
+                    CloudAuroraTrack(
                         modifier = track,
                         trackColor = scheme.surfaceContainerHigh,
                     )
                 }
             }
             if (task.status == ERROR && task.error.isNotBlank())
-                Text(task.error, color = CloudRed, style = MaterialTheme.typography.bodyMedium)
+                Surface(
+                    color = palette.dangerContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        task.error,
+                        color = palette.danger,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
             if (task.status == DONE && task.upload) {
                 Text(
                     "已保存到 $savedPath",
@@ -218,7 +280,10 @@ private fun TransferCard(
                     color = CloudMuted,
                 )
             } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs, Alignment.End),
+                ) {
                     if (active) TextButton(onClick = { action("pause") }) { Text("暂停") }
                     if (task.status == PAUSED || task.status == ERROR)
                         TextButton(onClick = { action("resume") }) {
@@ -232,4 +297,26 @@ private fun TransferCard(
             }
         }
     }
+}
+
+/** Display committed bytes; stop the sampler when this row leaves the screen. */
+@Composable
+private fun recentWriteSpeed(task: Transfer): Long? {
+    val done by rememberUpdatedState(task.done)
+    val speed by
+        produceState<Long?>(null, task.worker) {
+            value = null
+            val samples = ArrayDeque<Pair<Long, Long>>()
+            while (true) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val count = done
+                if (samples.lastOrNull()?.let { it.second > count } == true) samples.clear()
+                while (samples.size >= 6) samples.removeFirst()
+                samples.addLast(now to count)
+                val (time, bytes) = samples.first()
+                value = if (now > time) ((count - bytes) * 1000.0 / (now - time)).toLong() else null
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+    return speed
 }

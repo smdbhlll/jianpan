@@ -4,8 +4,8 @@
     <style name="Theme.CloudDrive.Starting" parent="Theme.CloudDrive" />
     <style name="Theme.CloudDrive.Light" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#3155D9</item>
-        <item name="android:colorBackground">#F5F7FB</item>
+        <item name="android:colorAccent">#2558D9</item>
+        <item name="android:colorBackground">#F4F6FA</item>
         <item name="android:windowBackground">@drawable/cloud_window_background_light</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -18,8 +18,8 @@
     </style>
     <style name="Theme.CloudDrive.Dark" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#ADC1FF</item>
-        <item name="android:colorBackground">#101318</item>
+        <item name="android:colorAccent">#85ACFF</item>
+        <item name="android:colorBackground">#0D1117</item>
         <item name="android:windowBackground">@drawable/cloud_window_background_dark</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

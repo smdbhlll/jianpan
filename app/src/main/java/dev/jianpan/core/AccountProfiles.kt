@@ -30,19 +30,27 @@ data class AccountProfile(
 /** Only account labels live here. Each profile has its own encrypted SessionStore. */
 class AccountProfiles(context: Context) {
     private val prefs = context.getSharedPreferences("account_profiles", 0)
+    // An empty account list still needs a private login context. It is not a saved account.
+    private var emptySlot by
+        mutableStateOf(
+            AccountProfile(
+                prefs.getString("emptyId", null) ?: UUID.randomUUID().toString(),
+                CloudProvider.from(prefs.getString("emptyProvider", null)),
+            )
+        )
     var entries by mutableStateOf(read())
         private set
 
     var activeId by
         mutableStateOf(
             prefs.getString("active", "baidu").orEmpty().takeIf { id ->
-                entries.any { it.id == id }
-            } ?: entries.first().id
+                entries.any { it.id == id } || id == emptySlot.id
+            } ?: (entries.firstOrNull() ?: emptySlot).id
         )
         private set
 
     val active
-        get() = entries.firstOrNull { it.id == activeId } ?: entries.first()
+        get() = entries.firstOrNull { it.id == activeId } ?: emptySlot
 
     private fun read(): List<AccountProfile> = runCatching {
         val data = JSONArray(prefs.getString("profiles", "[]"))
@@ -60,7 +68,7 @@ class AccountProfiles(context: Context) {
     }
         .getOrDefault(emptyList())
         .let { saved ->
-            if (saved.isEmpty())
+            if (saved.isEmpty() && !prefs.contains("profiles"))
                 listOf(
                     AccountProfile("baidu", CloudProvider.BAIDU),
                     AccountProfile("115", CloudProvider.CLOUD115),
@@ -86,7 +94,15 @@ class AccountProfiles(context: Context) {
     }
 
     fun rename(id: String, name: String) {
-        entries = entries.map { if (it.id == id) it.copy(name = name) else it }
+        entries =
+            if (
+                id == emptySlot.id &&
+                    id == activeId &&
+                    entries.none { it.id == id } &&
+                    name != "未登录"
+            )
+                entries + emptySlot.copy(name = name)
+            else entries.map { if (it.id == id) it.copy(name = name) else it }
         persist()
     }
 
@@ -97,10 +113,25 @@ class AccountProfiles(context: Context) {
         entries = updated
     }
 
-    fun remove(id: String) {
-        require(id != active.id) { "请先切换到其他账号" }
-        entries = entries.filterNot { it.id == id }
-        persist()
+    fun remove(id: String, preferredNext: String? = null) {
+        val removed = entries.firstOrNull { it.id == id } ?: return
+        val remaining = entries.filterNot { it.id == id }
+        val next =
+            if (id != activeId) active
+            else
+                remaining.firstOrNull { it.id == preferredNext }
+                    ?: remaining.firstOrNull()
+                    ?: AccountProfile(UUID.randomUUID().toString(), removed.provider)
+        val editor =
+            prefs.edit().putString("profiles", encode(remaining)).putString("active", next.id)
+        if (prefs.getString("last_${removed.provider.id}", null) == id)
+            editor.remove("last_${removed.provider.id}")
+        if (next in remaining) editor.putString("last_${next.provider.id}", next.id)
+        else editor.putString("emptyId", next.id).putString("emptyProvider", next.provider.id)
+        check(editor.commit()) { "无法保存账号列表，请重试" }
+        if (next !in remaining) emptySlot = next
+        activeId = next.id
+        entries = remaining
     }
 
     private fun persist() {

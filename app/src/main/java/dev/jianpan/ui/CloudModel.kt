@@ -61,7 +61,23 @@ constructor(
                 it.getString("owner") == app.session.accountId()
         }
     val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
-    val resourceSearch by lazy { ResourceSearchState(app.resourceSearch, viewModelScope) }
+    private val searchSettings = app.getSharedPreferences("settings", 0)
+    var defaultResourceTab by mutableStateOf(
+        ResourceTab.entries.find { it.name == searchSettings.getString("defaultResourceTab", null) }
+            ?: ResourceTab.SHARES
+    )
+        private set
+    val resourceSearch by lazy { ResourceSearchState(app.resourceSearch, viewModelScope, defaultResourceTab) }
+
+    fun updateDefaultResourceTab(tab: ResourceTab) {
+        defaultResourceTab = tab
+        searchSettings.edit().putString("defaultResourceTab", tab.name).apply()
+    }
+
+    fun openPage(destination: Int) {
+        if (destination == 3 && page != destination) resourceSearch.tab = defaultResourceTab
+        page = destination
+    }
     var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 3) ?: 0)
     var path by
         mutableStateOf(
@@ -332,6 +348,12 @@ constructor(
     fun switchProfile(id: String) {
         app.activateProfile(id)
         syncSession()
+    }
+
+    fun removeAccount(id: String) {
+        val previous = app.profile.id
+        runCatching { app.removeAccount(id) }.onFailure { error = requestError(it, "删除账号失败") }
+        if (previous != app.profile.id) syncSession()
     }
 
     fun addAccount(provider: CloudProvider) {

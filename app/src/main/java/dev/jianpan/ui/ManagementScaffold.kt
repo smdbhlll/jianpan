@@ -59,7 +59,7 @@ fun ManagementScaffold(
                     actions()
                     TextButton(onClick = refresh, enabled = !refreshing) { Text("刷新") }
                 },
-                expandedHeight = 48.dp,
+                expandedHeight = 52.dp,
                 colors =
                     TopAppBarDefaults.topAppBarColors(
                         containerColor = CloudBg,
@@ -69,7 +69,10 @@ fun ManagementScaffold(
         },
         bottomBar = bottomBar,
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(padding).cloudLoadingEdge(refreshing),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
         }
     }

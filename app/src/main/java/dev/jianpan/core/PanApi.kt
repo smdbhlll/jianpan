@@ -53,7 +53,7 @@ class PanApi(
     fun requestJson(request: Request): JSONObject = client.newCall(request).execute().use(::readJson)
 
     private fun readJson(response: Response): JSONObject {
-        if (!response.isSuccessful) throw IOException("服务返回 HTTP ${response.code}")
+        if (!response.isSuccessful) throw HttpAccessException(response.code, "服务返回 HTTP ${response.code}")
         val raw = response.body?.string().orEmpty()
         if (!raw.trimStart().startsWith('{')) throw IOException("百度未返回接口数据，可能需要在登录页完成安全验证")
         return checked(JSONObject(raw))
@@ -301,13 +301,16 @@ class PanApi(
     override fun downloadSource(file: Node): MediaSource =
         OriginalAccess(client).resolve(this, file)
 
+    fun transferSource(file: Node): MediaSource =
+        OriginalAccess(client).resolve(this, file, forTransfer = true)
+
     private fun signedDownload(file: Node): MediaSource {
-        val t = template(listOf("sign1", "sign3", "timestamp"))
+        val t = template(listOf("bdstoken", "sign1", "sign3", "timestamp"))
         val j =
             json(
                 "/api/download",
-                mapOf("bdstoken" to token()),
                 mapOf(
+                    "bdstoken" to t.optString("bdstoken").ifBlank { token() },
                     "sign" to webSign(t.getString("sign3"), t.getString("sign1")),
                     "timestamp" to t.optString("timestamp"),
                     "fidlist" to JSONArray(listOf(file.id)).toString(),

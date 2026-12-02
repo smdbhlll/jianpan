@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import dev.jianpan.CloudDialog
+import dev.jianpan.cloudLoadingEdge
 import dev.jianpan.core.*
 import kotlinx.coroutines.CancellationException
 
@@ -32,8 +33,12 @@ fun ShareFilePreviewDialog(model: CloudModel, share: ShareListing, node: Node, o
             failure = requestError(error, "无法读取预览")
         }
     }
+    val loading = failure.isEmpty() && source != null && text == null && image == null
     CloudDialog(onDismissRequest = close, title = { Text("文件预览") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.cloudLoadingEdge(loading).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(node.name, style = MaterialTheme.typography.titleMedium)
             Text("${share.link.provider.label} · ${bytes(node.size)}", style = MaterialTheme.typography.bodySmall)
             when {
@@ -45,7 +50,7 @@ fun ShareFilePreviewDialog(model: CloudModel, share: ShareListing, node: Node, o
                     AsyncImage(image, contentDescription = node.name, modifier = Modifier.fillMaxWidth().height(240.dp),
                         onError = { failure = "网盘未返回可显示的图片" })
                 }
-                else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                else -> Unit
             }
             if ((text?.length ?: 0) > 16000) Text("仅显示前 16000 个字符", style = MaterialTheme.typography.bodySmall)
         }

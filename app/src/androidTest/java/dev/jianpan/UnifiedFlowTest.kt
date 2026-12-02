@@ -49,22 +49,6 @@ class UnifiedFlowTest {
         assertTrue(message, condition())
     }
 
-    private fun tab(label: String) {
-        // Wait for the tab transition to finish instead of trusting a single injected tap.
-        repeat(3) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
-            val item =
-                device.wait(Until.findObjects(By.text(label)), 10000)?.maxByOrNull {
-                    it.visibleBounds.bottom
-                } ?: error("未显示底栏 $label")
-            item.parent.click()
-            if (device.wait(Until.hasObject(By.selected(true).hasDescendant(By.text(label))), 1500))
-                return
-        }
-        device.dumpWindowHierarchy(File(app.getExternalFilesDir(null), "unified-tab-failure.xml"))
-        error("底栏未切换到 $label")
-    }
-
     @Test
     fun switchesProvidersAndMultipleAccountsWithoutLosingEncryptedSessions() {
         Configurator.getInstance().waitForIdleTimeout = 200
@@ -114,11 +98,12 @@ class UnifiedFlowTest {
             ins.runOnMainSync { app.activateProfile(baidu.id) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("百度测试用户.txt")
-                tab("设置")
-                await("百度测试用户")
                 fun select(name: String) {
-                    await(app.profiles.active.name).click()
+                    val avatar = device.wait(Until.findObject(By.desc("切换网盘")), 5000)!!
+                    assertTrue(avatar.visibleBounds.right <= await("我的网盘").visibleBounds.left)
+                    avatar.click()
                     await("账号与网盘")
+                    assertFalse(device.hasObject(By.textStartsWith("添加")))
                     val list =
                         device.wait(Until.findObject(By.desc("账号列表")), 5000) ?: error("账号列表未就绪")
                     repeat(5) {
@@ -128,7 +113,7 @@ class UnifiedFlowTest {
                     }
                     await(name).click()
                     assertTrue("账号菜单应在切换后关闭", device.wait(Until.gone(By.desc("账号列表")), 5000))
-                    await(name)
+                    await("$name.txt")
                 }
                 val running =
                     Transfer(
@@ -143,18 +128,12 @@ class UnifiedFlowTest {
                 select("115测试用户甲")
                 assertEquals(PAUSED, app.transfers.get(running.id)?.status)
                 assertEquals(first115Owner, app.session.accountId())
-                tab("首页")
-                await("115测试用户甲.txt")
                 assertTrue(device.hasObject(By.text("资源搜索")))
-                tab("设置")
-                await("115测试用户甲")
                 select("115测试用户乙")
                 assertNotEquals(first115Owner, app.session.accountId())
                 select("百度测试用户")
                 assertEquals(baiduOwner, app.session.accountId())
                 assertTrue(device.hasObject(By.text("资源搜索")))
-                tab("首页")
-                await("百度测试用户.txt")
                 scenario.recreate()
                 await("百度测试用户.txt")
                 scenario.onActivity {

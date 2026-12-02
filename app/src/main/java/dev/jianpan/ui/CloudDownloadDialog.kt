@@ -1,10 +1,12 @@
 package dev.jianpan.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -106,7 +108,11 @@ fun CloudDownloadDialog(
         onDismissRequest = { if (!submitting) close() },
         title = { Text("115 云下载") },
         text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .cloudLoadingEdge(metadataLoading || loadingTasks)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text("任务由 115 服务器执行。", fontSize = 13.sp)
                 if (loggedIn) Text("账号：${model.account?.name.orEmpty()}", fontSize = 13.sp)
                 else {
@@ -152,7 +158,6 @@ fun CloudDownloadDialog(
                     )
                 if (beforeFilter) {
                     if (metadataLoading) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text("正在解析文件清单…", fontSize = 12.sp)
                         Text("通过 BT 网络读取清单，不下载文件内容；最长等待约 45 秒。", fontSize = 12.sp)
                     }
@@ -193,24 +198,41 @@ fun CloudDownloadDialog(
                         }
                     }
                 }
-                if (loadingTasks) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotBlank())
                     Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 TextButton(onClick = ::load, enabled = !loadingTasks && loggedIn) {
                     Text("刷新离线任务")
                 }
-                LazyColumn(Modifier.heightIn(max = 200.dp)) {
+                LazyColumn(
+                    Modifier.heightIn(max = 200.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     items(tasks, key = { it.hash }) { t ->
-                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                            Text(t.name.ifBlank { t.hash }, maxLines = 2)
-                            Text(
-                                "${when(t.status) { -1 -> "失败"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CloudColors.cardSurfaceMuted,
+                            border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    t.name.ifBlank { t.hash },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                )
+                                Text(
+                                    "${when(t.status) { -1 -> "失败"
  0 -> "分配中"
  1 -> "下载中"
  2 -> "已完成"
  else -> "状态 ${t.status}" }} · ${t.percent.coerceIn(0.0, 100.0).toInt()}% · ${bytes(t.size)}",
-                                fontSize = 12.sp,
-                            )
+                                    fontSize = 12.sp,
+                                    color = CloudMuted,
+                                )
+                            }
                         }
                     }
                 }
@@ -270,10 +292,10 @@ fun CloudDownloadDialog(
                     // Preserve the button size while saving the task.
                     Text("确认下载", Modifier.alpha(if (submitting) 0f else 1f))
                     if (submitting)
-                        CircularProgressIndicator(
+                        CloudInlineLoadingDots(
                             modifier =
-                                Modifier.size(18.dp).semantics { contentDescription = "正在添加任务" },
-                            strokeWidth = 2.dp,
+                                Modifier.semantics { contentDescription = "正在添加任务" },
+                            dotSize = 4.5.dp,
                         )
                 }
             }

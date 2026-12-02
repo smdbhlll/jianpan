@@ -40,13 +40,54 @@ class DownloadEngine(private val client: OkHttpClient) {
         active: () -> Unit = {},
         progress: (Long, Long, String) -> Unit,
     ) {
-        val start = target.length()
-        val b =
-            Request.Builder()
-                .mediaSource(source)
+        var start = target.length()
+        val initial = start
+        val validator = source.downloadRangeEtag
+        val checksum = expectedMd5.matches(MD5_PATTERN)
+        var resumeEtag = etag
+        val matchingPrefix =
+            initial == 0L ||
+                (etag.isNotEmpty() && etag == validator) ||
+                (etag.isEmpty() && checksum)
+        if (
+            validator != null &&
+                expectedSize - initial >= BaiduRangeDownload.MIN_REMAINING &&
+                (checksum || validator.isNotEmpty()) &&
+                matchingPrefix
+        ) {
+            synchronized(writeLock(target.writeLockKey)) {
+                active()
+                check(target.length() == initial) { "下载断点已变化，请重试" }
+                try {
+                    target.write(initial, active) { write ->
+                        BaiduRangeDownload.copy(
+                            client,
+                            source,
+                            initial,
+                            expectedSize,
+                            validator,
+                            active,
+                            write,
+                        ) { offset ->
+                            resumeEtag = validator
+                            progress(offset, expectedSize, validator)
+                        }
+                    }
+                    active()
+                    if (target.length() != expectedSize) throw IOException("下载文件大小不匹配")
+                    verify(target, expectedMd5, active)
+                    active()
+                    return
+                } catch (_: BaiduRangeDownload.Unsupported) {
+                    // The CDN stopped serving bounded ranges. Resume only bytes already on disk.
+                    start = target.length()
+                }
+            }
+        }
+        val b = Request.Builder().mediaSource(source).header("Accept-Encoding", "identity")
         if (start > 0) {
             b.header("Range", "bytes=$start-")
-            if (etag.isNotBlank()) b.header("If-Range", etag)
+            if (resumeEtag.isNotBlank()) b.header("If-Range", resumeEtag)
         }
         active()
         client.newCall(b.build()).execute().use { r ->
@@ -64,7 +105,7 @@ class DownloadEngine(private val client: OkHttpClient) {
                     synchronized(writeLock(target.writeLockKey)) {
                         verify(target, expectedMd5, active)
                     }
-                    progress(start, start, etag)
+                    progress(start, start, resumeEtag)
                     return
                 }
                 throw IOException("断点已失效，请移除任务后重新下载")
@@ -81,7 +122,11 @@ class DownloadEngine(private val client: OkHttpClient) {
                 offset = m.groupValues[1].toLong()
                 require(offset == start) { "断点位置不匹配，请重新下载" }
                 if (m.groupValues[3] != "*") total = m.groupValues[3].toLong()
-                if (etag.isNotBlank() && r.header("ETag") != null && etag != r.header("ETag"))
+                if (
+                    resumeEtag.isNotBlank() &&
+                        r.header("ETag") != null &&
+                        resumeEtag != r.header("ETag")
+                )
                     throw IOException("文件已变化，请移除旧任务重新下载")
             } else if (body.contentLength() >= 0) total = body.contentLength()
             if (expectedSize > 0 && total > 0 && expectedSize != total)
@@ -147,11 +192,18 @@ class DownloadEngine(private val client: OkHttpClient) {
         active: () -> Unit = {},
         progress: (Long, Long, String) -> Unit,
     ) {
+        var currentEtag = etag
         for (attempt in 0..1) {
             active()
             val source = resolve()
             try {
-                download(source, target, expectedSize, expectedMd5, etag, active, progress)
+                download(source, target, expectedSize, expectedMd5, currentEtag, active) {
+                    done,
+                    total,
+                    tag ->
+                    currentEtag = tag
+                    progress(done, total, tag)
+                }
                 return
             } catch (e: HttpAccessException) {
                 if (attempt == 1 || e.status !in setOf(401, 403)) throw e
@@ -161,7 +213,7 @@ class DownloadEngine(private val client: OkHttpClient) {
 
     private fun verify(target: DownloadTarget, md5: String, active: () -> Unit) {
         active()
-        if (!md5.matches(Regex("[0-9a-fA-F]{32}"))) return
+        if (!md5.matches(MD5_PATTERN)) return
         val digest = MessageDigest.getInstance("MD5")
         target.inputStream().use { stream ->
             val b = ByteArray(128 * 1024)
@@ -184,6 +236,7 @@ class DownloadEngine(private val client: OkHttpClient) {
         targetLocks[(key.hashCode() and Int.MAX_VALUE) % targetLocks.size]
 
     companion object {
+        private val MD5_PATTERN = Regex("[0-9a-fA-F]{32}")
         private val targetLocks = Array(64) { Any() }
     }
 }

@@ -214,6 +214,57 @@ class CloudApp : Application() {
         dev.jianpan.transfer.CloudCleanupWorker.reconcile(this)
     }
 
+    /** Remove a local identity without deleting remote data or the user's downloaded files. */
+    fun removeAccount(id: String) {
+        val removed = profiles.entries.firstOrNull { it.id == id } ?: return
+        val wasActive = profile.id == id
+        val removedSession = storedSession(removed)
+        val owner = removedSession.accountId()
+        val sameActiveOwner = !wasActive && profile.provider == removed.provider && session.accountId() == owner
+        val next = if (wasActive) profiles.entries.firstOrNull { it.id != id && storedSession(it).loggedIn() } else null
+        removedSession.retire()
+        if (wasActive) {
+            browsePlaybackQueue = null
+            PlaybackService.endPlayback(this)
+            mediaAuths.clear()
+            http.dispatcher.cancelAll()
+            currentImageLoader?.shutdown()
+            currentImageLoader = null
+            searchCache.invalidate()
+        }
+        if (owner.isNotBlank() && !sameActiveOwner)
+            transfers.state.value.filter { it.owner == owner && it.node.provider == removed.provider.id &&
+                it.status in setOf(QUEUED, RUNNING) }.forEach { TransferWorker.pause(this, transfers, it.id) }
+        val manager = androidx.work.WorkManager.getInstance(this)
+        cloudSubmissions.forgetProfile(id).forEach { task ->
+            listOf("cloud-submit:", "cloud-cleanup:", "cloud-cleanup-check:").forEach { prefix ->
+                manager.cancelUniqueWork(prefix + task)
+            }
+        }
+        connections.remove(id)?.first?.dispatcher?.cancelAll()
+        val settings = getSharedPreferences(removed.settingsStorage, MODE_PRIVATE)
+        if (removed.settingsStorage == "settings") {
+            // The original Baidu slot also holds app-wide theme, player and search preferences.
+            val edit = settings.edit()
+            val keys = setOf("accountSnapshot", "history", "downloadTree", "downloadFolderName",
+                "sort", "sortDescending", "foldersFirst", "autoBackground")
+            settings.all.keys.filter { it in keys || it.startsWith("folderSort:") || it.startsWith("folderSortChildren:") }
+                .forEach { edit.remove(it) }
+            edit.apply()
+        } else deleteSharedPreferences(removed.settingsStorage)
+        val web = getSharedPreferences("web_login_profile", MODE_PRIVATE)
+        if (web.getString("profile", null) == id) {
+            web.edit().remove("profile").apply()
+            android.webkit.CookieManager.getInstance().removeAllCookies { android.webkit.CookieManager.getInstance().flush() }
+        }
+        profiles.remove(id, next?.id)
+        synchronized(sessions) { sessions.remove(id) }
+        if (wasActive) {
+            connectProfile()
+            dev.jianpan.transfer.CloudCleanupWorker.reconcile(this)
+        }
+    }
+
     fun stopAccountWork() {
         browsePlaybackQueue = null
         PlaybackService.endPlayback(this)

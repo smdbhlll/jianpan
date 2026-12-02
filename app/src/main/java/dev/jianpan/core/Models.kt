@@ -145,6 +145,8 @@ data class MediaSource(
     val fixedUserAgent: Boolean = false,
     val cookie: String = "",
     val cookieHost: String = "",
+    // Non-null only after the transfer probe confirms an exact byte range. Empty = no strong tag.
+    val downloadRangeEtag: String? = null,
 ) {
     val mediaAuth
         get() = cookie.takeIf { it.isNotBlank() }?.let { MediaRequestAuth(it, cookieHost) }

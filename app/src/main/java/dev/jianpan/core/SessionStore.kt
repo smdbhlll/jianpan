@@ -23,6 +23,7 @@ class SessionStore(
     private val prefs = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
     private val cookies = mutableListOf<Cookie>()
     private var loadFailure = false
+    private var retired = false
 
     init {
         runCatching {
@@ -116,6 +117,7 @@ class SessionStore(
 
     @Synchronized
     fun restoreLogin(account: SavedLoginAccount) {
+        check(!retired) { "本机账号已删除" }
         require(account.provider == provider) { "备份网盘类型不匹配" }
         val restored = account.validatedCookies()
         val encrypted = encryptedCookies(restored)
@@ -134,7 +136,7 @@ class SessionStore(
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!cookieHost(url.host)) return
+        if (retired || !cookieHost(url.host)) return
         cookies.forEach { c ->
             this.cookies.removeAll {
                 it.name == c.name && it.domain == c.domain && it.path == c.path
@@ -158,6 +160,7 @@ class SessionStore(
 
     @Synchronized
     fun importCookie(raw: String) {
+        check(!retired) { "本机账号已删除" }
         val text = raw.trim().removePrefix("Cookie:").removePrefix("cookie:").trim()
         val parsed =
             text.split(';').mapNotNull { part ->
@@ -201,6 +204,7 @@ class SessionStore(
 
     @Synchronized
     fun bindAccount(uk: String) {
+        check(!retired) { "本机账号已删除" }
         require(uk.isNotBlank()) { "无法确认账号标识，请重新登录" }
         prefs
             .edit()
@@ -214,6 +218,14 @@ class SessionStore(
     }
 
     fun accountId() = prefs.getString("account", "").orEmpty()
+
+    /** Ignore responses that outlive removal and keep them from recreating this session. */
+    @Synchronized
+    fun retire() {
+        check(prefs.edit().clear().commit()) { "无法清除登录信息" }
+        cookies.clear()
+        retired = true
+    }
 
     @Synchronized
     fun clear() {

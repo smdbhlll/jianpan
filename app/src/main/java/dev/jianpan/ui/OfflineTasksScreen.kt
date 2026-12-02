@@ -6,12 +6,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
@@ -138,7 +141,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
     ) {
         Column(Modifier.fillMaxSize()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+                contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(listOf("全部", "进行中", "已完成", "失败")) { option ->
@@ -146,6 +149,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                         selected = filter == option,
                         onClick = { filter = option },
                         label = { Text(option) },
+                        shape = CircleShape,
                     )
                 }
             }
@@ -153,8 +157,8 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = listState,
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -177,49 +181,71 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             )
                     }
                 }
-                if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (error.isNotBlank())
-                    item { Text(error, color = MaterialTheme.colorScheme.error) }
-                if (loaded && visibleTasks.isEmpty() && unmatched.isEmpty())
                     item {
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 80.dp),
-                            contentAlignment = Alignment.Center,
+                        Surface(
+                            color = CloudColors.dangerContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
+                                error,
+                                color = CloudColors.danger,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                if (loaded && visibleTasks.isEmpty() && unmatched.isEmpty())
+                    item {
+                        Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth()) {
+                            EmptyContent(
                                 if (tasks.isEmpty()) "暂无离线任务"
                                 else if (nextPage != null) "已加载任务中暂无${filter}任务"
                                 else "暂无${filter}任务",
-                                color = CloudMuted,
+                                "提交 115 云下载后将在此显示进度",
                             )
                         }
                     }
                 itemsIndexed(visibleTasks) { _, task ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    val palette = CloudColors
+                    val (pillColor, pillBg) =
+                        when (task.status) {
+                            -1 -> palette.danger to palette.dangerContainer
+                            2 -> palette.success to palette.successContainer
+                            in 0..1 -> CloudBlue to MaterialTheme.colorScheme.primaryContainer
+                            else -> CloudMuted to MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    CloudCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(
-                            Modifier.padding(16.dp),
+                            Modifier.padding(CloudSpacing.md),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
                                 task.name.ifBlank { task.hash },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color =
-                                    if (task.status == -1) MaterialTheme.colorScheme.error
-                                    else CloudMuted,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CloudPillTag(task.statusLabel, pillColor, pillBg)
+                                Text(
+                                    "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (task.status == -1) palette.danger else CloudMuted,
+                                )
+                            }
                             if (task.status in 0..1)
                                 LinearProgressIndicator(
                                     progress = { (task.progressPercent / 100).toFloat() },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                 )
                             matching(task)?.let { CleanupStatus(model, it) }
                         }
@@ -244,16 +270,18 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                         )
                     }
                 items(unmatched, key = { "local:${it.id}" }) { pending ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    CloudCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(
-                            Modifier.padding(16.dp),
+                            Modifier.padding(CloudSpacing.md),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(pending.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                pending.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 pending.status,
                                 style = MaterialTheme.typography.bodySmall,

@@ -16,6 +16,66 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ResourceSearchFlowTest {
+    @Test fun defaultCategoryControlsTheNextVisitAndSurvivesRelaunch() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val prefs = instrumentation.targetContext.getSharedPreferences("settings", 0)
+        val original = prefs.getString("defaultResourceTab", null)
+        fun text(label: String) = device.wait(Until.findObject(By.text(label)), 6000) ?: error("未显示 $label")
+        fun defaultTo(label: String) {
+            text("设置").click()
+            text("默认资源搜索").click()
+            text(label).click()
+        }
+        try {
+            prefs.edit().remove("defaultResourceTab").commit()
+            ActivityScenario.launch(MainActivity::class.java).use {
+                text("我的网盘")
+                text("资源搜索").click()
+                text("网盘分享")
+                assertFalse(device.hasObject(By.text("筛选")))
+                assertFalse(device.hasObject(By.textStartsWith("一起搜索")))
+                text("磁力").click()
+                val filter = text("筛选").visibleBounds
+                for (label in listOf("网盘分享", "磁力")) {
+                    val button = text(label).visibleBounds
+                    assertTrue(button.centerY() in filter.top..filter.bottom && button.right <= filter.left)
+                }
+                assertFalse(device.hasObject(By.text("BTSOW")))
+                text("磁力").click()
+                text("磁力猫").click()
+                assertTrue(device.wait(Until.gone(By.text("BTSOW")), 3000))
+                text("筛选").click()
+                text("文件大小").click()
+                text("20 GB 及以上").click()
+                device.pressBack()
+                text("仅筛选已加载结果；缺少对应日期或大小的结果不参与该项筛选。")
+                text("网盘分享").click()
+                assertTrue(device.wait(Until.gone(By.text("筛选")), 3000))
+                defaultTo("磁力")
+                text("资源搜索").click()
+                text("筛选")
+                text("网盘分享").click()
+                text("首页").click()
+                text("我的网盘")
+                text("资源搜索").click()
+                text("筛选")
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                text("我的网盘")
+                text("资源搜索").click()
+                text("筛选")
+                assertFalse(device.hasObject(By.text("BTSOW")))
+                defaultTo("网盘分享")
+                text("资源搜索").click()
+                text("网盘分享")
+                assertFalse(device.hasObject(By.text("筛选")))
+            }
+        } finally {
+            prefs.edit().putString("defaultResourceTab", original).commit()
+        }
+    }
+
     @Test fun mergedSharesSaveOnlyToTheMatchingConfirmedAccount() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as CloudApp

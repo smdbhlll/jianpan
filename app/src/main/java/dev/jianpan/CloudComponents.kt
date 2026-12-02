@@ -1,23 +1,116 @@
 package dev.jianpan
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+
+/** Elevated tonal card with hairline border and animated selection state. */
+@Composable
+fun CloudCard(
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color = CloudColors.cardSurface,
+    borderColor: Color = CloudColors.cardBorder,
+    content: @Composable () -> Unit,
+) {
+    val bg by
+        animateColorAsState(
+            if (selected) CloudColors.selectedSurface else containerColor,
+            tween(180),
+            label = "CardBg",
+        )
+    val border by
+        animateColorAsState(
+            if (selected) CloudColors.selectedBorder else borderColor,
+            tween(180),
+            label = "CardBorder",
+        )
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = bg,
+        border = BorderStroke(if (selected) 1.25.dp else 0.75.dp, border),
+        content = content,
+    )
+}
+
+/** Tinted squircle icon badge for file categories, transfer states, and settings headers. */
+@Composable
+fun CloudIconBadge(
+    icon: String,
+    tint: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    boxSize: Dp = 42.dp,
+    iconSize: Dp = 22.dp,
+    shape: Shape = RoundedCornerShape(13.dp),
+) {
+    Box(
+        modifier.size(boxSize).clip(shape).background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        CloudIcon(icon, tint, iconSize)
+    }
+}
+
+/** Compact semantic pill tag for counts, status labels, and metadata badges. */
+@Composable
+fun CloudPillTag(
+    text: String,
+    color: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(modifier = modifier, color = containerColor, shape = CircleShape) {
+        Text(
+            text = text,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+/** Hairline section divider for stacked rows inside cards. */
+@Composable
+fun CloudInsetDivider(modifier: Modifier = Modifier) {
+    HorizontalDivider(
+        modifier = modifier.padding(horizontal = CloudSpacing.lg),
+        thickness = 0.75.dp,
+        color = CloudColors.cardBorder.copy(alpha = 0.75f),
+    )
+}
 
 /** Shared form controls keep every screen aligned with the same light/dark palette. */
 @Composable
@@ -58,14 +151,16 @@ fun CloudTextField(
         singleLine = singleLine,
         maxLines = maxLines,
         minLines = minLines,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         textStyle = MaterialTheme.typography.bodyLarge,
         colors =
             OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedContainerColor = CloudColors.cardSurface,
+                focusedContainerColor = CloudColors.cardSurface,
+                unfocusedBorderColor = CloudColors.cardBorder,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
                 disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                errorContainerColor = CloudColors.cardSurface,
             ),
     )
 }
@@ -89,7 +184,7 @@ fun CloudDialog(
         text = text,
         properties = properties,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = CloudColors.cardSurface,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         tonalElevation = 0.dp,
@@ -112,10 +207,10 @@ fun CloudDropdownMenu(
         modifier = modifier.widthIn(min = 232.dp, max = 300.dp),
         scrollState = scrollState,
         shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = CloudColors.cardSurface,
         tonalElevation = 0.dp,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 10.dp,
+        border = BorderStroke(0.85.dp, CloudColors.cardBorder),
         content = content,
     )
 }
@@ -203,16 +298,23 @@ fun CloudFolderField(label: String, path: String, enabled: Boolean = true, onCli
         shape = RoundedCornerShape(14.dp),
         colors =
             CardDefaults.outlinedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                containerColor = CloudColors.cardSurfaceMuted
             ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.85.dp, CloudColors.cardBorder),
     ) {
         Row(
             Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CloudIcon("folder", MaterialTheme.colorScheme.primary, 22.dp)
+            CloudIconBadge(
+                "folder",
+                CloudColors.folder,
+                CloudColors.folderContainer,
+                boxSize = 36.dp,
+                iconSize = 18.dp,
+                shape = RoundedCornerShape(10.dp),
+            )
             Column(Modifier.weight(1f)) {
                 Text(
                     label,
@@ -238,16 +340,29 @@ internal fun EmptyContent(title: String, subtitle: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.extraLarge,
-                modifier = Modifier.padding(bottom = CloudSpacing.sm),
+            Box(
+                Modifier.padding(bottom = CloudSpacing.sm)
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(CloudColors.cardSurface)
+                    .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(26.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-                    CloudIcon("empty", CloudMuted, 32.dp)
-                }
+                CloudIconBadge(
+                    "empty",
+                    CloudBlue,
+                    MaterialTheme.colorScheme.primaryContainer,
+                    boxSize = 54.dp,
+                    iconSize = 26.dp,
+                    shape = RoundedCornerShape(18.dp),
+                )
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodyMedium,

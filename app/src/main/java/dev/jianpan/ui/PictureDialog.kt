@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,11 +23,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import dev.jianpan.cloudLoadingEdge
 import dev.jianpan.core.*
 import kotlinx.coroutines.*
 
@@ -209,14 +213,48 @@ fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton(onClick = close) { Text("返回") }
-                Text(node.name, Modifier.weight(1f), color = Color.White, maxLines = 1)
-                TextButton(onClick = { model.download(listOf(node)) }) { Text("下载") }
+                Surface(
+                    onClick = close,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        "返回",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+                Text(
+                    node.name,
+                    Modifier.weight(1f),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Surface(
+                    onClick = { model.download(listOf(node)) },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        "下载",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f).cloudLoadingEdge(loading, onDark = true),
+                contentAlignment = Alignment.Center,
+            ) {
                 source?.let { prepared ->
                     val request =
                         remember(owner, node, prepared, attempt) {
@@ -238,11 +276,21 @@ fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
                         },
                     )
                 }
-                if (loading) CircularProgressIndicator()
                 if (failure.isNotBlank())
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(failure, color = Color.White, modifier = Modifier.padding(20.dp))
-                        TextButton(onClick = { attempt++ }) { Text("重试") }
+                        Surface(
+                            onClick = { attempt++ },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.16f),
+                        ) {
+                            Text(
+                                "重试",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                            )
+                        }
                     }
             }
         }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -13,7 +14,9 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,14 +107,16 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
         },
         bottomBar = {
             if (entries.isNotEmpty())
-                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                Surface(color = CloudColors.navSurface) {
+                    Column {
+                        HorizontalDivider(thickness = 0.75.dp, color = CloudColors.cardBorder)
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                         TextButton(
                             onClick = {
                                 selected =
@@ -138,6 +143,7 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                         ) {
                             Text("彻底删除")
                         }
+                        }
                     }
                 }
         },
@@ -145,8 +151,8 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = rememberLazyListState(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             item {
                 Text(
@@ -155,26 +161,47 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                     color = CloudMuted,
                 )
             }
-            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
+            if (error.isNotBlank())
+                item {
+                    Surface(
+                        color = CloudColors.dangerContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            error,
+                            color = CloudColors.danger,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
             if (status.isNotBlank())
-                item { Text(status, color = MaterialTheme.colorScheme.primary) }
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            status,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
             if (loaded && entries.isEmpty())
                 item {
-                    Box(
-                        Modifier.fillMaxWidth().padding(vertical = 80.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("回收站为空", color = CloudMuted)
+                    Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth()) {
+                        EmptyContent("回收站为空", "已删除的文件会暂存在这里")
                     }
                 }
             items(entries, key = { it.id }) { entry ->
-                Surface(
+                CloudCard(
                     modifier = Modifier.fillMaxWidth(),
-                    color =
-                        if (entry.id in selection) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
+                    selected = entry.id in selection,
+                    shape = RoundedCornerShape(16.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth()
@@ -187,7 +214,7 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                                         if (it) selection + entry.id else selection - entry.id
                                 },
                             )
-                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
@@ -202,6 +229,8 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                         ) {
                             Text(
                                 entry.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurface,

@@ -12,11 +12,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -262,61 +266,125 @@ class LoginBackupActivity : ComponentActivity() {
                         )
                     },
                 ) { padding ->
-                    Column(
-                        Modifier.fillMaxSize()
-                            .padding(padding)
-                            .imePadding()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    Box(
+                        Modifier.fillMaxSize().padding(padding).cloudLoadingEdge(model.busy),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        BackupCard {
-                            Text("加密导出", style = MaterialTheme.typography.titleMedium)
-                            Text("备份本机已登录的百度和 115 账号，保存到你选择的位置。", color = CloudMuted)
-                            BackupPassword("导出密码", model.exportPassword, !model.busy) {
-                                model.exportPassword = it
+                        Column(
+                            Modifier.widthIn(max = CloudSpacing.contentWidth)
+                                .fillMaxSize()
+                                .imePadding()
+                                .verticalScroll(rememberScrollState())
+                                .padding(CloudSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            BackupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CloudIconBadge(
+                                        "lock",
+                                        CloudBlue,
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        boxSize = 36.dp,
+                                        iconSize = 18.dp,
+                                        shape = RoundedCornerShape(11.dp),
+                                    )
+                                    Text("加密导出", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Text(
+                                    "备份本机已登录的百度和 115 账号，保存到你选择的位置。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CloudMuted,
+                                )
+                                BackupPassword("导出密码", model.exportPassword, !model.busy) {
+                                    model.exportPassword = it
+                                }
+                                BackupPassword("确认导出密码", model.confirmation, !model.busy) {
+                                    model.confirmation = it
+                                }
+                                Button(
+                                    onClick = model::prepareExport,
+                                    enabled = !model.busy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Text("选择位置并加密导出")
+                                }
                             }
-                            BackupPassword("确认导出密码", model.confirmation, !model.busy) {
-                                model.confirmation = it
-                            }
-                            Button(
-                                onClick = model::prepareExport,
-                                enabled = !model.busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("选择位置并加密导出")
-                            }
-                        }
-                        BackupCard {
-                            Text("加密导入", style = MaterialTheme.typography.titleMedium)
-                            Text("输入备份密码后选择文件。添加备份中的账号，已有账号会保留并跳过。", color = CloudMuted)
-                            BackupPassword("导入密码", model.importPassword, !model.busy) {
-                                model.importPassword = it
-                            }
-                            Button(
-                                onClick = {
-                                    if (model.beginImport()) {
-                                        try {
-                                            importer.launch(arrayOf("*/*"))
-                                        } catch (_: Exception) {
-                                            model.importResult(null)
+                            BackupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CloudIconBadge(
+                                        "download",
+                                        CloudColors.image,
+                                        CloudColors.imageContainer,
+                                        boxSize = 36.dp,
+                                        iconSize = 18.dp,
+                                        shape = RoundedCornerShape(11.dp),
+                                    )
+                                    Text("加密导入", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Text(
+                                    "输入备份密码后选择文件。添加备份中的账号，已有账号会保留并跳过。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CloudMuted,
+                                )
+                                BackupPassword("导入密码", model.importPassword, !model.busy) {
+                                    model.importPassword = it
+                                }
+                                Button(
+                                    onClick = {
+                                        if (model.beginImport()) {
+                                            try {
+                                                importer.launch(arrayOf("*/*"))
+                                            } catch (_: Exception) {
+                                                model.importResult(null)
+                                            }
                                         }
-                                    }
-                                },
-                                enabled = !model.busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("选择备份并导入")
+                                    },
+                                    enabled = !model.busy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Text("选择备份并导入")
+                                }
                             }
+                            Text(
+                                "密码至少 8 位，请妥善保存。备份密码无法找回，文件不包含网盘文件或下载内容。",
+                                color = CloudMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (model.error.isNotBlank())
+                                Surface(
+                                    color = CloudColors.dangerContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        model.error,
+                                        color = CloudColors.danger,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            if (model.message.isNotBlank())
+                                Surface(
+                                    color = CloudColors.successContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        model.message,
+                                        color = CloudColors.success,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
                         }
-                        Text(
-                            "密码至少 8 位，请妥善保存。备份密码无法找回，文件不包含网盘文件或下载内容。",
-                            color = CloudMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (model.error.isNotBlank()) Text(model.error, color = CloudRed)
-                        if (model.message.isNotBlank()) Text(model.message)
                     }
                 }
             }
@@ -326,7 +394,7 @@ class LoginBackupActivity : ComponentActivity() {
 
 @Composable
 private fun BackupCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+    CloudCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -342,9 +410,9 @@ private fun BackupPassword(
     enabled: Boolean,
     change: (String) -> Unit,
 ) {
-    OutlinedTextField(
-        value,
-        change,
+    CloudTextField(
+        value = value,
+        onValueChange = change,
         enabled = enabled,
         singleLine = true,
         label = { Text(label) },

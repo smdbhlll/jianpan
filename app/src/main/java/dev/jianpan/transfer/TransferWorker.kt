@@ -45,7 +45,13 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             .newBuilder()
             .dispatcher(okhttp3.Dispatcher())
             .addInterceptor { chain ->
-                active()
+                // OkHttp delivers IOExceptions to async callbacks; an unchecked interceptor failure
+                // would also escape the dispatcher thread when a user switches accounts mid-probe.
+                try {
+                    active()
+                } catch (e: PanException) {
+                    throw java.io.IOException(e.message, e)
+                }
                 chain.proceed(chain.request())
             }
             .build()
@@ -198,7 +204,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         }
         var last = 0L
         DownloadEngine(http).downloadResolved(
-            { api.downloadSource(t.node) },
+            { if (api is PanApi) api.transferSource(t.node) else api.downloadSource(t.node) },
             target,
             t.total,
             t.node.md5,

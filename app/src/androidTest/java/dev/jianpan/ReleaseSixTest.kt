@@ -253,6 +253,133 @@ class ReleaseSixTest {
     }
 
     @Test
+    fun baiduTransferUsesSignedDownloadAndResumesParallelWritesToAndroidStorage() {
+        ins.uiAutomation.grantRuntimePermission(
+            context.packageName,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        )
+        val bytes = ByteArray(10 * 1024 * 1024 + 19).also { java.util.Random(21).nextBytes(it) }
+        val md5 =
+            MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+        val node =
+            Node(21, "/range-test.bin", "range-test.bin", false, bytes.size.toLong(), md5 = md5)
+        val releaseLaterRanges = CountDownLatch(1)
+        val chunk = 1024 * 1024
+        Fixture { r, base ->
+            when (r.requestUrl!!.encodedPath) {
+                "/api/gettemplatevariable" ->
+                    json(
+                        """{"errno":0,"result":{"bdstoken":"sample","sign1":"a","sign3":"b","timestamp":123}}"""
+                    )
+                "/api/download" ->
+                    if (
+                        r.getHeader("Cookie")?.contains("BDUSS=test-only") == true &&
+                            r.requestUrl!!.queryParameter("bdstoken") == "sample" &&
+                            r.requestUrl!!.queryParameter("fidlist") == "[21]"
+                    )
+                        json("""{"errno":0,"dlink":[{"dlink":"$base/ticket"}]}""")
+                    else MockResponse().setResponseCode(403)
+                "/ticket" ->
+                    MockResponse().setResponseCode(302).setHeader("Location", "$base/payload")
+                "/payload" -> {
+                    val range = r.getHeader("Range")?.removePrefix("bytes=")
+                    val start = range?.substringBefore('-')?.toInt() ?: 0
+                    val end = range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex
+                    if (start > 0) releaseLaterRanges.await(20, TimeUnit.SECONDS)
+                    MockResponse().apply {
+                        setHeader("ETag", "\"fixture\"")
+                        if (range != null)
+                            setResponseCode(206)
+                                .setHeader("Content-Range", "bytes $start-$end/${bytes.size}")
+                        setBody(Buffer().write(bytes, start, end - start + 1))
+                    }
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+            .use { fixture ->
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    app.session.importCookie("BDUSS=test-only")
+                    app.session.bindAccount("range-verification")
+                    val uri =
+                        requireNotNull(
+                            context.contentResolver.insert(
+                                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                android.content.ContentValues().apply {
+                                    put(
+                                        android.provider.MediaStore.Downloads.DISPLAY_NAME,
+                                        "jianpan-range-test.bin",
+                                    )
+                                    put(
+                                        android.provider.MediaStore.Downloads.MIME_TYPE,
+                                        "application/octet-stream",
+                                    )
+                                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                                },
+                            )
+                        )
+                    // MediaStore inserts a row first; SAF createDocument already creates the empty
+                    // file.
+                    requireNotNull(context.contentResolver.openOutputStream(uri)).close()
+                    val task =
+                        Transfer(
+                            upload = false,
+                            node = node,
+                            local = uri.toString(),
+                            treeUri = uri.toString(),
+                            owner = app.session.accountId(),
+                        )
+                    app.transfers.add(task)
+                    try {
+                        TransferWorker.enqueue(context, app.transfers, task.id)
+                        eventually("第一个并行分段应写入系统存储") {
+                            val current = app.transfers.get(task.id)!!
+                            if (current.status == ERROR)
+                                error(
+                                    "${current.error}; requests=${fixture.seen.map { it.requestUrl!!.encodedPath }}"
+                                )
+                            current.done == chunk.toLong()
+                        }
+                        TransferWorker.pause(context, app.transfers, task.id)
+                        assertEquals(chunk.toLong(), DocumentDownloadTarget(app, uri).length())
+                        val prior = fixture.seen.size
+                        releaseLaterRanges.countDown()
+                        TransferWorker.enqueue(context, app.transfers, task.id)
+                        eventually("恢复后应完成下载", 30000) {
+                            app.transfers.get(task.id)?.status in setOf(DONE, ERROR)
+                        }
+                        val final = app.transfers.get(task.id)!!
+                        assertEquals(final.error, DONE, final.status)
+                        assertEquals(bytes.size.toLong(), final.done)
+                        assertArrayEquals(
+                            bytes,
+                            context.contentResolver.openInputStream(uri)!!.use { it.readBytes() },
+                        )
+                        assertTrue(
+                            fixture.seen.drop(prior).any {
+                                it.getHeader("Range") == "bytes=$chunk-${chunk * 2 - 1}" &&
+                                    it.getHeader("If-Range") == "\"fixture\""
+                            }
+                        )
+                        assertFalse(
+                            fixture.seen.any { it.requestUrl!!.encodedPath in setOf("/api/filemetas", "/rest/2.0/pcs/file") }
+                        )
+                        assertTrue(
+                            fixture.seen
+                                .filter { it.requestUrl!!.encodedPath == "/ticket" }
+                                .all { it.getHeader("Range") == "bytes=0-4095" }
+                        )
+                    } finally {
+                        releaseLaterRanges.countDown()
+                        TransferWorker.pause(context, app.transfers, task.id)
+                        app.transfers.remove(task.id)
+                        context.contentResolver.delete(uri, null, null)
+                    }
+                }
+            }
+    }
+
+    @Test
     fun systemDirectoryPickerWorkerResumeAndCollisionWriteDirectlyToDocuments() {
         ins.uiAutomation.grantRuntimePermission(
             context.packageName,

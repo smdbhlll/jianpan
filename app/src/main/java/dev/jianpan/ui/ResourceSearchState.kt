@@ -14,9 +14,9 @@ data class FeedResults(
 )
 
 class ResourceSearchState(
-    private val repository: ResourceSearchRepository, private val scope: CoroutineScope,
+    private val repository: ResourceSearchRepository, private val scope: CoroutineScope, initialTab: ResourceTab,
 ) {
-    var tab by mutableStateOf(ResourceTab.SHARES)
+    var tab by mutableStateOf(initialTab)
     var submitted by mutableStateOf("")
         private set
     private val feeds = mutableStateMapOf<ResourceFeed, FeedResults>()

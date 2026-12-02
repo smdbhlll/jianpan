@@ -248,7 +248,7 @@ class ReviewRegressionTest {
             }
             assertTrue("旧账号弹窗必须关闭", device.wait(Until.gone(By.text("新建文件夹")), 5000))
             await("设置").click()
-            await("未登录").click()
+            await("添加网盘").click()
             await("添加115 网盘账号").click()
             await("使用 CK 登录 115")
             await("取消").click()

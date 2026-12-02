@@ -27,6 +27,95 @@ object CloudSpacing {
     val contentWidth = 840.dp
 }
 
+@Immutable
+data class CloudPalette(
+    val isDark: Boolean,
+    val cardSurface: Color,
+    val cardSurfaceMuted: Color,
+    val cardBorder: Color,
+    val selectedSurface: Color,
+    val selectedBorder: Color,
+    val heroStart: Color,
+    val heroEnd: Color,
+    val navSurface: Color,
+    val folder: Color,
+    val folderContainer: Color,
+    val video: Color,
+    val videoContainer: Color,
+    val audio: Color,
+    val audioContainer: Color,
+    val image: Color,
+    val imageContainer: Color,
+    val document: Color,
+    val documentContainer: Color,
+    val success: Color,
+    val successContainer: Color,
+    val warning: Color,
+    val warningContainer: Color,
+    val danger: Color,
+    val dangerContainer: Color,
+)
+
+private val LightCloudPalette =
+    CloudPalette(
+        isDark = false,
+        cardSurface = Color(0xFFFFFFFF),
+        cardSurfaceMuted = Color(0xFFF7F9FC),
+        cardBorder = Color(0xFFE3E9F2),
+        selectedSurface = Color(0xFFEDF3FF),
+        selectedBorder = Color(0xFF8AA8F8),
+        heroStart = Color(0xFFEEF4FF),
+        heroEnd = Color(0xFFE3ECFF),
+        navSurface = Color(0xFFFCFDFF),
+        folder = Color(0xFFD98718),
+        folderContainer = Color(0xFFFEF3DF),
+        video = Color(0xFFD93F5E),
+        videoContainer = Color(0xFFFEECEF),
+        audio = Color(0xFF7048E8),
+        audioContainer = Color(0xFFF1ECFE),
+        image = Color(0xFF0E9082),
+        imageContainer = Color(0xFFE6F7F4),
+        document = Color(0xFF2558D9),
+        documentContainer = Color(0xFFEBF1FF),
+        success = Color(0xFF15803D),
+        successContainer = Color(0xFFE7F7ED),
+        warning = Color(0xFFB45309),
+        warningContainer = Color(0xFFFEF3DC),
+        danger = Color(0xFFCC2929),
+        dangerContainer = Color(0xFFFDECEC),
+    )
+
+private val DarkCloudPalette =
+    CloudPalette(
+        isDark = true,
+        cardSurface = Color(0xFF151B24),
+        cardSurfaceMuted = Color(0xFF11161F),
+        cardBorder = Color(0xFF253042),
+        selectedSurface = Color(0xFF1B2B49),
+        selectedBorder = Color(0xFF5D85E6),
+        heroStart = Color(0xFF1A253A),
+        heroEnd = Color(0xFF151E30),
+        navSurface = Color(0xFF121821),
+        folder = Color(0xFFF3B552),
+        folderContainer = Color(0xFF332714),
+        video = Color(0xFFFF7A93),
+        videoContainer = Color(0xFF351B23),
+        audio = Color(0xFFB49BFF),
+        audioContainer = Color(0xFF271E3E),
+        image = Color(0xFF4FD1C5),
+        imageContainer = Color(0xFF132F2E),
+        document = Color(0xFF85ACFF),
+        documentContainer = Color(0xFF1B2A48),
+        success = Color(0xFF4ADE80),
+        successContainer = Color(0xFF142E20),
+        warning = Color(0xFFFBBF24),
+        warningContainer = Color(0xFF332712),
+        danger = Color(0xFFF87171),
+        dangerContainer = Color(0xFF361A1E),
+    )
+
+val LocalCloudPalette = staticCompositionLocalOf { LightCloudPalette }
+
 private val CloudTypography =
     Typography(
         headlineLarge =
@@ -34,21 +123,24 @@ private val CloudTypography =
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Bold,
                 fontSize = 30.sp,
-                lineHeight = 40.sp,
+                lineHeight = 38.sp,
+                letterSpacing = (-0.4).sp,
             ),
         headlineMedium =
             TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 26.sp,
-                lineHeight = 36.sp,
+                fontSize = 25.sp,
+                lineHeight = 34.sp,
+                letterSpacing = (-0.3).sp,
             ),
         headlineSmall =
             TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 23.sp,
-                lineHeight = 32.sp,
+                fontSize = 22.sp,
+                lineHeight = 30.sp,
+                letterSpacing = (-0.2).sp,
             ),
         titleLarge =
             TextStyle(
@@ -56,20 +148,21 @@ private val CloudTypography =
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 20.sp,
                 lineHeight = 28.sp,
+                letterSpacing = (-0.15).sp,
             ),
         titleMedium =
             TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
-                lineHeight = 24.sp,
+                lineHeight = 23.sp,
             ),
         titleSmall =
             TextStyle(
                 fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
-                lineHeight = 22.sp,
+                lineHeight = 20.sp,
             ),
         bodyLarge =
             TextStyle(
@@ -83,7 +176,7 @@ private val CloudTypography =
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
-                lineHeight = 22.sp,
+                lineHeight = 21.sp,
             ),
         bodySmall =
             TextStyle(
@@ -95,7 +188,7 @@ private val CloudTypography =
         labelLarge =
             TextStyle(
                 fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             ),
@@ -147,82 +240,83 @@ fun CloudTheme(
     val context = LocalContext.current
     val app = context.applicationContext as CloudApp
     val dark = (mode ?: app.themeMode).dark(isSystemInDarkTheme())
+    val palette = if (dark) DarkCloudPalette else LightCloudPalette
     val scheme =
         if (dark)
             darkColorScheme(
-                primary = Color(0xFFADC1FF),
-                onPrimary = Color(0xFF102D68),
-                secondary = Color(0xFFA5BCFF),
-                onSecondary = Color(0xFF102D68),
-                secondaryContainer = Color(0xFF253856),
-                onSecondaryContainer = Color(0xFFD9E5FF),
-                tertiary = Color(0xFFEAC16A),
-                onTertiary = Color(0xFF412D06),
-                tertiaryContainer = Color(0xFF3E3220),
-                onTertiaryContainer = Color(0xFFFFE0A3),
-                onBackground = Color(0xFFE4E7EF),
-                surfaceDim = Color(0xFF101318),
-                surfaceBright = Color(0xFF333A46),
-                surfaceContainerLowest = Color(0xFF141820),
-                surfaceContainerLow = Color(0xFF1A1E26),
-                surfaceContainer = Color(0xFF202630),
-                surfaceContainerHigh = Color(0xFF292F3A),
-                surfaceContainerHighest = Color(0xFF333B48),
-                outline = Color(0xFF8492A8),
-                outlineVariant = Color(0xFF394352),
-                inverseSurface = Color(0xFFE4E7EF),
-                inverseOnSurface = Color(0xFF202938),
-                inversePrimary = Color(0xFF2563EB),
-                surfaceTint = Color(0xFFADC1FF),
-                error = Color(0xFFFFB4AB),
-                onError = Color(0xFF690005),
-                errorContainer = Color(0xFF93000A),
-                onErrorContainer = Color(0xFFFFDAD6),
-                background = Color(0xFF101318),
-                surface = Color(0xFF1A1E26),
-                surfaceVariant = Color(0xFF292F3A),
-                onSurface = Color(0xFFE4E7EF),
-                onSurfaceVariant = Color(0xFFADB6C6),
-                primaryContainer = Color(0xFF253856),
-                onPrimaryContainer = Color(0xFFD9E5FF),
+                primary = Color(0xFF85ACFF),
+                onPrimary = Color(0xFF0A2457),
+                secondary = Color(0xFF94B5F8),
+                onSecondary = Color(0xFF0F2752),
+                secondaryContainer = Color(0xFF1E2D47),
+                onSecondaryContainer = Color(0xFFD8E5FF),
+                tertiary = Color(0xFFF3B552),
+                onTertiary = Color(0xFF3F2804),
+                tertiaryContainer = Color(0xFF352815),
+                onTertiaryContainer = Color(0xFFFFE1AD),
+                onBackground = Color(0xFFE8EDF6),
+                surfaceDim = Color(0xFF0D1117),
+                surfaceBright = Color(0xFF2A3444),
+                surfaceContainerLowest = Color(0xFF11161F),
+                surfaceContainerLow = Color(0xFF151B24),
+                surfaceContainer = Color(0xFF1B2330),
+                surfaceContainerHigh = Color(0xFF222C3C),
+                surfaceContainerHighest = Color(0xFF2B374A),
+                outline = Color(0xFF7F90AA),
+                outlineVariant = Color(0xFF2B3648),
+                inverseSurface = Color(0xFFE8EDF6),
+                inverseOnSurface = Color(0xFF17202E),
+                inversePrimary = Color(0xFF2558D9),
+                surfaceTint = Color(0xFF85ACFF),
+                error = Color(0xFFF87171),
+                onError = Color(0xFF5B0B0B),
+                errorContainer = Color(0xFF47181B),
+                onErrorContainer = Color(0xFFFFD8D6),
+                background = Color(0xFF0D1117),
+                surface = Color(0xFF151B24),
+                surfaceVariant = Color(0xFF222C3C),
+                onSurface = Color(0xFFE8EDF6),
+                onSurfaceVariant = Color(0xFF9AA8BE),
+                primaryContainer = Color(0xFF1D2E4F),
+                onPrimaryContainer = Color(0xFFDCE8FF),
             )
         else
             lightColorScheme(
-                primary = Color(0xFF3155D9),
+                primary = Color(0xFF2558D9),
                 onPrimary = Color.White,
-                secondary = Color(0xFF365F9B),
+                secondary = Color(0xFF3B63A8),
                 onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE9EFF6),
-                onSecondaryContainer = Color(0xFF193B75),
-                tertiary = Color(0xFF976417),
+                secondaryContainer = Color(0xFFE9F0FA),
+                onSecondaryContainer = Color(0xFF18366B),
+                tertiary = Color(0xFFB36B12),
                 onTertiary = Color.White,
-                tertiaryContainer = Color(0xFFFFF1D5),
+                tertiaryContainer = Color(0xFFFEF2DB),
                 onTertiaryContainer = Color(0xFF4D3309),
-                onBackground = Color(0xFF202938),
-                surfaceVariant = Color(0xFFEDF1F7),
-                surfaceDim = Color(0xFFDDE3ED),
+                onBackground = Color(0xFF161F2E),
+                surfaceVariant = Color(0xFFECF1F8),
+                surfaceDim = Color(0xFFDCE3EE),
                 surfaceBright = Color.White,
-                surfaceContainerLowest = Color(0xFFF8FAFD),
-                surfaceContainerLow = Color(0xFFF3F6FB),
-                surfaceContainer = Color(0xFFEDF1F7),
-                surfaceContainerHigh = Color(0xFFE7EDF5),
-                surfaceContainerHighest = Color(0xFFE0E7F0),
-                outline = Color(0xFF7B8BA2),
-                outlineVariant = Color(0xFFDCE3ED),
-                inverseSurface = Color(0xFF293341),
-                inverseOnSurface = Color(0xFFF3F6FB),
-                inversePrimary = Color(0xFFA5BCFF),
-                surfaceTint = Color(0xFF3155D9),
-                error = Color(0xFFB3261E),
+                surfaceContainerLowest = Color(0xFFFFFFFF),
+                surfaceContainerLow = Color(0xFFF6F8FC),
+                surfaceContainer = Color(0xFFEEF2F8),
+                surfaceContainerHigh = Color(0xFFE6ECF5),
+                surfaceContainerHighest = Color(0xFFDCE4F0),
+                outline = Color(0xFF7A8BA3),
+                outlineVariant = Color(0xFFDCE3EE),
+                inverseSurface = Color(0xFF1E2838),
+                inverseOnSurface = Color(0xFFF4F6FA),
+                inversePrimary = Color(0xFF85ACFF),
+                surfaceTint = Color(0xFF2558D9),
+                error = Color(0xFFCC2929),
                 onError = Color.White,
-                errorContainer = Color(0xFFFCE8E6),
-                onErrorContainer = Color(0xFF601410),
-                background = Color(0xFFF5F7FB),
-                surface = Color.White,
-                onSurface = Color(0xFF202938),
-                onSurfaceVariant = Color(0xFF647187),
-                primaryContainer = Color(0xFFE9EEFF),
-                onPrimaryContainer = Color(0xFF243C8F),
+                errorContainer = Color(0xFFFDECEC),
+                onErrorContainer = Color(0xFF6A1414),
+                background = Color(0xFFF4F6FA),
+                surface = Color(0xFFFFFFFF),
+                onSurface = Color(0xFF161F2E),
+                onSurfaceVariant = Color(0xFF5D6B82),
+                primaryContainer = Color(0xFFE6EEFF),
+                onPrimaryContainer = Color(0xFF143487),
             )
     SideEffect {
         (context as? Activity)?.let { activity ->
@@ -232,21 +326,25 @@ fun CloudTheme(
             }
         }
     }
-    MaterialTheme(
-        colorScheme = scheme,
-        typography = CloudTypography,
-        shapes =
-            Shapes(
-                extraSmall = RoundedCornerShape(8.dp),
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(20.dp),
-                extraLarge = RoundedCornerShape(24.dp),
-            ),
-        content = content,
-    )
+    CompositionLocalProvider(LocalCloudPalette provides palette) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = CloudTypography,
+            shapes =
+                Shapes(
+                    extraSmall = RoundedCornerShape(8.dp),
+                    small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(16.dp),
+                    large = RoundedCornerShape(20.dp),
+                    extraLarge = RoundedCornerShape(26.dp),
+                ),
+            content = content,
+        )
+    }
 }
 
+val CloudColors: CloudPalette
+    @Composable get() = LocalCloudPalette.current
 val CloudBlue: Color
     @Composable get() = MaterialTheme.colorScheme.primary
 val CloudBg: Color

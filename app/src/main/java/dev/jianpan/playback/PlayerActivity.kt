@@ -53,6 +53,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
+import dev.jianpan.CloudInlineLoadingDots
+import dev.jianpan.cloudLoadingEdge
 import dev.jianpan.CloudApp
 import dev.jianpan.CloudMenuChoice
 import dev.jianpan.CloudMenuLink
@@ -151,6 +153,7 @@ class PlayerActivity : ComponentActivity() {
     private var speed by mutableFloatStateOf(1f)
     private var routeIndex by mutableIntStateOf(-1)
     private var resolving by mutableStateOf(false)
+    private var buffering by mutableStateOf(false)
     private var resolveJob: Job? = null
     private var resolveVersion = 0
     private var refreshedRoute = -1
@@ -360,6 +363,7 @@ class PlayerActivity : ComponentActivity() {
                             }
 
                             override fun onPlaybackStateChanged(playbackState: Int) {
+                                buffering = playbackState == Player.STATE_BUFFERING
                                 if (
                                     playbackState == Player.STATE_ENDED &&
                                         c.playWhenReady &&
@@ -589,6 +593,11 @@ class PlayerActivity : ComponentActivity() {
                     Modifier.fillMaxSize()
                         .background(Color.Black)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .cloudLoadingEdge(
+                            active = (!ready || resolving || buffering) && !inPip,
+                            thickness = 3.dp,
+                            onDark = true,
+                        )
                 ) {
                     if (ready)
                         AndroidView(
@@ -724,22 +733,22 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     if ((!ready || resolving) && !inPip)
-                        Column(
-                            Modifier.align(Alignment.Center)
-                                .background(Color(0xE6191C24), RoundedCornerShape(20.dp))
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        Row(
+                            Modifier.align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .background(Color(0xB8141821), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CircularProgressIndicator(
-                                Modifier.size(28.dp),
+                            CloudInlineLoadingDots(
                                 color = Color(0xFFA5BCFF),
-                                strokeWidth = 2.dp,
+                                dotSize = 4.dp,
                             )
-                            Spacer(Modifier.height(14.dp))
                             Text(
                                 if (ready) "正在连接播放线路" else "正在加载播放器",
                                 color = Color.White,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.labelMedium,
                             )
                         }
                     panels

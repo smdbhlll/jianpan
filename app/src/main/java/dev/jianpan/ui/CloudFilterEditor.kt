@@ -2,6 +2,7 @@ package dev.jianpan.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -89,10 +90,6 @@ internal fun CloudFilterEditor(
     save: () -> Unit,
 ) {
     val errors = remember(filter) { filter.errors() }
-    HorizontalDivider(
-        Modifier.padding(top = 8.dp),
-        color = MaterialTheme.colorScheme.outlineVariant,
-    )
     CloudToggleRow("启用文件过滤", filter.enabled, enabled) {
         change(filter.copy(enabled = it))
     }
@@ -102,6 +99,7 @@ internal fun CloudFilterEditor(
             OutlinedButton(
                 onClick = { menu = true },
                 enabled = enabled,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("过滤时机：" + if (filter.beforeDownload) "下载前精确过滤" else "离线完成后整理")
@@ -121,8 +119,13 @@ internal fun CloudFilterEditor(
             if (filter.beforeDownload) "先读取文件清单再提交，可能需要等待解析。"
             else "先提交全部文件，完成后在独立子目录内整理；不匹配文件移入回收站。",
             style = MaterialTheme.typography.bodySmall,
+            color = CloudMuted,
         )
-        Text("按单个文件筛选，所有条件同时满足才保留", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "按单个文件筛选，所有已填条件同时满足才会保留。",
+            style = MaterialTheme.typography.bodySmall,
+            color = CloudMuted,
+        )
         fun message(key: String, fallback: String) = errors[key] ?: fallback
         CloudTextField(
             filter.include,
@@ -217,6 +220,7 @@ internal fun CloudFilterEditor(
             OutlinedButton(
                 onClick = { menu = true },
                 enabled = enabled,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -256,7 +260,12 @@ internal fun CloudFilterEditor(
             maxLines = 2,
         )
     }
-    TextButton(onClick = save, enabled = enabled && (!filter.enabled || errors.isEmpty())) {
+    FilledTonalButton(
+        onClick = save,
+        enabled = enabled && (!filter.enabled || errors.isEmpty()),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    ) {
         Text("保存过滤设置")
     }
 }

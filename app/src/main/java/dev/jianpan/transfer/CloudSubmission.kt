@@ -169,6 +169,13 @@ class CloudSubmissionStore(context: Context) {
         save(state.value.filterNot { it.id == id })
     }
 
+    @Synchronized
+    fun forgetProfile(profile: String): List<String> {
+        val removed = state.value.filter { it.profile == profile }
+        if (removed.isNotEmpty()) save(state.value.filterNot { it.profile == profile })
+        return removed.map { it.id }
+    }
+
     private fun save(tasks: List<CloudSubmission>) {
         check(
             prefs.edit().putString("tasks", JSONArray(tasks.map { it.json() }).toString()).commit()
