@@ -1,6 +1,7 @@
 package dev.jianpan
 
 import dev.jianpan.core.*
+import dev.jianpan.ui.FeedResults
 import dev.jianpan.ui.mergeShareResults
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.*
@@ -66,5 +67,13 @@ class ResourceSearchTest {
             assertTrue(page.incomplete); assertTrue(page.next)
             assertEquals(3, server.requestCount)
         }
+    }
+
+    @Test fun feedResultsShowLoadMoreUnlessRetryingTheSameNextPage() {
+        assertTrue(FeedResults(page = 1, more = true).showLoadMore)
+        assertTrue(FeedResults(page = 1, more = true, error = "部分详情暂未读到", retryPage = 1, partial = true).showLoadMore)
+        assertTrue(FeedResults(page = 1, more = true, error = "搜索超时", retryPage = 1).showLoadMore)
+        assertFalse(FeedResults(page = 1, more = true, error = "搜索超时", retryPage = 2).showLoadMore)
+        assertFalse(FeedResults(page = 1, more = false, error = "部分详情暂未读到", retryPage = 1, partial = true).showLoadMore)
     }
 }

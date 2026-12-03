@@ -1,6 +1,68 @@
-# 简盘 0.8.23
+# 简盘
+
+![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
+![targetSdk 36](https://img.shields.io/badge/targetSdk-36-4285F4)
+![Kotlin 2.2](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
 
 将百度网盘与 115 网盘整合在同一个 Android 应用中，原名“简盘融合版”。正式包名 `dev.jianpan.unified`，可覆盖升级融合版；与旧版 `dev.jianpan`、`dev.jianpan.cloud115` 独立，可同时安装。最低 Android 10，目标 API 36。
+
+> 简盘是非官方客户端，与百度网盘、115 网盘无隶属或合作关系。应用使用你自己的账号，不会把 Cookie 上传到第三方服务器；请遵守对应网盘的服务条款。
+
+## 功能概览
+
+- **双网盘统一界面**：百度网盘与 115 网盘共用文件、传输、设置和播放器界面，支持多账号切换。
+- **文件管理**：浏览、搜索、排序、类型筛选、新建、重命名、移动、复制、删除、回收站、分享转存与缩略图预览。
+- **后台传输**：基于 WorkManager，支持暂停、续传、直链刷新、原文件校验、分段下载和系统目录写入。
+- **视频播放**：Media3 播放内核，支持原画/转码线路、音轨与字幕、倍速、后台播放、画中画、手势控制和本机续播。
+- **资源搜索**：百度与 115 分享搜索、磁力搜索，以及 115 云下载（magnet / ed2k）。
+- **外观与适配**：白/暗/跟随系统主题，手机和平板自适应布局。
+
+## 下载与安装
+
+仓库不包含 APK、签名密钥或账号数据。需要安装包时，可在 [Releases](../../releases) 查看已构建版本，或按下方说明自行构建。
+
+## 构建
+
+环境要求：
+
+- JDK 17
+- Android SDK Platform 36、Build-Tools 36.0.0
+- 在 `local.properties` 中设置 `sdk.dir`，或设置 `ANDROID_HOME`
+
+```bash
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
+```
+
+调试包路径为 `app/build/outputs/apk/debug/app-debug.apk`，其包名带 `.verification` 后缀，可与正式包共存。
+
+发布构建需要自备签名配置 `signing/release.properties`：
+
+```bash
+./gradlew assembleRelease
+```
+
+产物位于 `app/build/outputs/apk/release/app-release.apk`。签名文件、`local.properties`、构建缓存与验证日志均已加入 `.gitignore`。
+
+## 隐私与安全
+
+- 登录 Cookie 仅保存在本机，使用 Android Keystore 派生的密钥加密；应用不接入自建中转服务器。
+- 资源搜索会把关键词发送给公开搜索站点，但不会发送网盘 Cookie。
+- 导出的登录备份使用用户设置的密码加密；请勿在 Issue、日志或截图中粘贴 Cookie、密码或分享提取码。
+- 发现安全问题请参考 [SECURITY.md](SECURITY.md)。
+
+## 文档
+
+- [界面设计说明](docs/UI-REFRESH-0.8.0.md)
+- [115 接口研究](docs/115-API-RESEARCH.md)
+- [百度接口研究](docs/API-RESEARCH.md)
+- [目录中的版本验证记录](docs/)
+
+以下为按版本倒序整理的更新说明。
+
+## 0.8.24 传输与资源搜索修复
+
+在移除确认框中等待下载完成后再确认，会保留已下载的文件。网盘分享搜索遇到部分详情读取失败时，仍可加载该来源的下一页。修复了以大量空白字符开头的文件被误判为空，以及部分 115 原图通过校验后仍无法显示的问题。
 
 ## 0.8.23 下载与账号管理
 
@@ -148,15 +210,12 @@
 
 0.7.23 修复外部云下载窗口确认后因新增进度条而增高、闪动的问题，提交进度显示在原确认按钮内。取消、返回及提交完成时先移除弹窗，并关闭外部窗口退出动画，减少关闭延迟。详见 [更新说明](docs/CHANGELOG-UNIFIED-0.7.23.md)。
 
-## 构建与验证
+## 验证范围
 
-```bash
-./gradlew testDebugUnitTest connectedDebugAndroidTest
-./gradlew assembleRelease lintRelease
-```
+开发环境使用本地单元测试与 Android 模拟器验证。真实百度／115 账号、厂商手机和中国大陆运营商网络未完成端到端验证；模拟服务通过不代表服务端风控、会员权限、全部 HDR／杜比视界格式或全部设备均可用。
 
-正式 APK 为 `app/build/outputs/apk/release/app-release.apk`；调试包使用 `dev.jianpan.unified.verification`，便于与正式包共存。发布使用工作目录的个人签名配置，签名密钥不进入 APK。
+历史记录可参考 [0.7.5 验证](docs/VERIFICATION-UNIFIED-0.7.5.md)、[0.7.4 验证](docs/VERIFICATION-UNIFIED-0.7.4.md)、[0.7.3 验证](docs/VERIFICATION-UNIFIED-0.7.3.md)、[0.7.2 验证](docs/VERIFICATION-UNIFIED-0.7.2.md)、[0.7.1 验证](docs/VERIFICATION-UNIFIED-0.7.1.md) 和 [0.7.0 验证](docs/VERIFICATION-UNIFIED-0.7.0.md)。
 
-本次播放优化与交付范围见 [0.7.5 验证](docs/VERIFICATION-UNIFIED-0.7.5.md)；菜单调整见 [0.7.4 验证](docs/VERIFICATION-UNIFIED-0.7.4.md)；文件夹排序验证见 [0.7.3 验证](docs/VERIFICATION-UNIFIED-0.7.3.md)；上一版审核与界面统一记录见 [0.7.2 验证](docs/VERIFICATION-UNIFIED-0.7.2.md)；云下载协议修复记录见 [0.7.1 验证](docs/VERIFICATION-UNIFIED-0.7.1.md)；整合版原始记录见 [docs/VERIFICATION-UNIFIED-0.7.0.md](docs/VERIFICATION-UNIFIED-0.7.0.md)。真实百度／115 账号、厂商手机与中国大陆运营商网络未在开发环境完成端到端验证；模拟服务通过不代表服务端风控、会员权限、全部 HDR／杜比视界格式或全部设备均可用。
+## 许可证
 
-源码、构建与测试记录留在工作目录；`/gdrive` 仅写入验证通过的最终 APK。
+本项目尚未指定开源许可证。第三方组件、字体、图标与网盘品牌资源遵循各自许可，详见 [第三方声明](app/src/main/assets/third-party-notices.txt)。

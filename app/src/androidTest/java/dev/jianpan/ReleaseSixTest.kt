@@ -451,6 +451,7 @@ class ReleaseSixTest {
                     .putString("downloadFolderName", "下载验证目录")
                     .commit()
                 var taskId = ""
+                var incompleteId = ""
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { a ->
                         ViewModelProvider(a)[CloudModel::class.java].apply {
@@ -463,26 +464,30 @@ class ReleaseSixTest {
                     await("测试目录").longClick()
                     await("下载").click()
                     await("更改").click()
+                    val useButton =
+                        By.text(
+                                java.util.regex.Pattern.compile(
+                                    "(?i)use this folder|使用此文件夹"
+                                )
+                            )
+                            .enabled(true)
                     assertTrue(
                         device.wait(
-                            Until.hasObject(By.pkg("com.google.android.documentsui")),
+                            Until.hasObject(
+                                By.pkg(
+                                    java.util.regex.Pattern.compile(
+                                        "com\\.(google\\.)?android\\.documentsui"
+                                    )
+                                )
+                            ),
                             10000,
-                        )
+                        ) || device.wait(Until.hasObject(useButton), 2000)
                     )
                     Thread.sleep(700) // Let the system picker finish its window transition.
                     device.executeShellCommand("screencap -p /data/local/tmp/v06-system-picker.png")
                     val use =
-                        device.wait(
-                            Until.findObject(
-                                By.text(
-                                        java.util.regex.Pattern.compile(
-                                            "(?i)use this folder|使用此文件夹"
-                                        )
-                                    )
-                                    .enabled(true)
-                            ),
-                            10000,
-                        ) ?: error("目录选择器未显示可用的授权按钮")
+                        device.wait(Until.findObject(useButton), 10000)
+                            ?: error("目录选择器未显示可用的授权按钮")
                     use.click()
                     device
                         .wait(
@@ -578,11 +583,72 @@ class ReleaseSixTest {
                                         c.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR
                                 } ?: false
                         assertTrue("文件夹下载应保留空目录", emptyExists)
+                        assertEquals(PAUSED, partial.status)
+                        lateinit var model: CloudModel
+                        scenario.onActivity { a ->
+                            model = ViewModelProvider(a)[CloudModel::class.java]
+                            model.transferAction(partial, "pause")
+                            assertEquals(DONE, app.transfers.get(task.id)?.status)
+                            model.transferAction(partial, "remove")
+                        }
+                        eventually("已完成下载记录应已移除") {
+                            var removed = false
+                            ins.runOnMainSync {
+                                removed = app.transfers.get(task.id) == null && !model.busy
+                            }
+                            removed
+                        }
+                        assertArrayEquals(
+                            "使用旧快照移除已完成任务后必须保留 SAF 文档",
+                            bytes,
+                            app.contentResolver.openInputStream(uri)!!.use { it.readBytes() },
+                        )
+                        val incompleteUri =
+                            DocumentDownloads.create(app, tree, "测试目录/子目录/unfinished.bin")
+                        app.contentResolver.openOutputStream(incompleteUri)!!.use {
+                            it.write("partial".toByteArray())
+                        }
+                        val incomplete =
+                            Transfer(
+                                upload = false,
+                                node =
+                                    Node(
+                                        12,
+                                        "/测试目录/子目录/unfinished.bin",
+                                        "unfinished.bin",
+                                        false,
+                                        100,
+                                    ),
+                                local = incompleteUri.toString(),
+                                treeUri = tree.toString(),
+                                status = PAUSED,
+                                done = 7,
+                                total = 100,
+                                owner = app.session.accountId(),
+                            )
+                        app.transfers.add(incomplete)
+                        incompleteId = incomplete.id
+                        scenario.onActivity { model.transferAction(incomplete, "remove") }
+                        eventually("未完成下载记录应已移除") {
+                            var removed = false
+                            ins.runOnMainSync {
+                                removed = app.transfers.get(incomplete.id) == null && !model.busy
+                            }
+                            removed
+                        }
+                        val incompleteExists =
+                            runCatching {
+                                app.contentResolver.openInputStream(incompleteUri)?.use { true }
+                                    ?: false
+                            }
+                                .getOrDefault(false)
+                        assertFalse("未完成下载移除应清理 SAF 文档", incompleteExists)
                     } finally {
                         if (taskId.isNotBlank()) {
                             TransferWorker.pause(context, app.transfers, taskId)
                             app.transfers.remove(taskId)
                         }
+                        if (incompleteId.isNotBlank()) app.transfers.remove(incompleteId)
                         runCatching {
                             DocumentsContract.deleteDocument(
                                 app.contentResolver,

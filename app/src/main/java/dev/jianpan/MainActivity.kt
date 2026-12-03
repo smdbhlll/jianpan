@@ -229,7 +229,7 @@ private fun CloudScreenContent(
     var details by remember { mutableStateOf<Node?>(null) }
     var textPreview by remember { mutableStateOf<Node?>(null) }
     var picture by remember { mutableStateOf<Node?>(null) }
-    var exportTask by remember { mutableStateOf<Transfer?>(null) }
+    var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     val downloadFolderPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) model.chooseDownloadTree(uri)
@@ -244,9 +244,9 @@ private fun CloudScreenContent(
         rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/octet-stream")
         ) { uri ->
-            val task = exportTask
+            val task = exportTaskId?.let(model.app.transfers::get)
             if (uri != null && task != null) model.export(task, uri)
-            exportTask = null
+            exportTaskId = null
         }
     fun doLogin() {
         if (model.is115) cookieDialog = true
@@ -569,7 +569,7 @@ private fun CloudScreenContent(
                                         )
                                     1 ->
                                         TransfersScreen(model) { t ->
-                                            exportTask = t
+                                            exportTaskId = t.id
                                             export.launch(t.node.name)
                                         }
                                     2 ->

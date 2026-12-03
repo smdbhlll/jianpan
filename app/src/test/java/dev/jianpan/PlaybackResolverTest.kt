@@ -73,7 +73,7 @@ class PlaybackResolverTest {
     }
 
     @Test
-    fun signedWebDownloadUsesPostWithFreshSignature() {
+    fun signedWebDownloadUsesGetWithFreshSignature() {
         val server = MockWebServer()
         server.enqueue(
             MockResponse()
@@ -92,11 +92,11 @@ class PlaybackResolverTest {
         server.takeRequest()
         server.takeRequest()
         val req = server.takeRequest()
-        assertEquals("POST", req.method)
-        val body = java.net.URLDecoder.decode(req.body.readUtf8(), "UTF-8")
-        assertTrue(body.contains("sign=" + PanApi.webSign("key", "abc")))
-        assertTrue(body.contains("fidlist=[1]"))
-        assertTrue(body.contains("timestamp=1234"))
+        assertEquals("GET", req.method)
+        val query = req.requestUrl!!
+        assertEquals(PanApi.webSign("key", "abc"), query.queryParameter("sign"))
+        assertEquals("[1]", query.queryParameter("fidlist"))
+        assertEquals("1234", query.queryParameter("timestamp"))
         server.shutdown()
     }
 }

@@ -38,9 +38,13 @@ private fun transferCategory(task: Transfer) =
 @Composable
 internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var remove by remember { mutableStateOf<Transfer?>(null) }
+    var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     val all by model.transfers.collectAsState()
     val shown = all.filter { transferCategory(it) == tab }.asReversed()
+    val removeTask = removeId?.let { id -> all.firstOrNull { it.id == id } }
+    LaunchedEffect(removeId, removeTask == null) {
+        if (removeId != null && removeTask == null) removeId = null
+    }
     Column(Modifier.fillMaxSize()) {
         Surface(
             modifier =
@@ -123,7 +127,7 @@ internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
                             if (task.upload && task.status == DONE)
                                 model.api.displayPath(parentPath(task.node.path))
                             else "",
-                        remove = { remove = task },
+                        remove = { removeId = task.id },
                         action = { model.transferAction(task, it) },
                         export = { export(task) },
                     )
@@ -131,27 +135,30 @@ internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
             }
         }
     }
-    remove?.let { task ->
+    removeTask?.let { task ->
         CloudDialog(
-            onDismissRequest = { remove = null },
+            onDismissRequest = { removeId = null },
             title = { Text("移除传输记录？") },
             text = {
                 Text(
-                    if (task.status == DONE && !task.upload) "已完成的下载文件会保留。"
-                    else "未完成的传输会停止，并清理临时文件。"
+                    when {
+                        task.status == DONE && !task.upload -> "已完成的下载文件会保留。"
+                        task.status == DONE -> "已上传到网盘的文件会保留。"
+                        else -> "未完成的传输会停止，并清理临时文件。"
+                    }
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        remove = null
+                        removeId = null
                         model.transferAction(task, "remove")
                     }
                 ) {
                     Text("移除")
                 }
             },
-            dismissButton = { TextButton(onClick = { remove = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { removeId = null }) { Text("取消") } },
         )
     }
 }

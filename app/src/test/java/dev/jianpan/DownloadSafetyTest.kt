@@ -12,6 +12,24 @@ import org.junit.Test
 
 class DownloadSafetyTest {
     @Test
+    fun whitespaceAtStartOfDocumentIsPreserved() {
+        val text = " ".repeat(4096) + "正文"
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(text))
+            val dir = Files.createTempDirectory("document").toFile()
+            try {
+                val file = File(dir, "document.txt")
+                DownloadEngine(OkHttpClient()).download(
+                    MediaSource(server.url("/document").toString()), file, text.toByteArray().size.toLong(),
+                ) { _, _, _ -> }
+                assertEquals(text, file.readText())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
     fun ignoredRangeStartsFromZero() {
         val server = MockWebServer()
         server.enqueue(MockResponse().setBody("abcdef"))

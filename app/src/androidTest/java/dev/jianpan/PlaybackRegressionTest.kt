@@ -9,9 +9,11 @@ import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.jianpan.core.MediaRequestAuth
 import dev.jianpan.core.MediaSource
 import dev.jianpan.core.Node
 import dev.jianpan.core.OriginalAccess
+import dev.jianpan.core.Pan115Api
 import dev.jianpan.core.PanApi
 import dev.jianpan.playback.PlaybackService
 import dev.jianpan.playback.PlayerActivity
@@ -140,13 +142,22 @@ class PlaybackRegressionTest {
                 }
                 .toByteArray()
         bitmap.recycle()
+        val cookie = "UID=123_A1; CID=fixture-cid; SEID=fixture-seid"
+        val auth = MediaRequestAuth(cookie, "cdn.115cdn.net")
         val http =
             OkHttpClient.Builder()
                 .addInterceptor { chain ->
                     val request = chain.request()
                     val accepted =
-                        request.header("User-Agent") == "netdisk" &&
-                            request.header("Referer") == PanApi.MEDIA_REFERER
+                        if (request.url.host == "cdn.115cdn.net")
+                            request.header("User-Agent") == Pan115Api.UA &&
+                                request.header("Referer") == Pan115Api.REFERER &&
+                                request.header("Cookie") == null &&
+                                request.tag(MediaRequestAuth::class.java) == auth
+                        else
+                            request.header("User-Agent") == "netdisk" &&
+                                request.header("Referer") == PanApi.MEDIA_REFERER &&
+                                request.tag(MediaRequestAuth::class.java) == null
                     Response.Builder()
                         .request(request)
                         .protocol(Protocol.HTTP_1_1)
@@ -160,25 +171,59 @@ class PlaybackRegressionTest {
                         .build()
                 }
                 .build()
-        val prepared =
-            OriginalAccess(http)
-                .prepare(
-                    MediaSource("https://pan.baidu.com/review.png", userAgent = "netdisk"),
-                    bytes.size.toLong(),
-                    mediaOnly = false,
-                )
         val loader = coil.ImageLoader.Builder(app).okHttpClient(http).diskCache(null).build()
         try {
-            val result =
+            val baidu =
+                OriginalAccess(http)
+                    .prepare(
+                        MediaSource("https://pan.baidu.com/review.png", userAgent = "netdisk"),
+                        bytes.size.toLong(),
+                        mediaOnly = false,
+                    )
+            val baiduResult =
                 loader.execute(
                     app.originalImageRequest(
                         Node(3, "/review.png", "review.png", false, bytes.size.toLong()),
-                        prepared,
+                        baidu,
                     )
                 )
             assertTrue(
-                "The profile accepted by the probe must also load in PictureDialog; got $result",
-                result is coil.request.SuccessResult,
+                "The profile accepted by the probe must also load in PictureDialog; got $baiduResult",
+                baiduResult is coil.request.SuccessResult,
+            )
+
+            val cloud115 =
+                OriginalAccess(http)
+                    .prepare(
+                        MediaSource(
+                            "https://cdn.115cdn.net/review.png",
+                            userAgent = Pan115Api.UA,
+                            referer = Pan115Api.REFERER,
+                            fixedUserAgent = true,
+                            cookie = cookie,
+                            cookieHost = "cdn.115cdn.net",
+                        ),
+                        bytes.size.toLong(),
+                        mediaOnly = false,
+                    )
+            val cloud115Request =
+                app.originalImageRequest(
+                    Node(
+                        4,
+                        "/review-115.png",
+                        "review-115.png",
+                        false,
+                        bytes.size.toLong(),
+                        provider = "115",
+                        remoteId = "4",
+                    ),
+                    cloud115,
+                )
+            assertNull(cloud115Request.headers["Cookie"])
+            val cloud115Result = loader.execute(cloud115Request)
+            assertTrue(
+                "115 original image must keep MediaRequestAuth tag in Coil; got $cloud115Result",
+                cloud115Result is coil.request.SuccessResult,
             )
         } finally {
             loader.shutdown()

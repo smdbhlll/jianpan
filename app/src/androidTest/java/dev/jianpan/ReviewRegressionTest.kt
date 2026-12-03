@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.jianpan.core.*
+import dev.jianpan.transfer.*
 import dev.jianpan.ui.CloudModel
 import java.io.File
 import java.io.IOException
@@ -363,6 +364,79 @@ class ReviewRegressionTest {
                 shot("${mode.name.lowercase()}-create-share")
                 await("取消").click()
             }
+        }
+    }
+
+    @Test
+    fun transferRemoveDialogTracksLatestState() {
+        signedIn()
+        bind(fixture())
+        val owner = app.session.accountId()
+        val upload =
+            Transfer(
+                upload = true,
+                node = Node(102, "/archive.zip", "archive.zip", false, 100),
+                local = "",
+                status = RUNNING,
+                done = 50,
+                total = 100,
+                owner = owner,
+            )
+        val download =
+            Transfer(
+                upload = false,
+                node = Node(101, "/report.bin", "report.bin", false, 100),
+                local = "",
+                status = RUNNING,
+                done = 40,
+                total = 100,
+                owner = owner,
+            )
+        listOf(upload, download).forEach(app.transfers::add)
+        fun refreshAccessibility() {
+            if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var model: CloudModel
+                scenario.onActivity {
+                    model = ViewModelProvider(it)[CloudModel::class.java]
+                    model.openPage(1)
+                }
+                eventually("初始状态已就绪") { !model.busy }
+                description("移除 report.bin").click()
+                await("移除传输记录？")
+                await("未完成的传输会停止，并清理临时文件。")
+                app.transfers.update(download.id) { it.copy(status = DONE, done = it.total) }
+                scenario.onActivity {
+                    model.transferAction(download, "pause")
+                    model.transferAction(download.copy(status = PAUSED), "resume")
+                }
+                assertEquals(DONE, app.transfers.get(download.id)?.status)
+                refreshAccessibility()
+                await("已完成的下载文件会保留。")
+                scenario.recreate()
+                scenario.onActivity { model = ViewModelProvider(it)[CloudModel::class.java] }
+                refreshAccessibility()
+                await("已完成的下载文件会保留。")
+                await("移除").click()
+                eventually("下载记录应已移除") {
+                    app.transfers.get(download.id) == null && !model.busy
+                }
+
+                refreshAccessibility()
+                description("移除 archive.zip").click()
+                await("未完成的传输会停止，并清理临时文件。")
+                app.transfers.update(upload.id) { it.copy(status = DONE, done = it.total) }
+                refreshAccessibility()
+                await("已上传到网盘的文件会保留。")
+                await("移除").click()
+                eventually("上传记录应已移除") {
+                    app.transfers.get(upload.id) == null && !model.busy
+                }
+            }
+        } finally {
+            listOf(upload, download).forEach { app.transfers.remove(it.id) }
         }
     }
 }

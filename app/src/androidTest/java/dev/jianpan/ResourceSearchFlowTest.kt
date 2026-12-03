@@ -1,11 +1,13 @@
 package dev.jianpan
 
+import android.os.Build
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.jianpan.core.*
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
@@ -220,6 +222,94 @@ class ResourceSearchFlowTest {
                     inject("resourceSearch", originalResources)
                     inject("magnetSearch", originalMagnets)
                     listOf(other, baidu).forEach { app.storedSession(it).clear(); app.profiles.remove(it.id) }
+                }
+            }
+        }
+    }
+
+    @Test fun partialDetailFailureKeepsLoadMoreAndRetriesFailedPage() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as CloudApp
+        val device = UiDevice.getInstance(instrumentation)
+        val prefs = instrumentation.targetContext.getSharedPreferences("settings", 0)
+        val originalTab = prefs.getString("defaultResourceTab", null)
+        val originalResources = app.resourceSearch
+        val originalMagnets = app.magnetSearch
+        val page2Fail = AtomicBoolean(true)
+        val paths = CopyOnWriteArrayList<String>()
+        fun text(label: String) = device.wait(Until.findObject(By.text(label)), 12000) ?: error("未显示 $label")
+        fun inject(name: String, value: Any) {
+            app.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(app, value)
+        }
+        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+        val http = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        MockWebServer().use { server ->
+            server.useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    paths.add(path)
+                    return when (path) {
+                        "/search" -> MockResponse().setBody("""<h1 class="search-title">搜索结果0条</h1>""")
+                        "/bts/data/api/search" -> MockResponse().setBody("""{"code":200,"data":[]}""")
+                        "/index.php/vod/search/wd/course.html" -> MockResponse().setBody(
+                            """<div class="video-info-header"><h3><a href="/index.php/vod/detail/id/1.html">课程1</a></h3></div>""" +
+                                """<div class="video-info-header"><h3><a href="/index.php/vod/detail/id/2.html">课程2</a></h3></div>""" +
+                                """<a href="/index.php/vod/search/page/2/wd/course.html">下一页</a>"""
+                        )
+                        "/index.php/vod/detail/id/1.html" ->
+                            MockResponse().setBody("""<div id="download-list"><div class="module-row-one"><a data-clipboard-text="https://anxia.com/s/p1"><h4>第1页课程</h4></a></div></div>""")
+                        "/index.php/vod/detail/id/2.html" -> MockResponse().setResponseCode(500)
+                        "/index.php/vod/search/page/2/wd/course.html" ->
+                            if (page2Fail.get()) MockResponse().setResponseCode(500)
+                            else MockResponse().setBody("""<div class="video-info-header"><h3><a href="/index.php/vod/detail/id/3.html">课程3</a></h3></div>""")
+                        "/index.php/vod/detail/id/3.html" ->
+                            MockResponse().setBody("""<div id="download-list"><div class="module-row-one"><a data-clipboard-text="https://pan.baidu.com/s/1p2"><h4>第2页课程</h4></a></div></div>""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val origin = server.url("/")
+            try {
+                prefs.edit().remove("defaultResourceTab").commit()
+                instrumentation.runOnMainSync {
+                    inject("resourceSearch", ResourceSearchRepository(origin, origin, http))
+                    inject("magnetSearch", MagnetSearchRepository(mapOf(MagnetSource.BTSOW to listOf(origin.toString())), http))
+                }
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    text("资源搜索").click()
+                    text("网盘分享")
+                    (device.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000)
+                        ?: error("未找到搜索输入框")).click()
+                    device.waitForIdle(1000)
+                    device.executeShellCommand("input text course")
+                    device.waitForIdle(1000)
+                    if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    (device.wait(Until.findObject(By.desc("搜索资源").enabled(true)), 6000)
+                        ?: error("未找到可点击的「搜索资源」按钮")).click()
+                    text("第1页课程")
+                    text("二小盘：部分详情暂未读到 · 重试第 1 页")
+                    text("加载更多 · 二小盘").click()
+
+                    text("二小盘：搜索站点返回 HTTP 500 · 重试")
+                    assertTrue(device.wait(Until.gone(By.text("加载更多 · 二小盘")), 3000))
+                    assertTrue(device.hasObject(By.text("第1页课程")))
+
+                    page2Fail.set(false)
+                    text("二小盘：搜索站点返回 HTTP 500 · 重试").click()
+                    text("第2页课程")
+                    assertTrue(device.hasObject(By.text("第1页课程")))
+                    assertTrue(device.wait(Until.gone(By.text("二小盘：搜索站点返回 HTTP 500 · 重试")), 3000))
+                    assertFalse(device.hasObject(By.text("加载更多 · 二小盘")))
+                    assertEquals(1, paths.count { it == "/index.php/vod/search/wd/course.html" })
+                    assertEquals(2, paths.count { it == "/index.php/vod/search/page/2/wd/course.html" })
+                }
+            } finally {
+                prefs.edit().putString("defaultResourceTab", originalTab).commit()
+                instrumentation.runOnMainSync {
+                    inject("resourceSearch", originalResources)
+                    inject("magnetSearch", originalMagnets)
                 }
             }
         }

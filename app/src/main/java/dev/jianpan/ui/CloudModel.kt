@@ -982,37 +982,35 @@ constructor(
     fun transferAction(t: Transfer, action: String) {
         when (action) {
             "pause" -> TransferWorker.pause(app, app.transfers, t.id)
-            "resume" ->
+            "resume" -> {
+                val current = app.transfers.get(t.id) ?: return
+                if (current.status != PAUSED && current.status != ERROR) return
                 if (
                     app.session.loggedIn() &&
-                        t.owner.isNotBlank() &&
-                        t.owner == app.session.accountId()
+                        current.owner.isNotBlank() &&
+                        current.owner == app.session.accountId()
                 )
-                    TransferWorker.enqueue(app, app.transfers, t.id, retry = t.status == ERROR)
+                    TransferWorker.enqueue(
+                        app,
+                        app.transfers,
+                        current.id,
+                        retry = current.status == ERROR,
+                    )
                 else {
                     error = "请登录创建此任务的网盘账号后继续"
                 }
-            "remove" -> {
-                TransferWorker.pause(app, app.transfers, t.id)
-                app.transfers.remove(t.id)
-                if (t.upload && t.status != DONE) File(t.local).delete()
-                if (!t.upload && t.local.startsWith("content://") && t.status != DONE)
-                    runCatching {
-                        android.provider.DocumentsContract.deleteDocument(
-                            app.contentResolver,
-                            Uri.parse(t.local),
-                        )
-                    }
-                if (!t.local.startsWith("content://")) File(t.local + ".part").delete()
             }
+            "remove" -> runTask { io { TransferWorker.remove(app, app.transfers, t.id) } }
             "open" -> {
-                val f = File(t.local)
-                if (!t.local.startsWith("content://") && !f.exists()) {
+                val current = app.transfers.get(t.id) ?: return
+                if (current.status != DONE || current.upload) return
+                val f = File(current.local)
+                if (!current.local.startsWith("content://") && !f.exists()) {
                     error = "本地文件已不存在"
                     return
                 }
                 val uri =
-                    if (t.local.startsWith("content://")) Uri.parse(t.local)
+                    if (current.local.startsWith("content://")) Uri.parse(current.local)
                     else FileProvider.getUriForFile(app, app.packageName + ".files", f)
                 runCatching {
                     app.startActivity(
@@ -1021,7 +1019,7 @@ constructor(
                                 uri,
                                 app.contentResolver.getType(uri)
                                     ?: android.webkit.MimeTypeMap.getSingleton()
-                                        .getMimeTypeFromExtension(t.node.extension)
+                                        .getMimeTypeFromExtension(current.node.extension)
                                     ?: "*/*",
                             )
                             .addFlags(

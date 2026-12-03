@@ -55,6 +55,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                             busy -> "${state.submitted} · 正在搜索，已找到 ${hits.size} 条"
                             hits.isNotEmpty() -> "${state.submitted} · ${hits.size} 条网盘分享"
                             feeds.any { state.status(it).error.isNotEmpty() } -> "暂未取得匹配结果，可重试来源"
+                            feeds.any { state.status(it).showLoadMore } -> "当前页暂无匹配结果，可继续加载更多"
                             else -> "没有找到网盘分享，可更换关键词"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -120,30 +121,45 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                     }
                 }
             }
-            items(feeds) { feed ->
+            feeds.forEach { feed ->
                 val status = state.status(feed)
                 if (status.error.isNotEmpty()) {
-                    Surface(
-                        onClick = { state.load(feed, status.retryPage) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = CloudColors.dangerContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            "${feed.label}：${status.error} · 重试",
-                            color = CloudColors.danger,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                    item(key = "${feed.name}:error") {
+                        val container =
+                            if (status.partial) CloudColors.warningContainer
+                            else CloudColors.dangerContainer
+                        val content =
+                            if (status.partial) CloudColors.warning
+                            else CloudColors.danger
+                        val retryLabel =
+                            if (status.showLoadMore) "重试第 ${status.retryPage} 页"
+                            else "重试"
+                        Surface(
+                            onClick = { state.retry(feed) },
+                            enabled = !status.busy,
+                            shape = RoundedCornerShape(14.dp),
+                            color = container,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "${feed.label}：${status.error} · $retryLabel",
+                                color = content,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
                     }
-                } else if (status.more) {
-                    OutlinedButton(
-                        onClick = { state.load(feed, status.page + 1) },
-                        enabled = !status.busy,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("加载更多 · ${feed.label}")
+                }
+                if (status.showLoadMore) {
+                    item(key = "${feed.name}:more") {
+                        OutlinedButton(
+                            onClick = { state.loadMore(feed) },
+                            enabled = !status.busy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("加载更多 · ${feed.label}")
+                        }
                     }
                 }
             }

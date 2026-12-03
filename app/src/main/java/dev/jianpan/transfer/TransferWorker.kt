@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import dev.jianpan.CloudApp
@@ -72,11 +74,10 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             throw PanException(-6, "账号已退出，请重新登录")
     }
 
-    private fun updateRunning(change: (Transfer) -> Transfer) {
+    private fun updateRunning(change: (Transfer) -> Transfer) =
         store.update(taskId) {
             if (it.worker == id.toString() && it.status == RUNNING) change(it) else it
         }
-    }
 
     override suspend fun doWork(): Result = coroutineScope {
         val cancellation =
@@ -121,8 +122,8 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 active()
                 if (task.upload) upload(task) else download(task)
                 active()
-                updateRunning { it.copy(status = DONE, done = it.total, error = "") }
-                if (task.upload && store.get(taskId)?.status == DONE) {
+                val finished = updateRunning { it.copy(status = DONE, done = it.total, error = "") }
+                if (task.upload && finished?.status == DONE) {
                     app.directoryCache.invalidate(task.owner, listOf(parentPath(task.node.path)))
                     app.searchCache.invalidate()
                     File(task.local).delete()
@@ -197,7 +198,10 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                         .also { created ->
                             // Save the created URI even when pause arrived during provider I/O.
                             // Replacement workers cannot enter until this worker releases its lock.
-                            store.update(taskId) { it.copy(local = created.toString()) }
+                            if (store.update(taskId) { it.copy(local = created.toString()) } == null) {
+                                DocumentsContract.deleteDocument(app.contentResolver, created)
+                                throw InterruptedIOException("传输已移除")
+                            }
                         }
                 }
             target = DocumentDownloadTarget(app, uri)
@@ -359,6 +363,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
     companion object {
         private val taskLocks = Array(64) { Mutex() }
 
+        @Synchronized
         fun enqueue(context: Context, store: TransferStore, id: String, retry: Boolean = false) {
             val request =
                 OneTimeWorkRequestBuilder<TransferWorker>()
@@ -368,18 +373,22 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                     )
                     .addTag("jianpan-transfer")
                     .build()
-            store.update(id) {
-                if (retry)
+            val workerId = request.id.toString()
+            val queued = store.update(id) {
+                if (it.status == DONE || it.status == RUNNING || (it.status == QUEUED && it.worker.isNotEmpty()))
+                    it
+                else if (retry && it.status == ERROR)
                     it.copy(
                         status = QUEUED,
                         error = "",
                         uploadId = if (it.node.provider == "115") it.uploadId else "",
                         parts = if (it.node.provider == "115") it.parts else 0,
                         done = if (it.upload && it.node.provider != "115") 0 else it.done,
-                        worker = request.id.toString(),
+                        worker = workerId,
                     )
-                else it.copy(status = QUEUED, error = "", worker = request.id.toString())
+                else it.copy(status = QUEUED, error = "", worker = workerId)
             }
+            if (queued?.worker != workerId) return
             WorkManager.getInstance(context)
                 .enqueueUniqueWork("transfer-$id", ExistingWorkPolicy.REPLACE, request)
         }
@@ -410,8 +419,29 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         }
 
         fun pause(context: Context, store: TransferStore, id: String) {
-            store.update(id) { it.copy(status = PAUSED) }
-            WorkManager.getInstance(context).cancelUniqueWork("transfer-$id")
+            val task = store.update(id) {
+                if (it.status == QUEUED || it.status == RUNNING) it.copy(status = PAUSED) else it
+            }
+            if (task?.status == PAUSED) cancelWorker(context, task)
+        }
+
+        fun remove(context: Context, store: TransferStore, id: String) {
+            val task = store.remove(id) ?: return
+            if (task.status == DONE) return
+            cancelWorker(context, task)
+            when {
+                task.local.isBlank() -> Unit
+                task.upload -> File(task.local).delete()
+                task.local.startsWith("content://") -> runCatching {
+                    DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(task.local))
+                }
+                else -> File(task.local + ".part").delete()
+            }
+        }
+
+        private fun cancelWorker(context: Context, task: Transfer) {
+            val worker = runCatching { UUID.fromString(task.worker) }.getOrNull() ?: return
+            WorkManager.getInstance(context).cancelWorkById(worker)
         }
     }
 }

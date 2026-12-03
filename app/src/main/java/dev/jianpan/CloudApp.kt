@@ -127,6 +127,7 @@ class CloudApp : Application() {
                     source.referer,
                 )
             )
+            .tag(MediaRequestAuth::class.java, source.mediaAuth)
             .memoryCacheKey(fileCacheKey(session.accountId(), "original-image", node))
             .build()
 

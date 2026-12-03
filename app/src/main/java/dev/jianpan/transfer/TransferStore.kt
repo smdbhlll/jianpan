@@ -85,7 +85,7 @@ class TransferStore(context: Context) {
                     // WorkManager reschedules interrupted work with the same id after a process
                     // restart; keep those tasks queued so the rescheduled worker can resume them.
                     .map { if (it.status == RUNNING) it.copy(status = QUEUED) else it }
-            persist()
+            persist(state.value)
         }
     }
 
@@ -93,31 +93,34 @@ class TransferStore(context: Context) {
 
     @Synchronized
     fun add(t: Transfer) {
-        state.value = state.value + t
-        persist()
+        persist(state.value + t)
     }
 
     @Synchronized
-    fun update(id: String, change: (Transfer) -> Transfer) {
-        state.value = state.value.map { if (it.id == id) change(it) else it }
-        persist()
+    fun update(id: String, change: (Transfer) -> Transfer): Transfer? {
+        val current = get(id) ?: return null
+        val updated = change(current)
+        if (updated == current) return current
+        persist(state.value.map { if (it.id == id) updated else it })
+        return updated
     }
 
     @Synchronized
-    fun remove(id: String) {
-        state.value = state.value.filterNot { it.id == id }
-        persist()
+    fun remove(id: String): Transfer? {
+        val removed = get(id) ?: return null
+        persist(state.value.filterNot { it.id == id })
+        return removed
     }
 
-    @Synchronized
-    private fun persist() {
+    private fun persist(tasks: List<Transfer>) {
         val out = file.startWrite()
         try {
-            out.write(JSONArray(state.value.map { it.json() }).toString().toByteArray())
+            out.write(JSONArray(tasks.map { it.json() }).toString().toByteArray())
             file.finishWrite(out)
         } catch (e: Exception) {
             file.failWrite(out)
             throw e
         }
+        state.value = tasks
     }
 }
