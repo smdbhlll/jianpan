@@ -240,7 +240,7 @@ class ReviewRegressionTest {
         val second = app.profiles.add(CloudProvider.CLOUD115)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await("我的网盘")
-            await("添加").click()
+            description("更多操作").click()
             await("新建文件夹").click()
             device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text =
                 "旧账号目录"
@@ -328,7 +328,7 @@ class ReviewRegressionTest {
             await("文档")
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 scenario.onActivity { app.setTheme(mode) }
-                await("添加").click()
+                description("更多操作").click()
                 await("新建文件夹")
                 shot("${mode.name.lowercase()}-menu")
                 await("新建文件夹").click()
@@ -347,7 +347,8 @@ class ReviewRegressionTest {
                 device.pressBack()
                 shot("${mode.name.lowercase()}-input")
                 await("取消").click()
-                description("筛选文件类型").click()
+                description("更多操作").click()
+                await("筛选文件类型").click()
                 await("全部")
                 shot("${mode.name.lowercase()}-choices")
                 device.pressBack()

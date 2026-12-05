@@ -131,7 +131,7 @@ class Cloud115FlowTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             await("使用 CK 登录 115").click()
             await("使用 CK 登录 115")
-            assertFalse(device.hasObject(By.text("连接你的网盘")))
+            assertFalse(device.hasObject(By.text("账号密码登录")))
             device.pressBack()
         }
         val marker = "fixture-cid-115"
@@ -821,7 +821,7 @@ class Cloud115FlowTest {
                 await("取消").click()
                 await("设置").click()
                 await("CK 登录 / 更换账号")
-                assertFalse(device.hasObject(By.text("连接你的网盘")))
+                assertFalse(device.hasObject(By.text("账号密码登录")))
             }
             val node = api.list("/").first { it.remoteId == "10" }
             val download =

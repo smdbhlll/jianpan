@@ -9,12 +9,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.jianpan.*
 import dev.jianpan.core.*
@@ -33,9 +35,6 @@ internal fun FilesScreen(
     model: CloudModel,
     login: () -> Unit,
     cookie: () -> Unit,
-    connect: (CloudProvider) -> Unit,
-    createFolder: () -> Unit,
-    upload: () -> Unit,
     open: (Node) -> Unit,
     action: (String, List<Node>) -> Unit,
 ) {
@@ -66,12 +65,12 @@ internal fun FilesScreen(
                             )
                         }
                         Text(
-                            if (loadingSession) "正在恢复网盘…" else "暂时无法连接网盘",
+                            if (model.restoringSession) "正在恢复网盘" else "暂时无法连接网盘",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                         )
-                        if (!loadingSession) {
+                        if (!model.restoringSession) {
                             FilledTonalButton(onClick = { model.verify() }, shape = CircleShape) {
                                 Text("重试")
                             }
@@ -82,7 +81,121 @@ internal fun FilesScreen(
             return
         }
         if (model.account == null && !model.hasSession && !model.restoringSession) {
-            ConnectDrive(model.app.profile.provider, login, cookie, connect)
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.widthIn(max = 440.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.verticalGradient(listOf(CloudColors.heroStart, CloudColors.cardSurface))
+                        )
+                        .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(28.dp))
+                        .padding(horizontal = CloudSpacing.xl, vertical = CloudSpacing.xxl),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(84.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(CloudColors.cardSurface)
+                                .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(24.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CloudIconBadge(
+                                "folder",
+                                CloudBlue,
+                                MaterialTheme.colorScheme.primaryContainer,
+                                boxSize = 58.dp,
+                                iconSize = 30.dp,
+                                shape = RoundedCornerShape(18.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(CloudSpacing.xl))
+                        Text(
+                            "你的文件，轻松掌握",
+                            style = MaterialTheme.typography.headlineSmall,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            if (model.is115) "连接 115 网盘，开始浏览与播放" else "连接百度网盘，开始浏览与播放",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CloudMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = CloudSpacing.sm, bottom = CloudSpacing.xl),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = CloudSpacing.xl),
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                        ) {
+                            listOf(
+                                Triple("folder", "文件管理", CloudColors.folder to CloudColors.folderContainer),
+                                Triple("video", "视频播放", CloudColors.video to CloudColors.videoContainer),
+                                Triple("account", "多账号", CloudColors.document to CloudColors.documentContainer),
+                            ).forEach { (icon, label, colors) ->
+                                Surface(
+                                    Modifier.weight(1f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CloudColors.cardSurfaceMuted,
+                                    border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                                ) {
+                                    Column(
+                                        Modifier.padding(vertical = CloudSpacing.md, horizontal = CloudSpacing.xs),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                                    ) {
+                                        CloudIconBadge(
+                                            icon,
+                                            colors.first,
+                                            colors.second,
+                                            boxSize = 34.dp,
+                                            iconSize = 18.dp,
+                                            shape = RoundedCornerShape(10.dp),
+                                        )
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = login,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
+                        ) {
+                            Text(
+                                if (model.is115) "使用 CK 登录 115" else "账号密码登录",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        Text(
+                            if (model.is115) "CK 仅加密保存在本机" else "在百度官方页面输入账号密码并完成验证",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CloudMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                        if (!model.is115) {
+                            Spacer(Modifier.height(CloudSpacing.xs))
+                            TextButton(onClick = cookie) { Text("使用 CK / Cookie 登录") }
+                        }
+                    }
+                }
+            }
             return
         }
         val files = model.sortedFiles(false)
@@ -91,14 +204,23 @@ internal fun FilesScreen(
         val loadingFiles = model.listingLoading || model.busy
         PullToRefreshBox(
             isRefreshing = loadingFiles,
-            onRefresh = { if (!model.busy && !model.listingLoading) model.refresh() },
+            onRefresh = { if (!loadingFiles) model.refresh() },
             state = pullState,
             indicator = {
-                CloudPullRefreshIndicator(
-                    state = pullState,
-                    isRefreshing = loadingFiles,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
+                if (!model.searching) {
+                    if (loadingFiles) {
+                        CloudFileLoadingStatus(
+                            label = model.fileOperationLabel ?: "正在读取文件",
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = CloudSpacing.sm),
+                        )
+                    } else {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullState,
+                            isRefreshing = false,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    }
+                }
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
@@ -109,52 +231,70 @@ internal fun FilesScreen(
                     PaddingValues(
                         start = CloudSpacing.lg,
                         end = CloudSpacing.lg,
+                        top = CloudSpacing.xs,
                         bottom = CloudSpacing.lg,
                     ),
             ) {
-                stickyHeader(key = "browser-location", contentType = "location") {
-                    DirectoryToolbar(model, files.size, createFolder, upload)
-                }
-                if (model.directoryError.isNotBlank()) {
-                    item(key = "directory-error") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = CloudSpacing.sm),
-                        ) {
-                            Column(Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm)) {
-                                Text("无法加载文件", style = MaterialTheme.typography.titleSmall)
-                                Text(model.directoryError, style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = model::refresh, enabled = !loadingFiles) { Text("重试") }
+                item(key = "browser-location", contentType = "location") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(bottom = CloudSpacing.sm)
+                            .heightIn(min = 38.dp)
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                    ) {
+                        if (model.path != "/") {
+                            Surface(
+                                onClick = { model.browse(parentPath(model.path)) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    "‹ 上级",
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            if (model.path == "/") "全部文件" else model.api.displayPath(model.path),
+                            Modifier.weight(1f),
+                            color = CloudMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        CloudPillTag(
+                            "${files.size} 项",
+                            color = CloudMuted,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        )
+                        if (model.filter != 0) {
+                            Surface(
+                                onClick = { model.filter = 0 },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    listOf("全部", "视频", "音频", "图片", "其他")[model.filter] + " ×",
+                                    color = CloudBlue,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
                             }
                         }
                     }
                 }
-                if (files.isEmpty() && model.directoryError.isBlank()) {
-                    item(key = "directory-state") {
-                        Box(Modifier.fillParentMaxHeight(.6f).fillMaxWidth()) {
-                            when {
-                                loadingFiles -> Text(
-                                    "正在读取文件…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = CloudMuted,
-                                    modifier = Modifier.align(Alignment.Center),
-                                )
-                                model.filter != 0 -> EmptyContent(
-                                    "没有符合筛选条件的文件",
-                                    "可以查看当前目录中的其他类型。",
-                                    icon = "filter",
-                                ) { TextButton(onClick = { model.filter = 0 }) { Text("显示全部文件") } }
-                                else -> EmptyContent(
-                                    "文件夹为空",
-                                    "上传文件到这里，或用新建文件夹整理内容。",
-                                    icon = "folder",
-                                )
-                            }
+                if (files.isEmpty() && !model.busy && !model.listingLoading)
+                    item {
+                        Box(Modifier.fillParentMaxHeight(.75f).fillMaxWidth()) {
+                            EmptyContent("文件夹为空", "下拉刷新，或上传文件、新建文件夹")
                         }
                     }
-                }
                 itemsIndexed(
                     files,
                     key = { _, node -> node.path },
@@ -168,80 +308,13 @@ internal fun FilesScreen(
                         open = { open(n) },
                         select = { model.toggle(n) },
                         action = { name -> action(name, listOf(n)) },
-                        shape = fileRowShape(index, files.lastIndex),
-                        showDivider = index != files.lastIndex,
+                        first = index == 0,
+                        last = index == files.lastIndex,
                     )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun ConnectDrive(
-    active: CloudProvider,
-    login: () -> Unit,
-    cookie: () -> Unit,
-    connect: (CloudProvider) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = CloudSpacing.xl, vertical = CloudSpacing.xxl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(CloudSpacing.xl),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-                CloudIconBadge("folder", CloudBlue, MaterialTheme.colorScheme.primaryContainer,
-                    boxSize = 56.dp, iconSize = 27.dp, shape = MaterialTheme.shapes.medium)
-                Text("连接你的网盘", style = MaterialTheme.typography.headlineMedium)
-                Text("选择一个网盘，登录后即可浏览文件。",
-                    style = MaterialTheme.typography.bodyMedium, color = CloudMuted)
-            }
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column {
-                    CloudProvider.entries.forEachIndexed { index, provider ->
-                        if (index > 0) CloudInsetDivider()
-                        Row(
-                            Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                                if (provider == active) login() else connect(provider)
-                            }.padding(CloudSpacing.lg),
-                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ProviderIcon(provider, 36.dp, null)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(provider.label, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    if (provider == CloudProvider.BAIDU) "在百度官方页面登录" else "使用 CK 登录 115",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CloudMuted,
-                                )
-                            }
-                            CloudIcon("chevron", CloudMuted, 18.dp)
-                        }
-                    }
-                }
-            }
-            if (active == CloudProvider.BAIDU) {
-                TextButton(onClick = cookie, modifier = Modifier.align(Alignment.Start)) {
-                    Text("使用百度网盘 Cookie 登录")
-                }
-            }
-        }
-    }
-}
-
-internal fun fileRowShape(index: Int, lastIndex: Int): Shape {
-    val top = if (index == 0) 16.dp else 0.dp
-    val bottom = if (index == lastIndex) 16.dp else 0.dp
-    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
 @Composable
@@ -253,8 +326,8 @@ internal fun FileItem(
     open: () -> Unit,
     select: () -> Unit,
     action: (String) -> Unit,
-    shape: Shape,
-    showDivider: Boolean,
+    first: Boolean,
+    last: Boolean,
 ) {
     var menu by remember { mutableStateOf(false) }
     val interaction =
@@ -276,14 +349,16 @@ internal fun FileItem(
             node.image -> Triple("image", palette.image, palette.imageContainer)
             else -> Triple("file", palette.document, palette.documentContainer)
         }
+    val topRadius = if (first) 16.dp else 0.dp
+    val bottomRadius = if (last) 16.dp else 0.dp
     Surface(
-        shape = shape,
+        shape = RoundedCornerShape(topRadius, topRadius, bottomRadius, bottomRadius),
         color = if (selected) palette.selectedSurface else MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(interaction),
     ) {
         Column {
             Row(
-                Modifier.fillMaxWidth().then(interaction).heightIn(min = 66.dp)
+                Modifier.fillMaxWidth().heightIn(min = 66.dp)
                     .padding(
                         start = CloudSpacing.md,
                         end = CloudSpacing.xs,
@@ -294,6 +369,7 @@ internal fun FileItem(
             ) {
                 Box(
                     Modifier.size(42.dp)
+                        .semantics { contentDescription = "文件类型 " + node.name }
                         .clip(RoundedCornerShape(11.dp))
                         .background(badgeBg)
                         .then(
@@ -366,12 +442,11 @@ internal fun FileItem(
                     }
                 }
             }
-            if (showDivider) HorizontalDivider(
+            if (!last) HorizontalDivider(
                 modifier = Modifier.padding(start = 66.dp, end = CloudSpacing.md),
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
         }
-
     }
 }
 

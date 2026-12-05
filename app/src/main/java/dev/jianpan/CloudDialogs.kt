@@ -472,7 +472,6 @@ internal fun SelectionActionBar(
     Surface(color = CloudColors.navSurface) {
         Column(
             Modifier.fillMaxWidth()
-                .cloudLoadingEdge(model.busy)
                 .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
                 .testTag("selectionActionBar")
         ) {

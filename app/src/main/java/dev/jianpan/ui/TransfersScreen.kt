@@ -36,7 +36,7 @@ private fun transferCategory(task: Transfer) =
     }
 
 @Composable
-internal fun TransfersScreen(model: CloudModel, openFiles: () -> Unit, export: (Transfer) -> Unit) {
+internal fun TransfersScreen(model: CloudModel, export: (Transfer) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     val all by model.transfers.collectAsState()
@@ -76,7 +76,7 @@ internal fun TransfersScreen(model: CloudModel, openFiles: () -> Unit, export: (
                         )
                     Box(
                         Modifier.weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(bg)
                             .selectable(selected = selected, role = Role.Tab) { tab = index }
@@ -95,17 +95,17 @@ internal fun TransfersScreen(model: CloudModel, openFiles: () -> Unit, export: (
                 }
             }
         }
+        Text(
+            "上传与下载共用队列 · 支持暂停和继续",
+            style = MaterialTheme.typography.bodySmall,
+            color = CloudMuted,
+            modifier = Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+        )
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 EmptyContent(
                     listOf("暂无传输任务", "暂无已完成任务", "暂无失败任务")[tab],
-                    when (tab) {
-                        0 -> "在首页上传文件，或从文件菜单下载。"
-                        1 -> "完成的上传和下载会记录在这里。"
-                        else -> "传输遇到问题时，可以在这里查看原因和重试。"
-                    },
-                    icon = "transfer",
-                    action = if (tab == 0) ({ FilledTonalButton(onClick = openFiles) { Text("返回文件") } }) else null,
+                    if (tab == 0) "可在文件菜单添加上传或下载任务" else "任务将显示在这里",
                 )
             }
         } else {
@@ -293,12 +293,12 @@ private fun TransferCard(
                 ) {
                     if (active) TextButton(onClick = { action("pause") }) { Text("暂停") }
                     if (task.status == PAUSED || task.status == ERROR)
-                        FilledTonalButton(onClick = { action("resume") }) {
+                        TextButton(onClick = { action("resume") }) {
                             Text(if (task.status == ERROR) "重试" else "继续")
                         }
                     if (task.status == DONE && !task.upload) {
+                        TextButton(onClick = { action("open") }) { Text("打开") }
                         if (task.treeUri.isBlank()) TextButton(onClick = export) { Text("导出到设备") }
-                        FilledTonalButton(onClick = { action("open") }) { Text("打开") }
                     }
                 }
             }

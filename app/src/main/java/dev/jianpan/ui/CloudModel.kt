@@ -93,11 +93,10 @@ constructor(
     var listingLoading by mutableStateOf(false)
         private set
 
-    var directoryError by mutableStateOf("")
-        private set
-
     var account by mutableStateOf<Account?>(restoreAccount())
     var busy by mutableStateOf(false)
+    internal var fileOperationLabel by mutableStateOf<String?>(null)
+        private set
     var error by mutableStateOf("")
     var message by mutableStateOf("")
     var selected by mutableStateOf<Set<String>>(emptySet())
@@ -240,12 +239,15 @@ constructor(
         prefs.edit().putString("history", JSONArray(history).toString()).apply()
     }
 
-    fun runTask(block: suspend () -> Unit) {
+    fun runTask(block: suspend () -> Unit) = runTask(null, block)
+
+    private fun runTask(fileLabel: String?, block: suspend () -> Unit) {
         val profileId = app.profile.id
         accountScope.launch {
             gate.withLock {
                 if (profileId != app.profile.id) return@withLock
                 busy = true
+                fileOperationLabel = fileLabel
                 try {
                     block()
                 } catch (e: CancellationException) {
@@ -254,7 +256,10 @@ constructor(
                     currentCoroutineContext().ensureActive()
                     if (profileId == app.profile.id) error = requestError(e, "操作失败")
                 } finally {
-                    if (profileId == app.profile.id) busy = false
+                    if (profileId == app.profile.id) {
+                        busy = false
+                        fileOperationLabel = null
+                    }
                 }
             }
         }
@@ -321,6 +326,7 @@ constructor(
         verifiedProfile = app.profile.id
         restoringSession = false
         busy = false
+        fileOperationLabel = null
         browseJob?.cancel()
         ++browseVersion
         account = null
@@ -340,7 +346,6 @@ constructor(
         error = ""
         message = ""
         listingLoading = false
-        directoryError = ""
         filter = 0
         verifiedOwner = owner
         hasSession = loggedIn
@@ -479,7 +484,6 @@ constructor(
         val owner = app.session.accountId()
         val cached = io { if (owner.isBlank()) null else app.directoryCache.read(owner, target) }
         if (version != browseVersion) return
-        directoryError = ""
         if (cached != null) files = cached.files
         if (cached != null && cached.fresh && !force) {
             listingLoading = false
@@ -531,7 +535,6 @@ constructor(
         closeSearch()
         selected = emptySet()
         filter = 0
-        directoryError = ""
         listingLoading = true
         browseJob = accountScope.launch {
             try {
@@ -540,7 +543,7 @@ constructor(
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (version == browseVersion) directoryError = requestError(e, "请检查网络后重试")
+                if (version == browseVersion) error = requestError(e, "无法加载文件")
             } finally {
                 if (version == browseVersion) listingLoading = false
             }
@@ -695,7 +698,15 @@ constructor(
     }
 
     fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "") =
-        runTask {
+        runTask(
+            when (op) {
+                "delete" -> "正在删除 ${target.size} 个项目"
+                "move" -> "正在移动文件"
+                "copy" -> "正在复制文件"
+                "rename" -> "正在重命名"
+                else -> "正在处理文件"
+            }
+        ) {
             val operationApi = api
             val owner = app.session.accountId()
             val sourcePath = path
@@ -1056,11 +1067,11 @@ constructor(
         accountScope.cancel()
         accountScope = newAccountScope()
         busy = false
+        fileOperationLabel = null
         PlaybackService.endPlayback(app)
         browseJob?.cancel()
         ++browseVersion
         listingLoading = false
-        directoryError = ""
         hasSession = false
         restoringSession = false
         listStates.clear()

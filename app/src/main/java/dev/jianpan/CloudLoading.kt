@@ -5,9 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -15,12 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -103,58 +107,22 @@ fun Modifier.cloudLoadingEdge(
     }
 }
 
-/**
- * Zero-height top-edge pull-to-refresh indicator.
- * Expands elastically from center while pulling and morphs into the fluid aurora beam while refreshing.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CloudPullRefreshIndicator(
-    state: PullToRefreshState,
-    isRefreshing: Boolean,
+internal fun CloudFileLoadingStatus(
+    label: String,
     modifier: Modifier = Modifier,
-    thickness: Dp = 2.75.dp,
 ) {
-    val pullFraction = state.distanceFraction.coerceIn(0f, 1.35f)
-    val showPull = !isRefreshing && pullFraction > 0.02f
-    val scheme = MaterialTheme.colorScheme
-    val palette = CloudColors
-    val primary = scheme.primary
-    val accent = palette.image
-    Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(thickness)
-                .cloudLoadingEdge(active = isRefreshing, thickness = thickness)
+    Row(
+        modifier = modifier.padding(horizontal = CloudSpacing.lg)
+            .shadow(3.dp, CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
     ) {
-        if (showPull) {
-            Canvas(Modifier.fillMaxSize()) {
-                val progress = pullFraction.coerceIn(0f, 1f)
-                val span = size.width * (0.14f + 0.86f * progress)
-                val startX = (size.width - span) / 2f
-                val endX = startX + span
-                val radius = size.height / 2f
-                drawRoundRect(
-                    brush =
-                        Brush.horizontalGradient(
-                            colors =
-                                listOf(
-                                    primary.copy(alpha = 0.25f * progress),
-                                    primary.copy(alpha = (0.65f + 0.35f * progress)),
-                                    accent.copy(alpha = (0.75f + 0.25f * progress)),
-                                    primary.copy(alpha = (0.65f + 0.35f * progress)),
-                                    primary.copy(alpha = 0.25f * progress),
-                                ),
-                            startX = startX,
-                            endX = endX,
-                        ),
-                    topLeft = Offset(startX, 0f),
-                    size = Size(span, size.height),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            }
-        }
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

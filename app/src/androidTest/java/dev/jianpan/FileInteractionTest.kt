@@ -20,6 +20,7 @@ import dev.jianpan.ui.CloudModel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -97,6 +98,8 @@ class FileInteractionTest {
         val deletes = AtomicInteger()
         @Volatile var noOpDelete = false
         @Volatile var failLists = false
+        @Volatile var deleteResponse: CountDownLatch? = null
+        @Volatile var directoryResponse: CountDownLatch? = null
         val items = CopyOnWriteArrayList<Node>()
         val forms = CopyOnWriteArrayList<Set<String>>()
         val media = File(app.cacheDir, "navigation-fixture.mp4")
@@ -194,6 +197,7 @@ class FileInteractionTest {
                             }
                             "/rb/delete" -> {
                                 deletes.incrementAndGet()
+                                deleteResponse?.await(15, TimeUnit.SECONDS)
                                 val form =
                                     ("https://fixture.invalid/?" + request.body.readUtf8())
                                         .toHttpUrl()
@@ -237,6 +241,11 @@ class FileInteractionTest {
             val wire = Pan115Api(client, Pan115Api.Endpoints(base, base, base, base, base, base))
             val api =
                 object : CloudApi by wire {
+                    override fun listProgressive(path: String, progress: (List<Node>) -> Unit): List<Node> {
+                        directoryResponse?.await(15, TimeUnit.SECONDS)
+                        return wire.listProgressive(path, progress)
+                    }
+
                     override fun account(): Account {
                         accountReads.incrementAndGet()
                         return Account(
@@ -362,23 +371,17 @@ class FileInteractionTest {
                 f.items.add(Node(999, "/999", longName, false, provider = "115", remoteId = "999"))
                 val previousReads = f.listReads.get()
                 fun pull() {
-                    // Start below the sticky directory toolbar, including when the list is empty.
                     device.swipe(
                         device.displayWidth / 2,
-                        device.displayHeight * 2 / 5,
+                        device.displayHeight / 4,
                         device.displayWidth / 2,
-                        device.displayHeight * 4 / 5,
-                        35,
+                        device.displayHeight * 3 / 4,
+                        50,
                     )
                 }
                 pull()
-                try {
-                    eventually("pull must fetch fresh files") {
-                        f.listReads.get() > previousReads && !model.listingLoading
-                    }
-                } catch (failure: IllegalStateException) {
-                    shot("pull-refresh-failure")
-                    throw failure
+                eventually("pull must fetch fresh files") {
+                    f.listReads.get() > previousReads && !model.listingLoading
                 }
                 val longTitle = text(longName)
                 assertTrue(
@@ -389,13 +392,15 @@ class FileInteractionTest {
                 f.failLists = true
                 pull()
                 eventually("failed refresh should preserve files") {
-                    !model.listingLoading && model.directoryError.isNotBlank()
+                    !model.listingLoading && model.error.isNotBlank()
                 }
                 assertEquals(3, model.files.size)
-                text("无法加载文件")
+                text("知道了").click()
+                assertTrue(device.wait(Until.gone(By.text("操作提示")), 5000))
+                device.waitForIdle()
                 f.failLists = false
                 f.items.clear()
-                text("重试").click()
+                pull()
                 try {
                     text("文件夹为空")
                 } catch (e: Exception) {
@@ -444,6 +449,47 @@ class FileInteractionTest {
                 assertTrue(f.items.isEmpty())
                 text("首页")
                 text("文件夹为空")
+            }
+        }
+    }
+
+    @Test
+    fun deleteShowsOneLoadingStatusThroughDirectoryRefresh() {
+        Fixture().use { fixture ->
+            fixture.launch().use { scenario ->
+                val model = fixture.model(scenario)
+                eventually("目录应先加载完成") { !model.busy && !model.listingLoading }
+                val deleteResponse = CountDownLatch(1)
+                val directoryResponse = CountDownLatch(1)
+                fixture.deleteResponse = deleteResponse
+                fixture.directoryResponse = directoryResponse
+                val label = By.text("正在删除 1 个项目")
+                fun assertSingleStatus() {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) ins.uiAutomation.clearCache()
+                    val status = device.wait(Until.findObject(label), 5000) ?: error("未显示删除状态")
+                    assertEquals(1, device.findObjects(label).size)
+                    assertTrue(status.visibleBounds.bottom < device.displayHeight / 2)
+                    assertFalse(device.hasObject(By.text("正在读取文件")))
+                }
+                try {
+                    text("待删除.txt").longClick()
+                    desc("已选文件删除").click()
+                    text("删除 1 个项目？")
+                    device.findObjects(By.text("删除")).minByOrNull { it.visibleBounds.centerY() }!!.click()
+                    eventually("删除请求应已发出") { fixture.deletes.get() == 1 && !model.listingLoading }
+                    assertSingleStatus()
+                    deleteResponse.countDown()
+                    eventually("删除后应重新读取目录") { model.listingLoading }
+                    assertSingleStatus()
+                } finally {
+                    deleteResponse.countDown()
+                    directoryResponse.countDown()
+                }
+                eventually("文件应已删除且操作结束") {
+                    !model.busy && !model.listingLoading && model.files.none { it.remoteId == "42" }
+                }
+                assertTrue(device.wait(Until.gone(label), 5000))
+                assertTrue(model.error.isBlank())
             }
         }
     }
@@ -551,7 +597,7 @@ class FileInteractionTest {
                 eventually("手动刷新账号") { !model.busy && f.accountReads.get() == 2 }
                 f.failLists = true
                 ins.runOnMainSync { model.refresh() }
-                eventually("失败结束且保留缓存") { !model.listingLoading && model.directoryError.isNotBlank() }
+                eventually("失败结束且保留缓存") { !model.listingLoading && model.error.isNotBlank() }
                 assertEquals(2, model.files.size)
             }
         }

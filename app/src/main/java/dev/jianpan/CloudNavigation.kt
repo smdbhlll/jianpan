@@ -36,38 +36,17 @@ import kotlin.math.min
 
 private data class CloudDestination(val page: Int, val label: String, val icon: String)
 
-private val cloudDestinations = listOf(
-    CloudDestination(0, "首页", "home"),
-    CloudDestination(3, "资源搜索", "search"),
-    CloudDestination(1, "传输", "transfer"),
-    CloudDestination(2, "设置", "settings"),
-)
-
-@Composable
-internal fun CloudSideNavigation(page: Int, enabled: Boolean, select: (Int) -> Unit) {
-    NavigationRail(containerColor = CloudColors.navSurface) {
-        Spacer(Modifier.height(CloudSpacing.md))
-        cloudDestinations.forEach { destination ->
-            val selected = page == destination.page
-            NavigationRailItem(
-                selected = selected,
-                onClick = { select(destination.page) },
-                enabled = enabled,
-                icon = { CloudIcon(destination.icon, LocalContentColor.current, 22.dp, filled = selected) },
-                label = { Text(destination.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-        }
-    }
-}
-
 private const val NavigationDuration = 260
 private val NavigationLeadingEdge = CubicBezierEasing(0.18f, 0.74f, 0.26f, 1f)
 
 /** Compact tabs retain full 48dp touch targets and expose their selection to accessibility. */
 @Composable
 internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
+    val destinations =
+        listOf(CloudDestination(0, "首页", "home"), CloudDestination(3, "资源搜索", "search"),
+            CloudDestination(1, "传输", "transfer"), CloudDestination(2, "设置", "settings"))
     val pillBounds = remember { mutableStateMapOf<Int, Rect>() }
-    val indicator = liquidNavigationIndicator(cloudDestinations.indexOfFirst { it.page == page }, pillBounds)
+    val indicator = liquidNavigationIndicator(destinations.indexOfFirst { it.page == page }, pillBounds)
     NavigationSurface {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
             HorizontalDivider(
@@ -78,12 +57,12 @@ internal fun CloudNavigation(page: Int, select: (Int) -> Unit) {
                 Row(
                     Modifier.widthIn(max = CloudSpacing.contentWidth)
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(56.dp)
                         .padding(horizontal = CloudSpacing.sm)
                         .then(indicator)
                         .testTag("compactBottomBar")
                 ) {
-                    cloudDestinations.forEachIndexed { index, destination ->
+                    destinations.forEachIndexed { index, destination ->
                         val selected = page == destination.page
                         val color by
                             animateColorAsState(

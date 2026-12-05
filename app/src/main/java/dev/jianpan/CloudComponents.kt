@@ -333,27 +333,30 @@ fun CloudFolderField(label: String, path: String, enabled: Boolean = true, onCli
 }
 
 @Composable
-internal fun EmptyContent(
-    title: String,
-    subtitle: String,
-    icon: String = "empty",
-    action: (@Composable () -> Unit)? = null,
-) {
+internal fun EmptyContent(title: String, subtitle: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 360.dp).padding(CloudSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
-            CloudIconBadge(
-                icon,
-                CloudBlue,
-                MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.padding(bottom = CloudSpacing.xs),
-                boxSize = 52.dp,
-                iconSize = 24.dp,
-                shape = MaterialTheme.shapes.medium,
-            )
+            Box(
+                Modifier.padding(bottom = CloudSpacing.sm)
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(CloudColors.cardSurface)
+                    .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(26.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CloudIconBadge(
+                    "empty",
+                    CloudBlue,
+                    MaterialTheme.colorScheme.primaryContainer,
+                    boxSize = 54.dp,
+                    iconSize = 26.dp,
+                    shape = RoundedCornerShape(18.dp),
+                )
+            }
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
@@ -366,7 +369,6 @@ internal fun EmptyContent(
                 color = CloudMuted,
                 textAlign = TextAlign.Center,
             )
-            action?.invoke()
         }
     }
 }

@@ -38,12 +38,15 @@ class ResourceSearchFlowTest {
                 assertFalse(device.hasObject(By.text("筛选")))
                 assertFalse(device.hasObject(By.textStartsWith("一起搜索")))
                 text("磁力").click()
-                val site = device.wait(Until.findObject(By.desc("切换磁力站点")), 6000)
-                    ?: error("未显示站点选择")
-                assertTrue(site.visibleBounds.bottom > text("磁力").visibleBounds.bottom)
-                site.click()
+                val filter = text("筛选").visibleBounds
+                for (label in listOf("网盘分享", "磁力")) {
+                    val button = text(label).visibleBounds
+                    assertTrue(button.centerY() in filter.top..filter.bottom && button.right <= filter.left)
+                }
+                assertFalse(device.hasObject(By.text("BTSOW")))
+                text("磁力").click()
                 text("磁力猫").click()
-                text("站点 · 磁力猫")
+                assertTrue(device.wait(Until.gone(By.text("BTSOW")), 3000))
                 text("筛选").click()
                 text("文件大小").click()
                 text("20 GB 及以上").click()
@@ -64,6 +67,7 @@ class ResourceSearchFlowTest {
                 text("我的网盘")
                 text("资源搜索").click()
                 text("筛选")
+                assertFalse(device.hasObject(By.text("BTSOW")))
                 defaultTo("网盘分享")
                 text("资源搜索").click()
                 text("网盘分享")
