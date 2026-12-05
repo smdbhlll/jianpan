@@ -232,8 +232,7 @@ class UiRefreshTest {
             text("我的网盘")
             assertSelection(emptySet())
 
-            desc("更多操作").click()
-            text("筛选文件类型").click()
+            desc("筛选文件类型").click()
             text("其他").click()
             text("项目笔记.pdf").longClick()
             text("全选").click()
@@ -241,6 +240,14 @@ class UiRefreshTest {
             text("反选").click()
             text("我的网盘")
             assertSelection(emptySet())
+
+            desc("筛选文件类型").click()
+            text("全部").click()
+            text("工作资料").click()
+            text("文件夹为空")
+            desc("跳转目录").click()
+            text("全部文件").click()
+            text("工作资料")
         }
     }
 
@@ -325,7 +332,9 @@ class UiRefreshTest {
             assertTrue("平板上的内容应限制宽度", card.visibleBounds.width() <= 840)
             assertTrue(
                 "平板上的内容应居中",
-                kotlin.math.abs(card.visibleBounds.centerX() - device.displayWidth / 2) < 4,
+                kotlin.math.abs(
+                    card.visibleBounds.centerX() - (device.displayWidth + text("首页").parent.visibleBounds.right) / 2
+                ) < 32,
             )
             shot("files-tablet")
             tab("设置")

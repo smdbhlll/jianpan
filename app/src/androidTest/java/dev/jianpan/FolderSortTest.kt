@@ -257,8 +257,7 @@ class FolderSortTest {
     }
 
     private fun menu() {
-        device.wait(Until.findObject(By.desc("更多操作")), 5000)!!.click()
-        device.wait(Until.findObject(By.textStartsWith("排序方式 ")), 5000)!!.click()
+        device.wait(Until.findObject(By.desc("排序方式")), 5000)!!.click()
         await("仅当前文件夹")
     }
 
@@ -374,9 +373,6 @@ class FolderSortTest {
                     }
                     await("同时应用于子文件夹")
                     eventually("仅当前文件夹未开启") { model.onlyCurrentFolderSort }
-                    device.wait(Until.findObject(By.desc("返回上级菜单")), 5000)!!.click()
-                    await("新建文件夹")
-                    device.wait(Until.findObject(By.textStartsWith("排序方式 ")), 5000)!!.click()
                     await(label).click()
                     eventually("排序未生效") { model.sort == mode && model.sortDescending }
                     await("$label ↓")

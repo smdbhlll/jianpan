@@ -14,11 +14,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,9 +59,15 @@ internal fun SettingsScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item { AccountCard(model, addAccount) }
         item {
-            SettingsCard("通用", "外观、默认分类与系统链接接管") {
+            AccountCard(
+                model,
+                addAccount,
+                manage = { manageAccounts = true },
+            )
+        }
+        item {
+            SettingsCard("通用") {
                 SettingChoice(
                     "主题模式",
                     "切换浅色、深色或跟随系统外观",
@@ -104,15 +109,7 @@ internal fun SettingsScreen(
             }
         }
         item {
-            val accountCount = model.app.profiles.entries.size
-            SettingsCard("账号", "多账号管理、登录会话与加密备份") {
-                SettingAction(
-                    "管理网盘账号",
-                    "查看或移除本机保存的百度与 115 账号",
-                    value = if (accountCount > 0) "${accountCount} 个" else "未添加",
-                    onClick = { manageAccounts = true },
-                )
-                CloudInsetDivider()
+            SettingsCard("账号") {
                 SettingAction(
                     "登录信息备份",
                     "使用密码加密导入或导出本机账号会话",
@@ -153,7 +150,6 @@ internal fun SettingsScreen(
                 val hasCloudDownload = model.is115 && owner.isNotBlank()
                 SettingsCard(
                     if (hasCloudDownload) "网盘与云下载" else "网盘管理",
-                    if (hasCloudDownload) "回收站清理与 115 离线下载规则" else "管理当前网盘已删除的文件",
                 ) {
                     SettingAction(
                         "回收站管理",
@@ -219,7 +215,7 @@ internal fun SettingsScreen(
                 }
             }
         item {
-            SettingsCard("播放", "后台续播、进度同步与高动态范围画质") {
+            SettingsCard("播放") {
                 SettingToggle(
                     title = "默认后台播放",
                     subtitle = "切到后台时继续播放；纯音频模式会自动开启",
@@ -252,7 +248,7 @@ internal fun SettingsScreen(
             }
         }
         item {
-            SettingsCard("存储与缓存", "本地下载目录、离线缓存与搜索记录") {
+            SettingsCard("存储与缓存") {
                 SettingAction(
                     "下载位置",
                     "文件下载到本地设备的保存目录",
@@ -350,31 +346,33 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) {
+private fun AccountCard(
+    model: CloudModel,
+    addAccount: (CloudProvider) -> Unit,
+    manage: () -> Unit,
+) {
     val account = model.account
-    val palette = CloudColors
+    val scheme = MaterialTheme.colorScheme
     var adding by remember { mutableStateOf(false) }
-    Box(
-        modifier =
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.horizontalGradient(listOf(palette.heroStart, palette.heroEnd)))
-                .border(1.dp, palette.cardBorder, RoundedCornerShape(24.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
-        Column(Modifier.padding(CloudSpacing.lg)) {
+        Column(
+            Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
             ) {
-                AccountAvatar(model, 54.dp, "账号头像", showBadge = true)
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
-                ) {
+                AccountAvatar(model, 48.dp, "账号头像", showBadge = true)
+                Column(Modifier.weight(1f)) {
                     Text(
                         account?.name ?: "未登录",
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -386,134 +384,71 @@ private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) 
                         color = CloudMuted,
                     )
                 }
-                Box {
-                    Surface(
-                        onClick = { adding = true },
-                        shape = CircleShape,
-                        color = palette.cardSurface,
-                        border = BorderStroke(0.75.dp, palette.cardBorder),
-                    ) {
-                        Text(
-                            "添加网盘",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CloudBlue,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            }
+            if (account != null) {
+                val ratio = if (account.total > 0) {
+                    (account.used.toFloat() / account.total).coerceIn(0f, 1f)
+                } else null
+                Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                    Text(
+                        if (ratio != null) "已用 ${bytes(account.used)} / ${bytes(account.total)}"
+                        else "已用 ${bytes(account.used)} · 总容量未知",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CloudMuted,
+                    )
+                    if (ratio != null) {
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = scheme.primary,
+                            trackColor = scheme.surfaceContainerHigh,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
                         )
                     }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                Box {
+                    FilledTonalButton(onClick = { adding = true }) { Text("添加网盘") }
                     CloudDropdownMenu(adding, { adding = false }) {
                         CloudProvider.entries.forEach { provider ->
                             DropdownMenuItem(
                                 text = { Text("添加${provider.label}账号") },
-                                onClick = { adding = false; addAccount(provider) },
+                                leadingIcon = { ProviderIcon(provider, 20.dp, null) },
+                                onClick = {
+                                    adding = false
+                                    addAccount(provider)
+                                },
                             )
                         }
                     }
                 }
-            }
-            if (account != null) {
-                Spacer(Modifier.height(CloudSpacing.lg))
-                val ratio =
-                    if (account.total > 0) (account.used.toFloat() / account.total).coerceIn(0f, 1f)
-                    else null
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = palette.cardSurface.copy(alpha = if (palette.isDark) 0.7f else 0.85f),
-                    border = BorderStroke(0.75.dp, palette.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(horizontal = CloudSpacing.md, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                if (account.total > 0) "已用 ${bytes(account.used)} / ${bytes(account.total)}"
-                                else "已用 ${bytes(account.used)} · 总容量未知",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            if (ratio != null) {
-                                Text(
-                                    "${(ratio * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = CloudBlue,
-                                )
-                            }
-                        }
-                        if (ratio != null) {
-                            LinearProgressIndicator(
-                                progress = { ratio },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                                color = CloudBlue,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                gapSize = 0.dp,
-                                drawStopIndicator = {},
-                            )
-                        }
-                    }
-                }
+                TextButton(
+                    onClick = manage,
+                    modifier = Modifier.semantics { contentDescription = "管理网盘账号" },
+                ) { Text("管理网盘账号") }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsCard(
-    title: String,
-    description: String = "",
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val palette = CloudColors
-    val (icon, tint, container) =
-        when (title) {
-            "通用" -> Triple("settings", palette.document, palette.documentContainer)
-            "账号" -> Triple("account", palette.audio, palette.audioContainer)
-            "网盘与云下载",
-            "网盘管理" -> Triple("download", palette.image, palette.imageContainer)
-            "播放" -> Triple("video", palette.video, palette.videoContainer)
-            "存储与缓存" -> Triple("empty", palette.warning, palette.warningContainer)
-            else -> Triple("folder", palette.folder, palette.folderContainer)
-        }
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-        Row(
-            Modifier.padding(start = CloudSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-        ) {
-            CloudIconBadge(
-                icon,
-                tint,
-                container,
-                boxSize = 26.dp,
-                iconSize = 14.dp,
-                shape = RoundedCornerShape(8.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (description.isNotBlank()) {
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CloudMuted,
-                    )
-                }
-            }
-        }
-        CloudCard(
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = CloudMuted,
+            modifier = Modifier.padding(start = CloudSpacing.xs).semantics { heading() },
+        )
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(Modifier.padding(vertical = CloudSpacing.xs), content = content)
+            Column(content = content)
         }
     }
 }
@@ -558,12 +493,6 @@ private fun SettingAction(
     valueAccent: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val inlineValue = value.length > 7
-    val pillFg: Color =
-        if (valueAccent) CloudBlue else MaterialTheme.colorScheme.onSurfaceVariant
-    val pillBg: Color =
-        if (valueAccent) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHigh
     Row(
         modifier =
             Modifier.fillMaxWidth()
@@ -581,13 +510,16 @@ private fun SettingAction(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            if (value.isNotBlank() && inlineValue) {
-                CloudPillTag(value, pillFg, pillBg)
-            }
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CloudMuted)
-        }
-        if (value.isNotBlank() && !inlineValue) {
-            CloudPillTag(value, pillFg, pillBg)
+            if (value.isNotBlank()) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (valueAccent) CloudBlue else CloudMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         CloudIcon("chevron", CloudMuted, 16.dp)
     }

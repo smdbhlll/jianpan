@@ -1,7 +1,5 @@
 package dev.jianpan.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,17 +11,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jianpan.*
 import dev.jianpan.core.*
 
@@ -37,67 +32,79 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
     }
     with(state) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             CloudTextField(
                 value = query,
                 onValueChange = { query = it.take(200) },
-                label = { Text("搜索关键词") },
+                placeholder = { Text("搜索关键词") },
+                leadingIcon = { CloudIcon("search", CloudMuted, 20.dp) },
                 trailingIcon = {
-                    IconButton(
-                        onClick = { search() },
-                        enabled = query.isNotBlank(),
-                        modifier = Modifier.semantics { contentDescription = if (resources.tab == ResourceTab.MAGNET) "搜索磁力" else "搜索资源" },
-                    ) {
-                        CloudIcon(
-                            "search",
-                            if (query.isNotBlank()) CloudBlue else CloudMuted,
-                            20.dp,
-                        )
+                    if (query.isNotBlank()) {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.semantics { contentDescription = "清空关键词" },
+                        ) { CloudIcon("close", CloudMuted, 18.dp) }
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "搜索关键词" },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { search() }),
+                keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) search() }),
             )
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
             ) {
-                val magnet = resources.tab == ResourceTab.MAGNET
-                FilterChip(
-                    selected = !magnet,
-                    onClick = { keyboard?.hide(); resources.tab = ResourceTab.SHARES },
-                    label = { Text(ResourceTab.SHARES.label) },
-                    shape = CircleShape,
-                )
-                Box {
-                    var sources by remember(magnet) { mutableStateOf(false) }
-                    FilterChip(
-                        selected = magnet,
-                        onClick = {
-                            keyboard?.hide()
-                            if (magnet) sources = true else resources.tab = ResourceTab.MAGNET
-                        },
-                        label = { Text(ResourceTab.MAGNET.label) },
-                        shape = CircleShape,
-                        trailingIcon = if (magnet) ({ CloudIcon("down", LocalContentColor.current, 16.dp) }) else null,
-                        modifier = Modifier.semantics { if (magnet) stateDescription = "当前站点：${source.label}" },
-                    )
-                    CloudDropdownMenu(expanded = sources, onDismissRequest = { sources = false }) {
-                        MagnetSource.entries.forEach { item ->
-                            CloudMenuChoice(item.label, source == item) {
-                                sources = false
-                                state.changeSource(item)
+                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                    ResourceTab.entries.forEachIndexed { index, tab ->
+                        SegmentedButton(
+                            selected = resources.tab == tab,
+                            onClick = {
+                                keyboard?.hide()
+                                resources.tab = tab
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, ResourceTab.entries.size),
+                            icon = {},
+                            label = { Text(tab.label, maxLines = 1) },
+                        )
+                    }
+                }
+                Button(
+                    onClick = { search() },
+                    enabled = query.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = if (resources.tab == ResourceTab.MAGNET) "搜索磁力" else "搜索资源"
+                    },
+                    shape = MaterialTheme.shapes.small,
+                ) { Text("搜索") }
+            }
+            if (resources.tab == ResourceTab.MAGNET) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                ) {
+                    var sources by remember { mutableStateOf(false) }
+                    Box(Modifier.weight(1f)) {
+                        AssistChip(
+                            onClick = { keyboard?.hide(); sources = true },
+                            label = { Text("站点 · ${source.label}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { CloudIcon("down", LocalContentColor.current, 16.dp) },
+                            modifier = Modifier.semantics { contentDescription = "切换磁力站点" },
+                            shape = CircleShape,
+                        )
+                        CloudDropdownMenu(sources, { sources = false }) {
+                            MagnetSource.entries.forEach { item ->
+                                CloudMenuChoice(item.label, source == item) {
+                                    sources = false
+                                    state.changeSource(item)
+                                }
                             }
                         }
                     }
-                }
-                if (magnet) {
-                    Spacer(Modifier.weight(1f))
                     MagnetFilterMenu(state) { keyboard?.hide() }
                 }
             }
@@ -172,6 +179,10 @@ private fun MagnetFilterMenu(state: MagnetSearchState, hideKeyboard: () -> Unit)
 fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
     val context = LocalContext.current
     with(state) {
+        if (submitted.isBlank() && !busy && error.isBlank() && !filtersActive) {
+            EmptyContent("搜索磁力资源", "输入关键词搜索，或先选择要使用的站点。", icon = "search")
+            return
+        }
         val visible = visibleResults
         Column(Modifier.fillMaxSize().imePadding().cloudLoadingEdge(busy)) {
             LazyColumn(
@@ -263,15 +274,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                 items(visible, key = { it.hash }) { item ->
                     CloudCard(
                         shape = RoundedCornerShape(16.dp),
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClickLabel = "复制磁力链接",
-                                    onLongClick = {
-                                        context.copyPlainText("磁力链接", item.magnet, "已复制磁力链接")
-                                    },
-                                ),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             Modifier.padding(horizontal = CloudSpacing.md, vertical = 10.dp),
@@ -304,6 +307,10 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                IconButton(
+                                    onClick = { context.copyPlainText("磁力链接", item.magnet, "已复制磁力链接") },
+                                    modifier = Modifier.semantics { contentDescription = "复制磁力链接" },
+                                ) { CloudIcon("copy", CloudMuted, 18.dp) }
                                 FilledTonalButton(
                                     onClick = { save(item.magnet) },
                                     shape = CircleShape,

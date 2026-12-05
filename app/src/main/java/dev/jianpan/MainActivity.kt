@@ -17,8 +17,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,18 +34,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import dev.jianpan.core.*
 import dev.jianpan.transfer.*
@@ -160,11 +158,7 @@ private fun CloudScreenContent(
     LaunchedEffect(model.page) { if (model.page != 2) managementPage = null }
     val snackbar = remember { SnackbarHostState() }
     var more by remember { mutableStateOf(false) }
-    var morePage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(model.page, model.path, model.searching) {
-        more = false
-        morePage = null
-    }
+    LaunchedEffect(model.page, model.path, model.searching) { more = false }
     val barState = rememberTopAppBarState()
     val scrollBehavior =
         TopAppBarDefaults.enterAlwaysScrollBehavior(
@@ -274,6 +268,15 @@ private fun CloudScreenContent(
             "play" -> nodes.singleOrNull()?.let { model.play(it) }
         }
     }
+    fun openFile(node: Node) {
+        when {
+            node.directory -> model.browse(node.path)
+            node.video || node.audio -> model.play(node)
+            node.image -> picture = node
+            node.text -> textPreview = node
+            else -> details = node
+        }
+    }
     LaunchedEffect(incoming) {
         if (incoming != null) {
             managementPage = null
@@ -302,13 +305,12 @@ private fun CloudScreenContent(
         enabled =
             model.selected.isNotEmpty() ||
                 model.searching ||
-                model.path != "/" && model.page == 0 ||
-                model.page == 3
+                model.path != "/" || model.page != 0
     ) {
         when {
             model.selected.isNotEmpty() -> model.selected = emptySet()
             model.searching -> model.closeSearch()
-            model.page == 3 -> model.page = 0
+            model.page != 0 -> model.openPage(0)
             else -> model.browse(parentPath(model.path))
         }
     }
@@ -320,283 +322,144 @@ private fun CloudScreenContent(
                     enter = fadeIn(tween(120)),
                     exit = fadeOut(tween(120)),
                 ) {
-                    Scaffold(
-                        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-                        containerColor = CloudBg,
-                        topBar = {
-                            CollapsingSearchHeader(barState, model.page == 3) {
-                                if (model.page == 0 && model.selected.isNotEmpty()) {
-                                    FileSelectionTopBar(model)
-                                } else TopAppBar(
-                                    title = {
-                                        Text(
-                                            if (model.page == 0) "我的网盘"
-                                            else
-                                                when (model.page) {
-                                                    1 -> "传输"
-                                                    2 -> "设置"
-                                                    3 -> "资源搜索"
-                                                    else -> "我的网盘"
-                                                },
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 20.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    navigationIcon = { if (model.page == 0) HomeAccountSwitcher(model) },
-                                    expandedHeight = 48.dp,
-                                    windowInsets =
-                                        if (model.page == 3) WindowInsets(0, 0, 0, 0)
-                                        else TopAppBarDefaults.windowInsets,
-                                    scrollBehavior = if (model.page == 3) null else scrollBehavior,
-                                    modifier = Modifier.testTag("compactTopBar"),
-                                    colors =
-                                        TopAppBarDefaults.topAppBarColors(
-                                            containerColor = CloudBg,
-                                            scrolledContainerColor = CloudBg,
-                                        ),
-                                    actions = {
-                                        if (model.page == 0)
-                                            IconButton(
-                                                onClick = {
-                                                    model.beginSearch()
-                                                },
-                                                modifier =
-                                                    Modifier.semantics {
-                                                        contentDescription = "搜索文件"
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val useRail = maxWidth >= 840.dp
+                        val showBottomNav = !useRail &&
+                            WindowInsets.ime.getBottom(LocalDensity.current) == 0
+                        Row(Modifier.fillMaxSize()) {
+                            if (useRail) CloudSideNavigation(model.page, model.selected.isEmpty(), model::openPage)
+                            Scaffold(
+                                modifier = Modifier.weight(1f)
+                                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                containerColor = CloudBg,
+                                topBar = {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                        Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxWidth()) {
+                                            CollapsingSearchHeader(barState, model.page == 3) {
+                                                if (model.page == 0 && model.selected.isNotEmpty()) {
+                                                    FileSelectionTopBar(model, expandedHeight = 56.dp)
+                                                } else TopAppBar(
+                                                    title = {
+                                                        Text(
+                                                            when (model.page) {
+                                                                1 -> "传输"
+                                                                2 -> "设置"
+                                                                3 -> "资源搜索"
+                                                                else -> "我的网盘"
+                                                            },
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
                                                     },
-                                            ) {
-                                                CloudIcon("search")
-                                            }
-                                        Box {
-                                            IconButton(
-                                                onClick = {
-                                                    morePage = null
-                                                    more = true
-                                                },
-                                                modifier =
-                                                    Modifier.semantics {
-                                                        contentDescription = "更多操作"
-                                                    },
-                                            ) {
-                                                CloudIcon("more")
-                                            }
-                                            CloudDropdownMenu(
-                                                expanded = more,
-                                                onDismissRequest = { more = false },
-                                                pageKey = morePage,
-                                            ) {
-                                                when (morePage) {
-                                                    "sort" -> {
-                                                        CloudMenuBack("排序方式") { morePage = null }
-                                                        SortSwitch(
-                                                            "文件夹靠前",
-                                                            model.foldersFirst,
-                                                            model::updateFoldersFirst,
-                                                        )
-                                                        SortSwitch(
-                                                            "仅当前文件夹",
-                                                            model.onlyCurrentFolderSort,
-                                                            model::setOnlyCurrentFolderSort,
-                                                        )
-                                                        if (model.onlyCurrentFolderSort) {
-                                                            SortSwitch(
-                                                                "同时应用于子文件夹",
-                                                                model.sortIncludesChildren,
-                                                                model::setSortIncludesChildren,
-                                                            )
+                                                    navigationIcon = { if (model.page == 0) HomeAccountSwitcher(model) },
+                                                    expandedHeight = 56.dp,
+                                                    windowInsets =
+                                                        if (model.page == 3) WindowInsets(0, 0, 0, 0)
+                                                        else TopAppBarDefaults.windowInsets,
+                                                    scrollBehavior = if (model.page == 3) null else scrollBehavior,
+                                                    modifier = Modifier.testTag("compactTopBar"),
+                                                    colors = TopAppBarDefaults.topAppBarColors(
+                                                        containerColor = CloudBg,
+                                                        scrolledContainerColor = CloudBg,
+                                                    ),
+                                                    actions = {
+                                                        if (model.page == 0 && model.account != null) {
+                                                            IconButton(
+                                                                onClick = model::beginSearch,
+                                                                modifier = Modifier.semantics { contentDescription = "搜索文件" },
+                                                            ) { CloudIcon("search") }
                                                         }
-                                                        CloudMenuNote(model.sortSourceDescription)
-                                                        HorizontalDivider(
-                                                            color =
-                                                                MaterialTheme.colorScheme
-                                                                    .outlineVariant
-                                                        )
-                                                        listOf("按名称", "按修改时间", "按大小")
-                                                            .forEachIndexed { i, label ->
-                                                                CloudMenuChoice(
-                                                                    label +
-                                                                        if (model.sort == i)
-                                                                            (if (
-                                                                                model.sortDescending
-                                                                            )
-                                                                                " ↓"
-                                                                            else " ↑")
-                                                                        else "",
-                                                                    model.sort == i,
-                                                                ) {
-                                                                    model.changeSort(i)
+                                                        Box {
+                                                            IconButton(
+                                                                onClick = { more = true },
+                                                                modifier = Modifier.semantics { contentDescription = "更多操作" },
+                                                            ) { CloudIcon("more") }
+                                                            CloudDropdownMenu(more, { more = false }) {
+                                                                if (model.is115 && model.account != null) {
+                                                                    DropdownMenuItem(
+                                                                        text = { Text("115 云下载") },
+                                                                        leadingIcon = { CloudIcon("download", CloudMuted, 20.dp) },
+                                                                        onClick = {
+                                                                            more = false
+                                                                            openCloudDownload("")
+                                                                        },
+                                                                    )
                                                                 }
-                                                            }
-                                                        CloudMenuNote("再次点击已选项切换升降序")
-                                                    }
-                                                    "filter" -> {
-                                                        CloudMenuBack("筛选文件类型") { morePage = null }
-                                                        listOf("全部", "视频", "音频", "图片", "其他")
-                                                            .forEachIndexed { i, label ->
-                                                                CloudMenuChoice(
-                                                                    label,
-                                                                    model.filter == i,
-                                                                ) {
-                                                                    model.filter = i
-                                                                    more = false
-                                                                }
-                                                            }
-                                                    }
-                                                    else -> {
-                                                        if (
-                                                            model.page == 0 && model.account != null
-                                                        ) {
-                                                            CloudMenuLink(
-                                                                "筛选文件类型",
-                                                                listOf(
-                                                                    "全部",
-                                                                    "视频",
-                                                                    "音频",
-                                                                    "图片",
-                                                                    "其他",
-                                                                )[model.filter],
-                                                            ) {
-                                                                morePage = "filter"
-                                                            }
-                                                            CloudMenuLink(
-                                                                "排序方式 " +
-                                                                    if (model.sortDescending) "↓"
-                                                                    else "↑",
-                                                                listOf("按名称", "按修改时间", "按大小")[
-                                                                    model.sort] +
-                                                                    if (model.onlyCurrentFolderSort)
-                                                                        " · 仅当前文件夹"
-                                                                    else "",
-                                                            ) {
-                                                                morePage = "sort"
-                                                            }
-                                                            DropdownMenuItem(
-                                                                text = { Text("新建文件夹") },
-                                                                leadingIcon = {
-                                                                    CloudIcon(
-                                                                        "folder",
-                                                                        CloudMuted,
-                                                                        20.dp,
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    more = false
-                                                                    newFolder = true
-                                                                },
-                                                            )
-                                                            DropdownMenuItem(
-                                                                text = { Text("上传文件") },
-                                                                leadingIcon = {
-                                                                    CloudIcon(
-                                                                        "upload",
-                                                                        CloudMuted,
-                                                                        20.dp,
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    more = false
-                                                                    upload.launch(arrayOf("*/*"))
-                                                                },
-                                                            )
-                                                        }
-                                                        if (model.is115 && model.account != null)
-                                                            DropdownMenuItem(
-                                                                text = { Text("115 云下载") },
-                                                                leadingIcon = {
-                                                                    CloudIcon(
-                                                                        "download",
-                                                                        CloudMuted,
-                                                                        20.dp,
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    more = false
-                                                                    openCloudDownload("")
-                                                                },
-                                                            )
-                                                        DropdownMenuItem(
-                                                            text = { Text("打开分享链接") },
-                                                            leadingIcon = {
-                                                                CloudIcon(
-                                                                    "share",
-                                                                    CloudMuted,
-                                                                    20.dp,
+                                                                DropdownMenuItem(
+                                                                    text = { Text("打开分享链接") },
+                                                                    leadingIcon = { CloudIcon("share", CloudMuted, 20.dp) },
+                                                                    onClick = {
+                                                                        more = false
+                                                                        openLink = ""
+                                                                    },
                                                                 )
-                                                            },
-                                                            onClick = {
-                                                                more = false
-                                                                openLink = ""
-                                                            },
-                                                        )
-                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                                if (model.page == 3) {
+                                                    ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                                                 }
                                             }
                                         }
-                                    },
-                                )
-                                if (model.page == 3) ResourceSearchControls(model.resourceSearch, model.magnetSearch)
-                            }
-                        },
-                        bottomBar = {
-                            if (model.page == 0 && model.selected.isNotEmpty()) {
-                                SelectionActionBar(model, ::action, navigationPadding = true)
-                            } else CloudNavigation(model.page, model::openPage)
-                        },
-                    ) { padding ->
-                        Box(
-                            Modifier.fillMaxSize().padding(padding),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                            Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize()) {
-                                when (model.page) {
-                                    0 ->
-                                        FilesScreen(
-                                            model,
-                                            login = { doLogin() },
-                                            cookie = { cookieDialog = true },
-                                            open = { n ->
-                                                when {
-                                                    n.directory -> model.browse(n.path)
-                                                    n.video || n.audio -> model.play(n)
-                                                    n.image -> picture = n
-                                                    n.text -> textPreview = n
-                                                    else -> details = n
-                                                }
-                                            },
-                                            action = ::action,
-                                        )
-                                    1 ->
-                                        TransfersScreen(model) { t ->
-                                            exportTaskId = t.id
-                                            export.launch(t.node.name)
-                                        }
-                                    2 ->
-                                        SettingsScreen(
-                                            model,
-                                            { doLogin() },
-                                            { cookieDialog = true },
-                                            {
-                                                downloadFolderPicker.launch(
-                                                    DocumentDownloads.initialLocation(
-                                                        model.downloadTree
+                                    }
+                                },
+                                bottomBar = {
+                                    if (model.page == 0 && model.selected.isNotEmpty()) {
+                                        SelectionActionBar(model, ::action, navigationPadding = true)
+                                    } else if (showBottomNav) {
+                                        CloudNavigation(model.page, model::openPage)
+                                    }
+                                },
+                            ) { padding ->
+                                Box(
+                                    Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                    Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize()) {
+                                        when (model.page) {
+                                            0 -> FilesScreen(
+                                                model,
+                                                login = ::doLogin,
+                                                cookie = { cookieDialog = true },
+                                                connect = { provider ->
+                                                    model.app.ensureProvider(provider)
+                                                    model.syncSession()
+                                                    if (!model.hasSession) requestAccountLogin(true)
+                                                },
+                                                createFolder = { newFolder = true },
+                                                upload = { upload.launch(arrayOf("*/*")) },
+                                                open = ::openFile,
+                                                action = ::action,
+                                            )
+                                            1 -> TransfersScreen(model, openFiles = { model.openPage(0) }) { task ->
+                                                exportTaskId = task.id
+                                                export.launch(task.node.name)
+                                            }
+                                            2 -> SettingsScreen(
+                                                model,
+                                                ::doLogin,
+                                                { cookieDialog = true },
+                                                {
+                                                    downloadFolderPicker.launch(
+                                                        DocumentDownloads.initialLocation(model.downloadTree)
                                                     )
-                                                )
-                                            },
-                                            { provider ->
-                                                model.addAccount(provider)
-                                                requestAccountLogin(true)
-                                            },
-                                            settingsList,
-                                            { managementPage = it },
-                                        )
-                                    3 -> if (model.resourceSearch.tab == ResourceTab.MAGNET)
-                                        MagnetSearchScreen(
-                                            model.magnetSearch,
-                                            save = { requestResource(it, CloudProvider.CLOUD115) },
-                                        )
-                                    else ResourceSearchScreen(model.resourceSearch) { requestResource(it.text, it.link.provider) }
+                                                },
+                                                { provider ->
+                                                    model.addAccount(provider)
+                                                    requestAccountLogin(true)
+                                                },
+                                                settingsList,
+                                                { managementPage = it },
+                                            )
+                                            3 -> if (model.resourceSearch.tab == ResourceTab.MAGNET) {
+                                                MagnetSearchScreen(model.magnetSearch) { requestResource(it, CloudProvider.CLOUD115) }
+                                            } else {
+                                                ResourceSearchScreen(model.resourceSearch) { requestResource(it.text, it.link.provider) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -615,15 +478,7 @@ private fun CloudScreenContent(
                     SearchScreen(
                         model,
                         close = { model.closeSearch() },
-                        open = { n ->
-                            when {
-                                n.directory -> model.browse(n.path)
-                                n.video || n.audio -> model.play(n)
-                                n.image -> picture = n
-                                n.text -> textPreview = n
-                                else -> details = n
-                            }
-                        },
+                        open = ::openFile,
                         action = ::action,
                     )
                 }
@@ -748,20 +603,6 @@ private fun CloudScreenContent(
                     )
             }
         }
-    }
-}
-
-@Composable
-private fun SortSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = null)
     }
 }
 
@@ -959,9 +800,9 @@ private fun SearchScreen(
                                 horizontal = CloudSpacing.lg,
                                 vertical = CloudSpacing.sm,
                             ),
-                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                     ) {
-                        items(model.sortedFiles(true), key = { it.path }) { n ->
+                        val results = model.sortedFiles(true)
+                        itemsIndexed(results, key = { _, node -> node.path }) { index, n ->
                             FileItem(
                                 model,
                                 n,
@@ -970,6 +811,8 @@ private fun SearchScreen(
                                 open = { open(n) },
                                 select = { model.toggle(n) },
                                 action = { name -> action(name, listOf(n)) },
+                                shape = fileRowShape(index, results.lastIndex),
+                                showDivider = index != results.lastIndex,
                             )
                         }
                     }

@@ -93,6 +93,9 @@ constructor(
     var listingLoading by mutableStateOf(false)
         private set
 
+    var directoryError by mutableStateOf("")
+        private set
+
     var account by mutableStateOf<Account?>(restoreAccount())
     var busy by mutableStateOf(false)
     var error by mutableStateOf("")
@@ -337,6 +340,7 @@ constructor(
         error = ""
         message = ""
         listingLoading = false
+        directoryError = ""
         filter = 0
         verifiedOwner = owner
         hasSession = loggedIn
@@ -475,6 +479,7 @@ constructor(
         val owner = app.session.accountId()
         val cached = io { if (owner.isBlank()) null else app.directoryCache.read(owner, target) }
         if (version != browseVersion) return
+        directoryError = ""
         if (cached != null) files = cached.files
         if (cached != null && cached.fresh && !force) {
             listingLoading = false
@@ -526,6 +531,7 @@ constructor(
         closeSearch()
         selected = emptySet()
         filter = 0
+        directoryError = ""
         listingLoading = true
         browseJob = accountScope.launch {
             try {
@@ -534,7 +540,7 @@ constructor(
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (version == browseVersion) error = requestError(e, "无法加载文件")
+                if (version == browseVersion) directoryError = requestError(e, "请检查网络后重试")
             } finally {
                 if (version == browseVersion) listingLoading = false
             }
@@ -1054,6 +1060,7 @@ constructor(
         browseJob?.cancel()
         ++browseVersion
         listingLoading = false
+        directoryError = ""
         hasSession = false
         restoringSession = false
         listStates.clear()

@@ -258,7 +258,7 @@ class BrowserCacheTest {
             }
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("文件夹001")
-            assertFalse("恢复会话不可闪现登录页", device.hasObject(By.text("账号密码登录")))
+            assertFalse("恢复会话不可闪现登录页", device.hasObject(By.text("连接你的网盘")))
             scenario.onActivity {
                 ViewModelProvider(it)[CloudModel::class.java].listState()
                     .requestScrollToItem(98, 19)
@@ -332,7 +332,7 @@ class BrowserCacheTest {
             val listRequests = listCount.get()
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("文件夹001")
-            assertFalse(device.hasObject(By.text("账号密码登录")))
+            assertFalse(device.hasObject(By.text("连接你的网盘")))
             scenario.onActivity {
                 assertNotNull(ViewModelProvider(it)[CloudModel::class.java].account)
             }

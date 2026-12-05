@@ -362,17 +362,23 @@ class FileInteractionTest {
                 f.items.add(Node(999, "/999", longName, false, provider = "115", remoteId = "999"))
                 val previousReads = f.listReads.get()
                 fun pull() {
+                    // Start below the sticky directory toolbar, including when the list is empty.
                     device.swipe(
                         device.displayWidth / 2,
-                        device.displayHeight / 4,
+                        device.displayHeight * 2 / 5,
                         device.displayWidth / 2,
-                        device.displayHeight * 3 / 4,
-                        50,
+                        device.displayHeight * 4 / 5,
+                        35,
                     )
                 }
                 pull()
-                eventually("pull must fetch fresh files") {
-                    f.listReads.get() > previousReads && !model.listingLoading
+                try {
+                    eventually("pull must fetch fresh files") {
+                        f.listReads.get() > previousReads && !model.listingLoading
+                    }
+                } catch (failure: IllegalStateException) {
+                    shot("pull-refresh-failure")
+                    throw failure
                 }
                 val longTitle = text(longName)
                 assertTrue(
@@ -383,15 +389,13 @@ class FileInteractionTest {
                 f.failLists = true
                 pull()
                 eventually("failed refresh should preserve files") {
-                    !model.listingLoading && model.error.isNotBlank()
+                    !model.listingLoading && model.directoryError.isNotBlank()
                 }
                 assertEquals(3, model.files.size)
-                text("知道了").click()
-                assertTrue(device.wait(Until.gone(By.text("操作提示")), 5000))
-                device.waitForIdle()
+                text("无法加载文件")
                 f.failLists = false
                 f.items.clear()
-                pull()
+                text("重试").click()
                 try {
                     text("文件夹为空")
                 } catch (e: Exception) {
@@ -547,7 +551,7 @@ class FileInteractionTest {
                 eventually("手动刷新账号") { !model.busy && f.accountReads.get() == 2 }
                 f.failLists = true
                 ins.runOnMainSync { model.refresh() }
-                eventually("失败结束且保留缓存") { !model.listingLoading && model.error.isNotBlank() }
+                eventually("失败结束且保留缓存") { !model.listingLoading && model.directoryError.isNotBlank() }
                 assertEquals(2, model.files.size)
             }
         }

@@ -188,8 +188,7 @@ class ReleaseSixTest {
                     device.executeShellCommand("screencap -p /data/local/tmp/v06-file-sheet.png")
                     device.pressBack()
                     device.pressBack() // leave selection before sorting
-                    desc("更多操作").click()
-                    await("排序方式 ↑").click()
+                    desc("排序方式").click()
                     await("按名称 ↑").click()
                     await("按名称 ↓")
                     scenario.onActivity { a ->

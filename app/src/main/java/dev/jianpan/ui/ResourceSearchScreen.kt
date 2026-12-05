@@ -32,6 +32,10 @@ fun ProviderIcon(provider: CloudProvider, size: Dp = 24.dp, description: String?
 
 @Composable
 fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit) {
+    if (state.submitted.isBlank()) {
+        EmptyContent("搜索网盘分享", "输入关键词，查找百度网盘和 115 网盘的公开分享。", icon = "search")
+        return
+    }
     val hits = state.hits
     val feeds = ResourceFeed.entries
     val clipboard = LocalClipboardManager.current

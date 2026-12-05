@@ -160,7 +160,7 @@ class DemoFlowTest {
     }
 
     @Test
-    fun tabletKeepsCompactFileBrowserAndHiddenTools() {
+    fun tabletKeepsFileToolsAndNavigationVisible() {
         device.executeShellCommand("wm size 2560x1600")
         device.executeShellCommand("wm density 240")
         var scenario: ActivityScenario<MainActivity>? = null
@@ -179,8 +179,8 @@ class DemoFlowTest {
             await("平板视频.mp4")
             assertFalse(device.hasObject(By.text("新建文件夹")))
             assertFalse(device.hasObject(By.text("视频")))
-            device.findObject(By.desc("更多操作")).click()
-            await("筛选文件类型")
+            assertNotNull(device.findObject(By.desc("筛选文件类型")))
+            await("添加").click()
             await("新建文件夹")
             assertFalse(device.hasObject(By.text("播放本地音视频")))
             device.pressBack()
@@ -196,7 +196,7 @@ class DemoFlowTest {
     }
 
     @Test
-    fun compactBarsCollapseAndFileToolsLiveInMenu() {
+    fun compactHeaderCollapsesAndFileToolsStayAvailable() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { a ->
             ViewModelProvider(a)[CloudModel::class.java].apply {
@@ -232,8 +232,7 @@ class DemoFlowTest {
                 30,
             )
             assertNotNull(device.wait(Until.findObject(By.desc("搜索文件")), 3000))
-            device.findObject(By.desc("更多操作")).click()
-            await("筛选文件类型").click()
+            device.findObject(By.desc("筛选文件类型")).click()
             await("视频")
             await("图片").click()
             assertTrue(device.wait(Until.gone(By.text("测试文件1.mp4")), 3000))
@@ -247,8 +246,8 @@ class DemoFlowTest {
                 )
                 error("筛选后工具栏未显示")
             }
-            moreAfterFilter.click()
-            assertTrue(device.wait(Until.hasObject(By.textStartsWith("排序方式")), 10000))
+            assertNotNull(device.findObject(By.desc("排序方式")))
+            await("添加").click()
             await("新建文件夹")
             await("上传文件")
             assertFalse(device.hasObject(By.text("播放本地音视频")))
