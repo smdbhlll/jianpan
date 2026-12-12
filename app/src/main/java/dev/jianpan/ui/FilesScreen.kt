@@ -1,316 +1,92 @@
 package dev.jianpan.ui
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import dev.jianpan.*
 import dev.jianpan.core.*
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FilesScreen(
-    model: CloudModel,
-    login: () -> Unit,
-    cookie: () -> Unit,
-    open: (Node) -> Unit,
-    action: (String, List<Node>) -> Unit,
-) {
-    Column(Modifier.fillMaxSize()) {
-        if (
-            model.account == null &&
-                model.files.isEmpty() &&
-                (model.hasSession || model.restoringSession)
-        ) {
-            val loadingSession = model.busy || model.restoringSession
-            Box(Modifier.fillMaxSize().padding(CloudSpacing.xl), contentAlignment = Alignment.Center) {
-                CloudCard(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.clip(MaterialTheme.shapes.extraLarge).cloudLoadingEdge(loadingSession),
-                ) {
-                    Column(
-                        Modifier.widthIn(min = 240.dp, max = 320.dp).padding(CloudSpacing.xl),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
-                    ) {
-                        if (!loadingSession) {
-                            CloudIconBadge(
-                                "refresh",
-                                CloudBlue,
-                                MaterialTheme.colorScheme.primaryContainer,
-                                boxSize = 48.dp,
-                                iconSize = 24.dp,
-                            )
-                        }
-                        Text(
-                            if (model.restoringSession) "正在恢复网盘" else "暂时无法连接网盘",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (!model.restoringSession) {
-                            FilledTonalButton(onClick = { model.verify() }, shape = CircleShape) {
-                                Text("重试")
-                            }
-                        }
-                    }
-                }
-            }
-            return
+internal fun IconAction(icon: String, label: String, click: () -> Unit) {
+    IconButton(click, Modifier.semantics { contentDescription = label }) { CloudIcon(icon, CloudColors.primary, CloudSpacing.icon) }
+}
+
+@Composable
+internal fun Breadcrumb(path: String, display: String, navigate: (String) -> Unit) {
+    val scroll = rememberScrollState()
+    val parts = path.split('/').filter { it.isNotBlank() }
+    val names = display.split('/').filter { it.isNotBlank() }
+    LaunchedEffect(path, scroll.maxValue) { scroll.animateScrollTo(scroll.maxValue, Motion.standard()) }
+    Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.handle).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        for (index in 0..parts.size) {
+            val current = index == parts.size
+            if (index > 0) CloudIcon("chevron", CloudColors.tertiary, CloudSpacing.lg)
+            Text(if (index == 0) "根目录" else names.getOrNull(index - 1) ?: parts[index - 1],
+                style = MaterialTheme.typography.bodyMedium, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                color = if (current) CloudColors.primary else CloudMuted, maxLines = 1,
+                modifier = Modifier.clip(CloudShape.sm).clickable(enabled = !current) {
+                    navigate(parts.take(index).joinToString("/", "/"))
+                }.padding(horizontal = CloudSpacing.xs, vertical = CloudSpacing.sm))
         }
-        if (model.account == null && !model.hasSession && !model.restoringSession) {
-            Column(
-                Modifier.fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    Modifier.widthIn(max = 440.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            Brush.verticalGradient(listOf(CloudColors.heroStart, CloudColors.cardSurface))
-                        )
-                        .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(28.dp))
-                        .padding(horizontal = CloudSpacing.xl, vertical = CloudSpacing.xxl),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier.size(84.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(CloudColors.cardSurface)
-                                .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(24.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CloudIconBadge(
-                                "folder",
-                                CloudBlue,
-                                MaterialTheme.colorScheme.primaryContainer,
-                                boxSize = 58.dp,
-                                iconSize = 30.dp,
-                                shape = RoundedCornerShape(18.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(CloudSpacing.xl))
-                        Text(
-                            "你的文件，轻松掌握",
-                            style = MaterialTheme.typography.headlineSmall,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            if (model.is115) "连接 115 网盘，开始浏览与播放" else "连接百度网盘，开始浏览与播放",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CloudMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = CloudSpacing.sm, bottom = CloudSpacing.xl),
-                        )
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = CloudSpacing.xl),
-                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                        ) {
-                            listOf(
-                                Triple("folder", "文件管理", CloudColors.folder to CloudColors.folderContainer),
-                                Triple("video", "视频播放", CloudColors.video to CloudColors.videoContainer),
-                                Triple("account", "多账号", CloudColors.document to CloudColors.documentContainer),
-                            ).forEach { (icon, label, colors) ->
-                                Surface(
-                                    Modifier.weight(1f),
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = CloudColors.cardSurfaceMuted,
-                                    border = BorderStroke(0.75.dp, CloudColors.cardBorder),
-                                ) {
-                                    Column(
-                                        Modifier.padding(vertical = CloudSpacing.md, horizontal = CloudSpacing.xs),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
-                                    ) {
-                                        CloudIconBadge(
-                                            icon,
-                                            colors.first,
-                                            colors.second,
-                                            boxSize = 34.dp,
-                                            iconSize = 18.dp,
-                                            shape = RoundedCornerShape(10.dp),
-                                        )
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = login,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
-                        ) {
-                            Text(
-                                if (model.is115) "使用 CK 登录 115" else "账号密码登录",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        Text(
-                            if (model.is115) "CK 仅加密保存在本机" else "在百度官方页面输入账号密码并完成验证",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CloudMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                        if (!model.is115) {
-                            Spacer(Modifier.height(CloudSpacing.xs))
-                            TextButton(onClick = cookie) { Text("使用 CK / Cookie 登录") }
-                        }
-                    }
-                }
+    }
+}
+
+@Composable
+private fun DriveDropdown(source: CloudProvider?, choose: (CloudProvider?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val (label, tint, background) = when (source) {
+        null -> Triple("全部", CloudBlue, CloudColors.selectedSurface)
+        CloudProvider.BAIDU -> Triple("百度", CloudColors.baidu, CloudColors.baiduContainer)
+        CloudProvider.CLOUD115 -> Triple("115", CloudColors.pan115, CloudColors.pan115Container)
+    }
+    Box {
+        Box(Modifier.heightIn(min = CloudSpacing.touch).semantics {
+            contentDescription = "选择网盘"
+            stateDescription = source?.label ?: "全部网盘"
+            role = Role.DropdownList
+        }.clip(CloudShape.pill).pressable { expanded = true }, contentAlignment = Alignment.Center) {
+            Row(Modifier.background(background, CloudShape.pill).heightIn(min = CloudSpacing.xxl)
+                .padding(start = CloudSpacing.md, end = CloudSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+                CloudIcon("down", tint, CloudSpacing.smallIcon)
             }
-            return
         }
-        val files = model.sortedFiles(false)
-        val listState = model.listState(false)
-        val pullState = rememberPullToRefreshState()
-        val loadingFiles = model.listingLoading || model.busy
-        PullToRefreshBox(
-            isRefreshing = loadingFiles,
-            onRefresh = { if (!loadingFiles) model.refresh() },
-            state = pullState,
-            indicator = {
-                if (!model.searching) {
-                    if (loadingFiles) {
-                        CloudFileLoadingStatus(
-                            label = model.fileOperationLabel ?: "正在读取文件",
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = CloudSpacing.sm),
-                        )
-                    } else {
-                        PullToRefreshDefaults.Indicator(
-                            state = pullState,
-                            isRefreshing = false,
-                            modifier = Modifier.align(Alignment.TopCenter),
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding =
-                    PaddingValues(
-                        start = CloudSpacing.lg,
-                        end = CloudSpacing.lg,
-                        top = CloudSpacing.xs,
-                        bottom = CloudSpacing.lg,
-                    ),
-            ) {
-                item(key = "browser-location", contentType = "location") {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .padding(bottom = CloudSpacing.sm)
-                            .heightIn(min = 38.dp)
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                    ) {
-                        if (model.path != "/") {
-                            Surface(
-                                onClick = { model.browse(parentPath(model.path)) },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                            ) {
-                                Text(
-                                    "‹ 上级",
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            if (model.path == "/") "全部文件" else model.api.displayPath(model.path),
-                            Modifier.weight(1f),
-                            color = CloudMuted,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        CloudPillTag(
-                            "${files.size} 项",
-                            color = CloudMuted,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        )
-                        if (model.filter != 0) {
-                            Surface(
-                                onClick = { model.filter = 0 },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                            ) {
-                                Text(
-                                    listOf("全部", "视频", "音频", "图片", "其他")[model.filter] + " ×",
-                                    color = CloudBlue,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-                if (files.isEmpty() && !model.busy && !model.listingLoading)
-                    item {
-                        Box(Modifier.fillParentMaxHeight(.75f).fillMaxWidth()) {
-                            EmptyContent("文件夹为空", "下拉刷新，或上传文件、新建文件夹")
-                        }
-                    }
-                itemsIndexed(
-                    files,
-                    key = { _, node -> node.path },
-                    contentType = { _, node -> if (node.directory) "folder" else "file" },
-                ) { index, n ->
-                    FileItem(
-                        model,
-                        n,
-                        n.path in model.selected,
-                        model.selected.isNotEmpty(),
-                        open = { open(n) },
-                        select = { model.toggle(n) },
-                        action = { name -> action(name, listOf(n)) },
-                        first = index == 0,
-                        last = index == files.lastIndex,
-                    )
+        CloudDropdownMenu(expanded, { expanded = false }) {
+            listOf(null, CloudProvider.BAIDU, CloudProvider.CLOUD115).forEach { provider ->
+                CloudMenuChoice(provider?.label ?: "全部网盘", provider == source) {
+                    expanded = false
+                    choose(provider)
                 }
             }
         }
@@ -318,161 +94,294 @@ internal fun FilesScreen(
 }
 
 @Composable
-internal fun FileItem(
-    model: CloudModel,
-    node: Node,
-    selected: Boolean,
-    selectionMode: Boolean,
-    open: () -> Unit,
-    select: () -> Unit,
-    action: (String) -> Unit,
-    first: Boolean,
-    last: Boolean,
-) {
+internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
-    val interaction =
-        if (selectionMode)
-            Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { select() })
-        else
-            Modifier.combinedClickable(
-                onClick = open,
-                onLongClick = select,
-                onLongClickLabel = if (node.directory) "选择文件夹" else "选择文件",
-                role = Role.Button,
-            )
-    val palette = CloudColors
-    val (badgeIcon, badgeTint, badgeBg) =
-        when {
-            node.directory -> Triple("folder", palette.folder, palette.folderContainer)
-            node.video -> Triple("video", palette.video, palette.videoContainer)
-            node.audio -> Triple("audio", palette.audio, palette.audioContainer)
-            node.image -> Triple("image", palette.image, palette.imageContainer)
-            else -> Triple("file", palette.document, palette.documentContainer)
+    var types by remember { mutableStateOf(false) }
+    val filters = listOf("全部", "视频", "音频", "图片", "其他", "文档")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (!search && model.path != "/") ProviderBadge(model.app.profile.provider)
+        else DriveDropdown(if (search) model.fusion.searchSource else model.fusion.source) { provider ->
+            model.fusion.chooseSource(provider, search)
+            model.selected = emptySet()
+            if (search && model.query.isNotBlank()) model.search(model.query)
         }
-    val topRadius = if (first) 16.dp else 0.dp
-    val bottomRadius = if (last) 16.dp else 0.dp
-    Surface(
-        shape = RoundedCornerShape(topRadius, topRadius, bottomRadius, bottomRadius),
-        color = if (selected) palette.selectedSurface else MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().then(interaction),
-    ) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 66.dp)
-                    .padding(
-                        start = CloudSpacing.md,
-                        end = CloudSpacing.xs,
-                        top = 8.dp,
-                        bottom = 8.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(42.dp)
-                        .semantics { contentDescription = "文件类型 " + node.name }
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(badgeBg)
-                        .then(
-                            if (node.thumbnail.isNotBlank())
-                                Modifier.border(0.75.dp, palette.cardBorder, RoundedCornerShape(11.dp))
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CloudIcon(badgeIcon, badgeTint, 23.dp)
-                    if (node.thumbnail.isNotBlank())
-                        AsyncImage(
-                            model =
-                                remember(node, model.app.session.accountId()) {
-                                    model.app.imageRequest(node)
-                                },
-                            imageLoader = model.app.imageLoader,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+        Spacer(Modifier.width(CloudSpacing.sm))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val showCount = if (search) model.query.isNotBlank() else maxWidth >= CloudSpacing.skeleton * LocalDensity.current.fontScale
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!search) Box(Modifier.weight(1f)) {
+                    Breadcrumb(model.path, model.api.displayPath(model.path)) { model.browse(it) }
                 }
-                Column(
-                    Modifier.weight(1f).padding(horizontal = CloudSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        node.name,
-                        fontWeight = FontWeight.Medium,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        remember(node.directory, node.size, node.modified) {
-                            if (node.directory) "文件夹"
-                            else "${bytes(node.size)} · ${date(node.modified)}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CloudMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!node.directory && node.video) VideoProgress(model, node)
-                }
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    if (selectionMode) {
-                        Checkbox(checked = selected, onCheckedChange = null)
-                    } else {
-                        IconButton(
-                            onClick = { menu = true },
-                            modifier = Modifier.semantics { contentDescription = "文件操作 " + node.name },
-                        ) {
-                            CloudIcon("more", CloudMuted, 20.dp)
-                        }
-                        FileActionsMenu(
-                            listOf(node),
-                            menu,
-                            { menu = false },
-                            action = { name ->
-                                menu = false
-                                if (name == "play") model.play(node) else action(name)
-                            },
-                            select = {
-                                menu = false
-                                select()
-                            },
-                        )
+                if (showCount) Text("${model.sortedFiles(search).size} 项", style = MaterialTheme.typography.bodySmall,
+                    color = CloudMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (model.filter != 0) CloudChip(filters[model.filter] + " ×", true, Modifier.padding(start = CloudSpacing.sm)) { model.filter = 0 }
+        Box {
+            IconAction("sort", "排序与筛选") { types = false; menu = true }
+            CloudDropdownMenu(menu, { menu = false }, pageKey = types) {
+                if (types) {
+                    CloudMenuBack("筛选文件类型") { types = false }
+                    filters.forEachIndexed { index, label ->
+                        CloudMenuChoice(label, model.filter == index) { model.filter = index; menu = false }
+                    }
+                } else {
+                    CloudMenuLink("筛选文件类型", filters[model.filter]) { types = true }
+                    CloudMenuNote("排序方式 · 再次点击切换升降序")
+                    listOf("按名称", "按修改时间", "按大小").forEachIndexed { index, label ->
+                        val suffix = if (model.sort != index) "" else if (model.sortDescending) " ↓" else " ↑"
+                        CloudMenuChoice(label + suffix, model.sort == index) { model.changeSort(index) }
+                    }
+                    SortSwitch("文件夹靠前", model.foldersFirst, model::updateFoldersFirst)
+                    if (!search) {
+                        SortSwitch("仅当前文件夹", model.onlyCurrentFolderSort, model::setOnlyCurrentFolderSort)
+                        if (model.onlyCurrentFolderSort) SortSwitch("同时应用于子文件夹", model.sortIncludesChildren, model::setSortIncludesChildren)
+                        CloudMenuNote(model.sortSourceDescription)
                     }
                 }
             }
-            if (!last) HorizontalDivider(
-                modifier = Modifier.padding(start = 66.dp, end = CloudSpacing.md),
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
         }
+        IconAction(if (model.grid) "list" else "grid", if (model.grid) "列表视图" else "网格视图", model::toggleGrid)
     }
 }
 
 @Composable
-private fun VideoProgress(model: CloudModel, node: Node) {
-    val owner = model.app.session.accountId()
-    val history = model.app.playbackHistory
-    key(owner, node) {
-        val progress =
-            if (owner.isBlank()) 0f
-            else {
-                val updates = remember(history) { history.observeWatchedFraction(owner, node) }
-                val initial = remember(history) { history.read(owner, node)?.watchedFraction ?: 0f }
-                updates.collectAsState(initial).value
-            }
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.fillMaxWidth()
-                .padding(top = 2.dp)
-                .height(3.5.dp)
-                .clip(CircleShape)
-                .semantics { contentDescription = "播放进度" },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            gapSize = 0.dp,
-            drawStopIndicator = {},
-        )
+internal fun FilesScreen(model: CloudModel, bind: (CloudProvider) -> Unit, open: (Node) -> Unit,
+    action: (String, List<Node>) -> Unit, create: (String, CloudProvider) -> Unit) {
+    val selecting = model.selected.isNotEmpty()
+    var menu by rememberSaveable { mutableStateOf(false) }
+    var pick by remember { mutableStateOf<String?>(null) }
+    val angle by animateFloatAsState(if (menu) 45f else 0f, Motion.standard(Motion.fast), label = "fab")
+    var headerHeight by remember { mutableIntStateOf(0) }
+    val inset = with(LocalDensity.current) { headerHeight.toDp() }
+    val viewport = if (selecting || model.sortedFiles(false).isEmpty()) Modifier else Modifier.drawWithCache {
+        val margin = CloudSpacing.lg.roundToPx().toFloat()
+        val top = (inset + CloudSpacing.sm).roundToPx().toFloat()
+        val radius = CornerRadius(CloudShape.lg.topStart.toPx(size, this))
+        val mask = Path().apply {
+            addRoundRect(RoundRect(margin, top, size.width - margin, size.height, topLeftCornerRadius = radius, topRightCornerRadius = radius))
+        }
+        onDrawWithContent { clipPath(mask) { this@onDrawWithContent.drawContent() } }
     }
+    GlassHost(Modifier.fillMaxSize(), viewport, content = {
+        BrowserContent(model, false, bind, open, action, inset) { menu = true }
+    }) { glass ->
+        Box(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.shadow(CloudSpacing.xs, CloudShape.toolbar)) {
+            if (!selecting) {
+                glass(Modifier.matchParentSize())
+                Box(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
+                    BrowserFilters(model)
+                }
+            }
+        }
+        AnimatedVisibility(!selecting, Modifier.align(Alignment.BottomEnd).padding(end = CloudSpacing.inset, bottom = LocalClearance.current),
+            enter = scaleIn(Motion.snappy()) + fadeIn(Motion.standard()), exit = scaleOut(Motion.standard(Motion.fast))) {
+            FloatingActionButton({ menu = !menu }, Modifier.size(CloudSpacing.fab).semantics { contentDescription = "更多操作" },
+                shape = CloudShape.task, containerColor = CloudBlue, contentColor = FixedColor.white) {
+                Box(Modifier.rotate(angle)) { CloudIcon("add", FixedColor.white, CloudSpacing.largeIcon) }
+            }
+        }
+    }
+    if (menu) CloudSheet({ menu = false; pick = null }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).padding(bottom = CloudSpacing.lg)) {
+            val target = if (model.path == "/") model.fusion.source else model.app.profile.provider
+            if (pick == null) {
+                Text("添加到网盘", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(CloudSpacing.md))
+                listOf(Triple("mkdir", "newfolder", "新建文件夹"), Triple("upload", "upload", "上传文件"),
+                    Triple("offline", "offline", "115 云下载"), Triple("share", "link", "打开分享链接")).forEach { (id, icon, label) ->
+                    DropdownMenuItem(text = { Text(label) }, leadingIcon = { CloudIcon(icon, CloudBlue) }, onClick = {
+                        if (target == null && id in listOf("mkdir", "upload")) pick = id
+                        else {
+                            menu = false
+                            create(id, if (id == "offline") CloudProvider.CLOUD115 else target ?: model.app.profile.provider)
+                        }
+                    })
+                }
+            } else {
+                CloudMenuBack("选择目标网盘") { pick = null }
+                CloudProvider.entries.forEach { provider ->
+                    DropdownMenuItem(text = { Text(provider.label) }, leadingIcon = { ProviderIcon(provider) }, onClick = {
+                        val operation = pick ?: return@DropdownMenuItem
+                        pick = null
+                        menu = false
+                        create(operation, provider)
+                    })
+                }
+            }
+        }
+    }
+}
+
+private class DirectoryFrame(val path: String, val files: List<Node>, val loading: Boolean, val list: LazyListState)
+
+@Composable
+internal fun BrowserContent(model: CloudModel, search: Boolean, bind: (CloudProvider) -> Unit,
+    open: (Node) -> Unit, action: (String, List<Node>) -> Unit, inset: androidx.compose.ui.unit.Dp = CloudSpacing.none,
+    clearSearch: () -> Unit = {}, add: () -> Unit = {}) {
+    val fusion = model.fusion
+    val source = if (search) fusion.searchSource else if (model.path != "/") model.app.profile.provider else fusion.source
+    val activeVisible = source == null || source == model.app.profile.provider
+    val peerVisible = source != model.app.profile.provider
+    val loading = activeVisible && (if (search) model.searchLoading else model.listingLoading || model.restoringSession) || peerVisible && fusion.loading
+    val signed = when (source) {
+        null -> model.hasSession || fusion.peer != null
+        model.app.profile.provider -> model.hasSession
+        else -> fusion.peer != null
+    }
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(loading, pulled) { if (pulled && !loading) { kotlinx.coroutines.delay(Motion.fast.toLong()); pulled = false } }
+    val distance = with(LocalDensity.current) { if (LocalReduceMotion.current) 0 else CloudSpacing.xl.roundToPx() }
+    val space = LocalClearance.current + if (!search) CloudSpacing.row else CloudSpacing.sm
+    val padding = PaddingValues(start = CloudSpacing.lg, end = CloudSpacing.lg, top = inset + CloudSpacing.sm, bottom = space)
+    val failure = (if (search) model.searchFailure else model.listingFailure).takeIf { activeVisible && it.isNotEmpty() }
+        ?: fusion.failure.takeIf { peerVisible }.orEmpty()
+    val path = if (search) "search" else model.path
+    val entries = model.sortedFiles(search)
+    val listState = model.listState(search)
+    val frame = remember(path, entries, loading, listState) { DirectoryFrame(path, entries, loading, listState) }
+    Box(Modifier.fillMaxSize().imePadding()) {
+        AnimatedContent(frame, contentKey = { it.path }, transitionSpec = {
+            val direction = if (targetState.path.length > initialState.path.length) 1 else -1
+            (slideInHorizontally(Motion.standard(Motion.directory)) { direction * distance } + fadeIn(Motion.standard(Motion.directory))) togetherWith
+                (slideOutHorizontally(Motion.standard(Motion.directory)) { -direction * distance } + fadeOut(Motion.standard(Motion.directory)))
+        }, label = "directory") { current ->
+            val files = current.files
+            Crossfade(current.loading && files.isEmpty(), animationSpec = Motion.standard(Motion.reveal), label = "skeleton") { skeleton ->
+                if (skeleton) Box(Modifier.padding(top = inset + CloudSpacing.sm)) { FileSkeleton() }
+                else if (files.isEmpty()) Box(Modifier.fillMaxSize().padding(top = inset, bottom = LocalClearance.current)
+                    .verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                    when {
+                        !signed -> EmptyContent("连接网盘", "登录后即可浏览和搜索文件", "登录${(source ?: model.app.profile.provider).label}") { bind(source ?: model.app.profile.provider) }
+                        failure.isNotEmpty() -> EmptyContent("暂时无法读取", failure, "重试", model::refresh)
+                        model.filter != 0 -> EmptyContent("没有匹配的文件", "试试其他文件类型", "清除筛选") { model.filter = 0 }
+                        search -> EmptyContent("没有匹配的文件", "试试其他关键词或网盘", "清空关键词", clearSearch)
+                        else -> EmptyContent("文件夹为空", "可上传文件或新建文件夹", "添加文件", add)
+                    }
+                } else CloudRefresh(pulled, { pulled = true; model.refresh() }, inset) {
+                    Crossfade(model.grid, animationSpec = Motion.standard(), label = "view") { grid ->
+                        if (grid) {
+                            val columns = if (LocalWide.current) GridCells.Adaptive(CloudSpacing.gridCell) else GridCells.Fixed(if (model.filter == 3) 3 else 2)
+                            LazyVerticalGrid(columns, Modifier.fillMaxSize(), contentPadding = padding,
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md), verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+                                items(files, key = { it.identity }, contentType = { "cover" }) { node ->
+                                    FileItem(model, node, true, false, false, open, action)
+                                }
+                                item(key = "footer", contentType = "footer", span = { GridItemSpan(maxLineSpan) }) { PageFooter(current.loading, failure.isNotEmpty(), model::refresh) }
+                            }
+                        } else LazyColumn(Modifier.fillMaxSize(), state = current.list, contentPadding = padding) {
+                            itemsIndexed(files, key = { _, node -> node.identity }, contentType = { _, node -> if (node.directory) "folder" else "file" }) { index, node ->
+                                FileItem(model, node, false, index == 0, index == files.lastIndex, open, action)
+                            }
+                            item(key = "footer", contentType = "footer") { PageFooter(current.loading, failure.isNotEmpty(), model::refresh) }
+                        }
+                    }
+                }
+            }
+        }
+        model.fileOperationLabel?.let { CloudFileLoadingStatus(it, Modifier.align(Alignment.TopCenter).padding(top = inset)) }
+    }
+}
+
+@Composable
+private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolean, last: Boolean,
+    open: (Node) -> Unit, action: (String, List<Node>) -> Unit) {
+    val selected = model.selectionKey(node) in model.selected
+    val selecting = model.selected.isNotEmpty()
+    var menu by remember(node.identity) { mutableStateOf(false) }
+    val palette = CloudColors
+    val shape = if (grid) CloudShape.md else CloudShape.lg.copy(
+        topStart = if (first) CloudShape.lg.topStart else ZeroCornerSize,
+        topEnd = if (first) CloudShape.lg.topEnd else ZeroCornerSize,
+        bottomStart = if (last) CloudShape.lg.bottomStart else ZeroCornerSize,
+        bottomEnd = if (last) CloudShape.lg.bottomEnd else ZeroCornerSize)
+    val match = if (model.searching) model.query else ""
+    val highlight = CloudBlue
+    val title = remember(node.name, match, highlight) {
+        buildAnnotatedString {
+            append(node.name)
+            if (match.isNotBlank()) {
+                var index = node.name.indexOf(match, ignoreCase = true)
+                while (index >= 0) {
+                    addStyle(SpanStyle(highlight, fontWeight = FontWeight.Bold), index, index + match.length)
+                    index = node.name.indexOf(match, index + match.length, ignoreCase = true)
+                }
+            }
+        }
+    }
+    val operation: @Composable () -> Unit = {
+        Box(Modifier.size(CloudSpacing.touch), contentAlignment = Alignment.Center) {
+            AnimatedContent(selecting, transitionSpec = {
+                (scaleIn(Motion.snappy()) + fadeIn(Motion.standard(Motion.fast))) togetherWith fadeOut(Motion.standard(Motion.fast))
+            }, label = "select") { check ->
+                if (check) CloudIcon(if (selected) "select" else "selectoff", if (selected) CloudBlue else CloudColors.tertiary,
+                    CloudSpacing.icon, selected)
+                else {
+                    val angle by animateFloatAsState(if (selecting) 90f else 0f, Motion.standard(Motion.fast), label = "more")
+                    IconButton({ menu = true }, Modifier.rotate(angle).semantics { contentDescription = "文件操作 ${node.name}" }) {
+                        CloudIcon("more", CloudMuted)
+                    }
+                }
+            }
+        }
+    }
+    val provider = CloudProvider.from(node.provider)
+    val foreign = provider != model.app.profile.provider
+    val owner = if (foreign) model.fusion.peer?.owner.orEmpty() else model.app.session.accountId()
+    val progress = remember(model.fusion.recentVersion, owner, node) {
+        if (node.video && owner.isNotBlank()) model.app.playbackHistory.read(owner, node) else null
+    }
+    val preview: @Composable (Modifier) -> Unit = { modifier ->
+        val (icon, tint, background) = palette.fileBadge(node)
+        Box(modifier.clip(if (grid) CloudShape.md else CloudShape.sm).background(background)
+            .semantics { contentDescription = "文件类型 ${node.name}" }, contentAlignment = Alignment.Center) {
+            CloudIcon(icon, tint, if (grid) CloudSpacing.tileIcon else CloudSpacing.icon, node.directory)
+            val loader = if (foreign) model.fusion.loader else model.app.imageLoader
+            if (loader != null && node.thumbnail.isNotBlank()) {
+                val request = remember(owner, node) {
+                    val key = fileCacheKey(owner, "thumbnail", node)
+                    ImageRequest.Builder(model.app).data(CachedImage(node.thumbnail, key)).memoryCacheKey(key).build()
+                }
+                AsyncImage(request, null, loader, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (grid) ProviderBadge(provider, Modifier.align(Alignment.TopEnd).padding(CloudSpacing.xs))
+            if (progress != null && progress.durationMs > 0) {
+                val seconds = progress.durationMs / 1000
+                CloudPillTag("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", FixedColor.white, FixedColor.black.copy(.66f),
+                    Modifier.align(Alignment.BottomEnd))
+            }
+        }
+    }
+    val view = LocalView.current
+    val anchor = remember { arrayOf(TransformOrigin.Center) }
+    val press = Modifier.onGloballyPositioned {
+        val center = it.boundsInWindow().center
+        anchor[0] = TransformOrigin(center.x / view.width.coerceAtLeast(1), center.y / view.height.coerceAtLeast(1))
+    }.fillMaxWidth().clip(shape).background(if (selected) palette.selectedSurface else palette.cardSurface)
+        .semantics { if (selecting) { role = Role.Checkbox; this.selected = selected } }
+        .pressable(longClick = { model.toggle(node) }) { if (selecting) model.toggle(node) else { model.fusion.mediaOrigin = anchor[0]; open(node) } }
+    if (grid) Column(press) {
+        preview(Modifier.fillMaxWidth().aspectRatio(if (model.filter == 3) 1f else 1.6f))
+        Text(title, Modifier.padding(horizontal = CloudSpacing.sm).padding(top = CloudSpacing.sm), style = MaterialTheme.typography.titleSmall,
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.padding(start = CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (node.directory) "文件夹" else bytes(node.size), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+            operation()
+        }
+    } else Row(press.heightIn(min = CloudSpacing.row).padding(start = CloudSpacing.lg, end = CloudSpacing.xs, top = CloudSpacing.sm, bottom = CloudSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically) {
+        preview(Modifier.size(CloudSpacing.preview))
+        Column(Modifier.weight(1f).padding(start = CloudSpacing.md), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                ProviderBadge(provider)
+                val meta = remember(node) { listOfNotNull(date(node.modified).ifBlank { null }, if (node.directory) null else bytes(node.size)).joinToString(" · ") }
+                Text(meta, color = CloudMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+            if (progress != null) SmoothProgress(progress.watchedFraction, Modifier.semantics { contentDescription = "播放进度" })
+        }
+        operation()
+    }
+    if (menu) FileActionsMenu(listOf(node), true, { menu = false }, { name -> menu = false; action(name, listOf(node)) },
+        select = { menu = false; model.toggle(node) })
 }

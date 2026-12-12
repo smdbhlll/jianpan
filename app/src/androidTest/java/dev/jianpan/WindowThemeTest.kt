@@ -84,6 +84,7 @@ class WindowThemeTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 ViewModelProvider(it)[CloudModel::class.java].apply {
+                    openPage(FILES)
                     account = Account("主题检查", "", 0, 100, 1000, "window-fixture")
                     files =
                         (1..80).map { index ->
@@ -99,7 +100,7 @@ class WindowThemeTest {
             }
             text("主题文件01.txt")
             fun verify(dark: Boolean, name: String) {
-                val expected = if (dark) 0xFF101318.toInt() else 0xFFF5F7FB.toInt()
+                val expected = if (dark) Color.BLACK else 0xFFF5F6F8.toInt()
                 eventually("系统栏及底色应跟随应用") {
                     var statusY = 1
                     var nativeMatches = false

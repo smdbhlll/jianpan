@@ -2,9 +2,9 @@
 <!-- Adapted from AndroidX Media3. Copyright 2020 The Android Open Source Project. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0 . Modified toolbar, timeline and cloud playback actions. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
   <View android:id="@id/exo_controls_background" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/player_scrim" />
-  <LinearLayout android:id="@id/exo_top_controls" android:layout_width="match_parent" android:layout_height="56dp" android:layout_gravity="top" android:gravity="center_vertical" android:paddingHorizontal="6dp">
+  <LinearLayout android:id="@id/exo_top_controls" android:layout_width="match_parent" android:layout_height="@dimen/player_toolbar" android:layout_gravity="top" android:gravity="center_vertical" android:paddingHorizontal="@dimen/player_gap">
     <ImageButton android:id="@+id/player_back" style="@style/PlaybackAction" android:src="@drawable/ic_player_back" android:contentDescription="返回" />
-    <TextView android:id="@+id/player_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingHorizontal="8dp" android:fontFamily="sans-serif-medium" android:textColor="#FFFFFF" android:textSize="16sp" android:singleLine="true" android:ellipsize="end" />
+    <TextView android:fontFeatureSettings="tnum" android:id="@+id/player_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingHorizontal="@dimen/player_inset" android:fontFamily="sans-serif-medium" android:textColor="@color/player_text" android:textSize="@dimen/player_section" android:singleLine="true" android:ellipsize="end" />
     <ImageButton android:id="@+id/player_tracks" style="@style/PlaybackAction" android:src="@drawable/ic_player_tracks" android:contentDescription="音轨与字幕" />
     <ImageButton android:id="@+id/player_background" style="@style/PlaybackAction" android:src="@drawable/ic_player_background" android:contentDescription="后台播放" />
     <ImageButton android:id="@+id/player_audio" style="@style/PlaybackAction" android:src="@drawable/ic_player_audio" android:contentDescription="仅音频" />
@@ -13,22 +13,22 @@
     <ImageButton android:id="@+id/player_auto" style="@style/PlaybackAction" android:src="@drawable/ic_player_auto" android:contentDescription="自动方向" />
     <ImageButton android:id="@+id/player_more" style="@style/PlaybackAction" android:src="@drawable/ic_player_more" android:contentDescription="播放菜单" />
   </LinearLayout>
-  <FrameLayout android:id="@id/exo_center_controls" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="right|center_vertical" android:layout_marginHorizontal="16dp">
+  <FrameLayout android:id="@id/exo_center_controls" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="right|center_vertical" android:layout_marginHorizontal="@dimen/player_edge">
     <ImageButton android:id="@+id/player_lock" style="@style/PlaybackAction" android:src="@drawable/ic_player_lock" android:contentDescription="锁定" />
   </FrameLayout>
-  <LinearLayout android:id="@id/exo_bottom_bar" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginHorizontal="8dp" android:layout_marginBottom="6dp" android:layout_gravity="bottom" android:gravity="center_vertical">
-    <ImageButton android:id="@id/exo_play_pause" style="@style/PlaybackAction" android:padding="9dp" android:contentDescription="播放或暂停" />
-    <LinearLayout android:id="@id/exo_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="4dp">
-      <TextView android:id="@id/exo_position" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="#FFFFFF" android:fontFamily="sans-serif-medium" android:text="00:00" />
-      <TextView android:id="@id/exo_duration" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="#B8FFFFFF" android:text="00:00" />
+  <LinearLayout android:id="@id/exo_bottom_bar" android:layout_width="match_parent" android:layout_height="@dimen/player_icon_slot" android:layout_marginHorizontal="@dimen/player_inset" android:layout_marginBottom="@dimen/player_gap" android:layout_gravity="bottom" android:gravity="center_vertical">
+    <ImageButton android:id="@id/exo_play_pause" style="@style/PlaybackAction" android:padding="@dimen/player_play" android:contentDescription="播放或暂停" />
+    <LinearLayout android:id="@id/exo_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="@dimen/player_line">
+      <TextView android:fontFeatureSettings="tnum" android:id="@id/exo_position" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="@dimen/player_position" android:textColor="@color/player_text" android:fontFamily="sans-serif-medium" android:text="00:00" />
+      <TextView android:fontFeatureSettings="tnum" android:id="@id/exo_duration" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="@dimen/player_caption" android:textColor="@color/player_caption" android:text="00:00" />
     </LinearLayout>
     <ImageButton android:id="@+id/player_previous" style="@style/PlaybackAction" android:src="@drawable/ic_player_previous" android:contentDescription="上一集" />
     <ImageButton android:id="@+id/player_next" style="@style/PlaybackAction" android:src="@drawable/ic_player_next" android:contentDescription="下一集" />
     <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
     <ImageButton android:id="@+id/player_queue" style="@style/PlaybackAction" android:src="@drawable/ic_player_queue" android:contentDescription="播放列表" />
     <ImageButton android:id="@+id/player_quality" style="@style/PlaybackAction" android:src="@drawable/ic_player_quality" android:contentDescription="画质与线路" />
-    <TextView android:id="@+id/player_speed" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:background="@drawable/player_button" android:text="1×" android:textColor="#FFFFFF" android:textSize="15sp" android:fontFamily="sans-serif-medium" android:contentDescription="播放速度" />
+    <TextView android:fontFeatureSettings="tnum" android:id="@+id/player_speed" android:layout_width="@dimen/player_icon_slot" android:layout_height="@dimen/player_icon_slot" android:gravity="center" android:background="@drawable/player_button" android:text="1×" android:textColor="@color/player_text" android:textSize="@dimen/player_speed" android:fontFamily="sans-serif-medium" android:contentDescription="播放速度" />
     <ImageButton android:id="@+id/player_rotate" style="@style/PlaybackAction" android:src="@drawable/ic_player_rotate" android:contentDescription="旋转" />
   </LinearLayout>
-  <androidx.media3.ui.DefaultTimeBar android:id="@id/exo_progress" android:layout_width="match_parent" android:layout_height="32dp" android:layout_gravity="bottom" android:layout_marginHorizontal="16dp" android:layout_marginBottom="52dp" android:contentDescription="播放进度" app:played_color="#A5BCFF" app:buffered_color="#88FFFFFF" app:unplayed_color="#50FFFFFF" app:scrubber_color="#FFFFFF" app:bar_height="4dp" app:scrubber_enabled_size="12dp" app:touch_target_height="32dp" />
+  <androidx.media3.ui.DefaultTimeBar android:id="@id/exo_progress" android:layout_width="match_parent" android:layout_height="@dimen/player_seek" android:layout_gravity="bottom" android:layout_marginHorizontal="@dimen/player_edge" android:layout_marginBottom="@dimen/player_seek_bottom" android:contentDescription="播放进度" app:played_color="@color/player_progress" app:buffered_color="@color/player_buffer" app:unplayed_color="@color/player_track" app:scrubber_color="@color/player_text" app:bar_height="@dimen/player_line" app:scrubber_enabled_size="@dimen/player_icon_padding" app:touch_target_height="@dimen/player_seek" />
 </merge>

@@ -1,6 +1,24 @@
 package dev.jianpan
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.*
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
+import dev.jianpan.core.CloudProvider
+import dev.jianpan.core.Node
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,7 +26,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -28,15 +45,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
-/** Elevated tonal card with hairline border and animated selection state. */
+
 @Composable
 fun CloudCard(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    shape: Shape = MaterialTheme.shapes.medium,
+    shape: Shape = CloudShape.lg,
     containerColor: Color = CloudColors.cardSurface,
     borderColor: Color = CloudColors.cardBorder,
     content: @Composable () -> Unit,
@@ -44,20 +60,20 @@ fun CloudCard(
     val bg by
         animateColorAsState(
             if (selected) CloudColors.selectedSurface else containerColor,
-            tween(180),
+            Motion.standard(Motion.fast),
             label = "CardBg",
         )
     val border by
         animateColorAsState(
             if (selected) CloudColors.selectedBorder else borderColor,
-            tween(180),
+            Motion.standard(Motion.fast),
             label = "CardBorder",
         )
     Surface(
         modifier = modifier,
         shape = shape,
         color = bg,
-        border = BorderStroke(if (selected) 1.25.dp else 0.75.dp, border),
+        border = if (selected || CloudColors.isDark) BorderStroke(if (selected) CloudSpacing.outline else CloudSpacing.hairline, border) else null,
         content = content,
     )
 }
@@ -69,15 +85,15 @@ fun CloudIconBadge(
     tint: Color,
     containerColor: Color,
     modifier: Modifier = Modifier,
-    boxSize: Dp = 42.dp,
-    iconSize: Dp = 22.dp,
-    shape: Shape = RoundedCornerShape(13.dp),
+    boxSize: Dp = CloudSpacing.preview,
+    iconSize: Dp = CloudSpacing.icon,
+    shape: Shape = CloudShape.sm,
 ) {
     Box(
         modifier.size(boxSize).clip(shape).background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
-        CloudIcon(icon, tint, iconSize)
+        CloudIcon(icon, tint, iconSize, filled = icon == "folder")
     }
 }
 
@@ -93,11 +109,10 @@ fun CloudPillTag(
         Text(
             text = text,
             color = color,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            style = CloudBadgeStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = CloudSpacing.compact, vertical = CloudSpacing.thin),
         )
     }
 }
@@ -106,9 +121,9 @@ fun CloudPillTag(
 @Composable
 fun CloudInsetDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
-        modifier = modifier.padding(horizontal = CloudSpacing.lg),
-        thickness = 0.75.dp,
-        color = CloudColors.cardBorder.copy(alpha = 0.75f),
+        modifier = modifier.padding(start = CloudSpacing.row, end = CloudSpacing.lg),
+        thickness = CloudSpacing.hairline,
+        color = CloudColors.divider,
     )
 }
 
@@ -132,37 +147,77 @@ fun CloudTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
+    editing: TextFieldValue? = null,
+    onEdit: ((TextFieldValue) -> Unit)? = null,
+    monospace: Boolean = false,
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        enabled = enabled,
-        readOnly = readOnly,
-        label = label,
-        placeholder = placeholder,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        supportingText = supportingText,
-        isError = isError,
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        minLines = minLines,
-        shape = RoundedCornerShape(16.dp),
-        textStyle = MaterialTheme.typography.bodyLarge,
-        colors =
-            OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = CloudColors.cardSurface,
-                focusedContainerColor = CloudColors.cardSurface,
-                unfocusedBorderColor = CloudColors.cardBorder,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                errorContainerColor = CloudColors.cardSurface,
-            ),
+    var focused by remember { mutableStateOf(false) }
+    val stroke = when {
+        isError -> CloudRed
+        focused -> CloudBlue
+        CloudColors.isDark -> CloudColors.cardBorder
+        else -> Color.Transparent
+    }
+    val style = MaterialTheme.typography.bodyMedium.copy(
+        color = CloudColors.primary,
+        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
     )
+    val field = modifier.onFocusChanged { focused = it.isFocused }
+    val decoration: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+            val labelColor = if (isError) CloudRed else if (focused) CloudBlue else CloudMuted
+            ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(color = labelColor)) { label?.invoke() }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = if (minLines > 1) CloudSpacing.clearance else CloudSpacing.touch)
+                    .background(CloudColors.cardSurfaceMuted, CloudShape.md)
+                    .border(if (isError || focused) CloudSpacing.outline else CloudSpacing.hairline, stroke, CloudShape.md)
+                    .padding(start = if (leadingIcon == null) CloudSpacing.md else CloudSpacing.xs,
+                        end = if (trailingIcon == null) CloudSpacing.md else CloudSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                leadingIcon?.invoke()
+                Box(Modifier.weight(1f).padding(vertical = CloudSpacing.sm)) {
+                    if (value.isEmpty()) ProvideTextStyle(style.copy(color = CloudColors.tertiary)) { placeholder?.invoke() }
+                    inner()
+                }
+                trailingIcon?.invoke()
+            }
+            ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(color = if (isError) CloudRed else CloudMuted)) {
+                supportingText?.invoke()
+            }
+        }
+    }
+    if (editing != null && onEdit != null) {
+        BasicTextField(editing, onEdit, field, enabled, readOnly, style, keyboardOptions, keyboardActions,
+            singleLine, maxLines, minLines, visualTransformation, cursorBrush = SolidColor(CloudBlue), decorationBox = decoration)
+    } else {
+        BasicTextField(value, onValueChange, field, enabled, readOnly, style, keyboardOptions, keyboardActions,
+            singleLine, maxLines, minLines, visualTransformation, cursorBrush = SolidColor(CloudBlue), decorationBox = decoration)
+    }
+}
+
+@Composable
+fun ActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    danger: Boolean = false,
+    secondary: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val background = if (danger) CloudColors.dangerContainer else if (secondary) CloudColors.cardSurfaceMuted else CloudBlue
+    val foreground = if (danger) CloudRed else if (secondary) CloudColors.primary else FixedColor.white
+    val opacity by animateFloatAsState(if (busy) 0f else 1f, Motion.standard(Motion.instant), label = "button")
+    Button(onClick, modifier.heightIn(min = CloudSpacing.touch).alpha(if (enabled || busy) 1f else .38f),
+        enabled = enabled && !busy, shape = CloudShape.md,
+        colors = ButtonDefaults.buttonColors(background, foreground, background, foreground),
+        contentPadding = PaddingValues(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)) {
+        Box(contentAlignment = Alignment.Center) {
+            Row(Modifier.alpha(opacity), verticalAlignment = Alignment.CenterVertically, content = content)
+            if (busy) CloudInlineLoadingDots(color = foreground)
+        }
+    }
 }
 
 @Composable
@@ -174,21 +229,105 @@ fun CloudDialog(
     title: @Composable (() -> Unit)? = null,
     text: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
+    sheet: Boolean = false,
+    sheetHeight: Float? = null,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        confirmButton = confirmButton,
-        modifier = modifier,
-        dismissButton = dismissButton,
-        title = title,
-        text = text,
-        properties = properties,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = CloudColors.cardSurface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        tonalElevation = 0.dp,
-    )
+    val body: @Composable () -> Unit = {
+        Column(modifier.fillMaxWidth().then(if (sheetHeight == null) Modifier else Modifier.fillMaxHeight(sheetHeight))
+            .padding(horizontal = CloudSpacing.inset).padding(top = if (sheet) CloudSpacing.xs else CloudSpacing.inset, bottom = CloudSpacing.inset),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.lg)) {
+            ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(color = CloudColors.primary)) { title?.invoke() }
+            Box(Modifier.weight(1f, fill = sheetHeight != null)) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(color = CloudMuted)) { text?.invoke() }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+                if (dismissButton != null) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { dismissButton() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { confirmButton() }
+            }
+        }
+    }
+    if (sheet) {
+        CloudSheet(onDismissRequest) { body() }
+    } else {
+        Dialog(onDismissRequest, DialogProperties(properties.dismissOnBackPress, properties.dismissOnClickOutside,
+            properties.securePolicy, usePlatformDefaultWidth = false)) {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            val dim = CloudColors.scrim.alpha
+            val reduced = LocalReduceMotion.current
+            val origin = LocalRevealOrigin.current
+            SideEffect {
+                window?.setDimAmount(dim)
+                window?.setWindowAnimations(if (reduced || origin != null) 0 else R.style.CloudDialogMotion)
+            }
+            Surface(Modifier.widthIn(max = CloudSpacing.wide).padding(CloudSpacing.xl).expandFrom(origin),
+                shape = CloudShape.xl, color = CloudColors.sheet, content = body)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CloudSheet(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, modifier = Modifier.expandFrom(LocalRevealOrigin.current),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = CloudColors.sheet, scrimColor = CloudColors.scrim, shape = CloudShape.sheet,
+        dragHandle = { BottomSheetDefaults.DragHandle(width = CloudSpacing.handle, height = CloudSpacing.xs, color = CloudColors.tertiary) },
+        content = content)
+}
+
+fun Modifier.pressable(enabled: Boolean = true, longClick: (() -> Unit)? = null, click: () -> Unit): Modifier = composed {
+    val actions = remember { MutableInteractionSource() }
+    val pressed by actions.collectIsPressedAsState()
+    val shrink = pressed && !LocalReduceMotion.current
+    val scale = animateFloatAsState(if (shrink) Motion.pressed else 1f,
+        if (shrink) Motion.standard(Motion.instant) else Motion.snappy(), label = "press")
+    graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .combinedClickable(interactionSource = actions, indication = ripple(), enabled = enabled, onLongClick = longClick, onClick = click)
+}
+
+@Composable
+fun CloudChip(label: String, selected: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
+    val background by animateColorAsState(if (selected) CloudColors.selectedSurface else CloudColors.cardSurface,
+        Motion.standard(Motion.fast), label = "chip")
+    val color by animateColorAsState(if (selected) CloudBlue else CloudMuted, Motion.standard(Motion.fast), label = "label")
+    Box(modifier.sizeIn(minWidth = CloudSpacing.touch, minHeight = CloudSpacing.touch).semantics { this.selected = selected }
+        .clip(CloudShape.pill).pressable(click = click), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = CloudSpacing.xxl).background(background, CloudShape.pill)
+            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun CloudSwitch(checked: Boolean, enabled: Boolean = true) {
+    val shift = animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "switch")
+    val track by animateColorAsState(if (checked) CloudBlue else CloudColors.tertiary.copy(.42f),
+        Motion.standard(Motion.fast), label = "track")
+    Box(Modifier.alpha(if (enabled) 1f else .38f).size(CloudSpacing.touch, CloudSpacing.largeIcon)
+        .background(track, CloudShape.pill).padding(CloudSpacing.tiny)) {
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((CloudSpacing.inset.toPx() * shift.value).toInt(), 0) }
+            .size(CloudSpacing.icon).background(FixedColor.white, CloudShape.pill))
+    }
+}
+
+@Composable
+fun ProviderBadge(provider: CloudProvider, modifier: Modifier = Modifier) {
+    val baidu = provider == CloudProvider.BAIDU
+    CloudPillTag(if (baidu) "百度" else "115", if (baidu) CloudColors.baidu else CloudColors.pan115,
+        if (baidu) CloudColors.baiduContainer else CloudColors.pan115Container, modifier)
+}
+
+fun CloudPalette.fileBadge(node: Node) = when {
+    node.directory -> Triple("folder", folder, folderContainer)
+    node.video -> Triple("video", video, videoContainer)
+    node.image -> Triple("image", image, imageContainer)
+    node.audio -> Triple("audio", audio, audioContainer)
+    node.text || node.extension in setOf("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "epub") -> Triple("document", document, documentContainer)
+    node.extension in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz") -> Triple("archive", archive, archiveContainer)
+    node.extension in setOf("apk", "xapk", "apks") -> Triple("installer", installer, installerContainer)
+    node.extension in setOf("torrent", "magnet") -> Triple("torrent", torrent, torrentContainer)
+    else -> Triple("file", unknown, unknownContainer)
 }
 
 @Composable
@@ -204,13 +343,13 @@ fun CloudDropdownMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.widthIn(min = 232.dp, max = 300.dp),
+        modifier = modifier.widthIn(min = CloudSpacing.menuMin, max = CloudSpacing.menuMax),
         scrollState = scrollState,
         shape = MaterialTheme.shapes.large,
         containerColor = CloudColors.cardSurface,
-        tonalElevation = 0.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(0.85.dp, CloudColors.cardBorder),
+        tonalElevation = CloudSpacing.none,
+        shadowElevation = CloudSpacing.insetSmall,
+        border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
         content = content,
     )
 }
@@ -219,11 +358,11 @@ fun CloudDropdownMenu(
 fun CloudMenuBack(title: String, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(title, style = MaterialTheme.typography.titleSmall) },
-        leadingIcon = { CloudIcon("back", MaterialTheme.colorScheme.onSurfaceVariant, 20.dp) },
+        leadingIcon = { CloudIcon("back", MaterialTheme.colorScheme.onSurfaceVariant, CloudSpacing.inset) },
         modifier = Modifier.semantics { contentDescription = "返回上级菜单" },
         onClick = onClick,
     )
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    CloudInsetDivider()
 }
 
 @Composable
@@ -240,7 +379,7 @@ fun CloudMenuLink(title: String, detail: String = "", onClick: () -> Unit) {
                     )
             }
         },
-        trailingIcon = { CloudIcon("chevron", MaterialTheme.colorScheme.onSurfaceVariant, 18.dp) },
+        trailingIcon = { CloudIcon("chevron", MaterialTheme.colorScheme.onSurfaceVariant, CloudSpacing.smallIcon) },
         onClick = onClick,
     )
 }
@@ -266,8 +405,8 @@ fun CloudMenuChoice(
             }
         },
         trailingIcon = {
-            if (chosen) CloudIcon("check", MaterialTheme.colorScheme.primary, 20.dp)
-            else Spacer(Modifier.size(20.dp))
+            if (chosen) CloudIcon("check", MaterialTheme.colorScheme.primary, CloudSpacing.inset)
+            else Spacer(Modifier.size(CloudSpacing.inset))
         },
         // Keep selected sorting items clickable so a second click can reverse direction.
         modifier = Modifier.semantics { selected = chosen },
@@ -280,7 +419,7 @@ fun CloudMenuChoice(
 fun CloudMenuNote(text: String) {
     Text(
         text,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -292,28 +431,28 @@ fun CloudFolderField(label: String, path: String, enabled: Boolean = true, onCli
         onClick = onClick,
         enabled = enabled,
         modifier =
-            Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics {
+            Modifier.fillMaxWidth().padding(vertical = CloudSpacing.sm).semantics {
                 contentDescription = "$label：$path"
             },
-        shape = RoundedCornerShape(14.dp),
+        shape = CloudShape.md,
         colors =
             CardDefaults.outlinedCardColors(
                 containerColor = CloudColors.cardSurfaceMuted
             ),
-        border = BorderStroke(0.85.dp, CloudColors.cardBorder),
+        border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
     ) {
         Row(
-            Modifier.padding(14.dp),
+            Modifier.padding(CloudSpacing.control),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
         ) {
             CloudIconBadge(
                 "folder",
                 CloudColors.folder,
                 CloudColors.folderContainer,
-                boxSize = 36.dp,
-                iconSize = 18.dp,
-                shape = RoundedCornerShape(10.dp),
+                boxSize = CloudSpacing.handle,
+                iconSize = CloudSpacing.smallIcon,
+                shape = CloudShape.sm,
             )
             Column(Modifier.weight(1f)) {
                 Text(
@@ -327,36 +466,20 @@ fun CloudFolderField(label: String, path: String, enabled: Boolean = true, onCli
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            CloudIcon("chevron", MaterialTheme.colorScheme.onSurfaceVariant, 18.dp)
+            CloudIcon("chevron", MaterialTheme.colorScheme.onSurfaceVariant, CloudSpacing.smallIcon)
         }
     }
 }
 
 @Composable
-internal fun EmptyContent(title: String, subtitle: String) {
+internal fun EmptyContent(title: String, subtitle: String, action: String? = null, click: () -> Unit = {}) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 360.dp).padding(CloudSpacing.xl),
+            Modifier.widthIn(max = CloudSpacing.emptyWidth).padding(CloudSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
-            Box(
-                Modifier.padding(bottom = CloudSpacing.sm)
-                    .size(84.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(CloudColors.cardSurface)
-                    .border(1.dp, CloudColors.cardBorder, RoundedCornerShape(26.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                CloudIconBadge(
-                    "empty",
-                    CloudBlue,
-                    MaterialTheme.colorScheme.primaryContainer,
-                    boxSize = 54.dp,
-                    iconSize = 26.dp,
-                    shape = RoundedCornerShape(18.dp),
-                )
-            }
+            CloudIconBadge("empty", CloudBlue, CloudColors.selectedSurface, boxSize = CloudSpacing.fab, iconSize = CloudSpacing.xxl, shape = CloudShape.lg)
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
@@ -369,6 +492,7 @@ internal fun EmptyContent(title: String, subtitle: String) {
                 color = CloudMuted,
                 textAlign = TextAlign.Center,
             )
+            if (action != null) ActionButton(click) { Text(action) }
         }
     }
 }

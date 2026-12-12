@@ -1,5 +1,10 @@
 package dev.jianpan.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+
+import dev.jianpan.*
+
 import android.widget.Toast
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +31,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
     var enqueuing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     CloudDialog(
+        sheet = true,
         onDismissRequest = { if (!enqueuing) close() },
         title = { Text("保存到 115") },
         text = {
@@ -36,7 +42,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(
+            ActionButton(modifier = Modifier.fillMaxWidth(), busy = submitting,
                 enabled = !submitting,
                 onClick = {
                     submitting = true
@@ -96,11 +102,11 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                     }
                 },
             ) {
-                Text(if (submitting) "处理中…" else "确认")
+                Text("确认")
             }
         },
         dismissButton = {
-            TextButton(onClick = close, enabled = !enqueuing) { Text("取消") }
+            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close, enabled = !enqueuing) { Text("取消") }
         },
     )
     if (choose)

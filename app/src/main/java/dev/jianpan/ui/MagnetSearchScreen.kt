@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -22,8 +21,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jianpan.*
 import dev.jianpan.core.*
 
@@ -38,7 +35,7 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
     with(state) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
         ) {
             CloudTextField(
                 value = query,
@@ -53,7 +50,7 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
                         CloudIcon(
                             "search",
                             if (query.isNotBlank()) CloudBlue else CloudMuted,
-                            20.dp,
+                            CloudSpacing.inset,
                         )
                     }
                 },
@@ -65,7 +62,7 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 val magnet = resources.tab == ResourceTab.MAGNET
                 FilterChip(
@@ -84,7 +81,7 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
                         },
                         label = { Text(ResourceTab.MAGNET.label) },
                         shape = CircleShape,
-                        trailingIcon = if (magnet) ({ CloudIcon("down", LocalContentColor.current, 16.dp) }) else null,
+                        trailingIcon = if (magnet) ({ CloudIcon("down", LocalContentColor.current, CloudSpacing.lg) }) else null,
                         modifier = Modifier.semantics { if (magnet) stateDescription = "当前站点：${source.label}" },
                     )
                     CloudDropdownMenu(expanded = sources, onDismissRequest = { sources = false }) {
@@ -116,7 +113,7 @@ private fun MagnetFilterMenu(state: MagnetSearchState, hideKeyboard: () -> Unit)
                 onClick = { hideKeyboard(); filterPage = null; filters = true },
                 label = { Text("筛选") },
                 shape = CircleShape,
-                leadingIcon = { CloudIcon("filter", LocalContentColor.current, 16.dp) },
+                leadingIcon = { CloudIcon("filter", LocalContentColor.current, CloudSpacing.lg) },
             )
             CloudDropdownMenu(
                 expanded = filters,
@@ -156,7 +153,7 @@ private fun MagnetFilterMenu(state: MagnetSearchState, hideKeyboard: () -> Unit)
                         CloudMenuLink("排序", sortMode.label) { filterPage = "排序" }
                         CloudMenuLink("更新日期", dateRange.label) { filterPage = "更新日期" }
                         CloudMenuLink("文件大小", sizeRange.label) { filterPage = "文件大小" }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        CloudInsetDivider()
                         DropdownMenuItem(
                             text = { Text("重置筛选") },
                             onClick = { resetFilters() },
@@ -185,13 +182,13 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                     ),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item("summary", "summary") {
+                    Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
                         if (submitted.isNotBlank() || busy)
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                             ) {
                                 Text(
                                     if (submitted.isNotBlank())
@@ -212,7 +209,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                             style = MaterialTheme.typography.labelSmall,
                                             color = CloudMuted,
                                             modifier =
-                                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                Modifier.padding(horizontal = CloudSpacing.insetSmall, vertical = CloudSpacing.xs),
                                         )
                                     }
                             }
@@ -224,12 +221,12 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                             )
                         if (error.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CloudShape.md,
                                 color = CloudColors.dangerContainer,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
-                                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.compact),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -250,19 +247,19 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                             Text(
                                 "没有找到结果，可更换关键词或来源",
                                 color = CloudMuted,
-                                modifier = Modifier.padding(vertical = 16.dp),
+                                modifier = Modifier.padding(vertical = CloudSpacing.lg),
                             )
                         else if (!busy && results.isNotEmpty() && visible.isEmpty())
                             Text(
                                 "已加载结果中没有符合筛选条件的项目，可重置筛选或加载更多。",
                                 color = CloudMuted,
-                                modifier = Modifier.padding(vertical = 12.dp),
+                                modifier = Modifier.padding(vertical = CloudSpacing.md),
                             )
                     }
                 }
-                items(visible, key = { it.hash }) { item ->
+                items(visible, key = { it.hash }, contentType = { "entry" }) { item ->
                     CloudCard(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CloudShape.lg,
                         modifier =
                             Modifier.fillMaxWidth()
                                 .combinedClickable(
@@ -274,13 +271,12 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                 ),
                     ) {
                         Column(
-                            Modifier.padding(horizontal = CloudSpacing.md, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                         ) {
                             Text(
                                 item.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -288,7 +284,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                             ) {
                                 Text(
                                     listOf(
@@ -304,12 +300,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                FilledTonalButton(
-                                    onClick = { save(item.magnet) },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 34.dp),
-                                ) {
+                                ActionButton(secondary = true, onClick = { save(item.magnet) }) {
                                     Text("保存到 115", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
@@ -317,11 +308,11 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                     }
                 }
                 if (next)
-                    item {
+                    item("next", "next") {
                         OutlinedButton(
                             onClick = { state.submit(false) },
                             enabled = !busy,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CloudShape.md,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("加载更多")

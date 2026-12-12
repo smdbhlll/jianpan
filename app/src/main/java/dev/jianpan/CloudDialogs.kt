@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,32 +22,45 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import dev.jianpan.core.*
-import dev.jianpan.ui.CloudModel
+import dev.jianpan.ui.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 @Composable
 fun CookieDialog(
     close: () -> Unit,
+    busy: Boolean = false,
     provider: CloudProvider =
         (LocalContext.current.applicationContext as CloudApp).profile.provider,
     connect: (String) -> Unit,
 ) {
     var value by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(submitted, busy) { if (submitted && !busy) close() }
     CloudDialog(
         onDismissRequest = close,
         title = {
-            Text(if (provider == CloudProvider.CLOUD115) "使用 CK 登录 115" else "使用 CK / Cookie 登录")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                ProviderIcon(provider)
+                Text("${provider.label} · 登录")
+            }
         },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
             ) {
                 Text(
                     if (provider == CloudProvider.CLOUD115)
@@ -59,6 +71,7 @@ fun CookieDialog(
                 )
                 CloudTextField(
                     value = value,
+                    monospace = true,
                     onValueChange = { value = it },
                     label = { Text("Cookie") },
                     visualTransformation = PasswordVisualTransformation(),
@@ -66,14 +79,19 @@ fun CookieDialog(
                     minLines = 3,
                     maxLines = 6,
                 )
+                TextButton({
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.let { value = it.toString() }
+                }) { CloudIcon("copy", CloudBlue, CloudSpacing.inset); Text("粘贴 Cookie") }
             }
         },
         confirmButton = {
-            FilledTonalButton(enabled = value.isNotBlank(), onClick = { connect(value) }) {
-                Text("连接")
+            ActionButton(enabled = value.isNotBlank(), busy = busy || submitted, modifier = Modifier.fillMaxWidth(),
+                onClick = { submitted = true; connect(value) }) {
+                Text("验证并登录")
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
     )
 }
 
@@ -83,31 +101,39 @@ internal fun InputDialog(
     label: String,
     initial: String,
     close: () -> Unit,
+    directory: Boolean = false,
+    busy: Boolean = false,
     done: (String) -> Unit,
 ) {
-    var value by rememberSaveable { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    val end = initial.lastIndexOf('.').takeIf { !directory && it > 0 } ?: initial.length
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(0, end))) }
+    val value = input.text
     val nameError = remember(value) { runCatching { validName(value) }.exceptionOrNull()?.message }
     CloudDialog(
         onDismissRequest = close,
         title = { Text(title) },
         text = {
+            LaunchedEffect(Unit) { focus.requestFocus() }
             CloudTextField(
                 value = value,
-                onValueChange = { value = it },
+                editing = input,
+                onEdit = { input = it },
+                onValueChange = {},
                 singleLine = true,
                 label = { Text(label) },
                 isError = value.isNotBlank() && nameError != null,
                 supportingText =
                     if (value.isNotBlank() && nameError != null) ({ Text(nameError) }) else null,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
         confirmButton = {
-            FilledTonalButton(enabled = nameError == null, onClick = { done(value.trim()) }) {
+            ActionButton(modifier = Modifier.fillMaxWidth(), busy = busy, enabled = nameError == null, onClick = { done(value.trim()) }) {
                 Text("确定")
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
     )
 }
 
@@ -128,6 +154,32 @@ fun DestinationDialog(
     var loadedPath by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var handledRetry by remember { mutableIntStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (creating) InputDialog("新建文件夹", "名称", "", { if (!writing) creating = false }, busy = writing) { name ->
+        val parent = path
+        val api = model.api
+        writing = true
+        scope.launch {
+            try {
+                cloudIo {
+                    check(owner.isNotBlank() && owner == model.app.session.accountId()) { "账号已变化" }
+                    api.mkdir(parent, name)
+                    model.app.directoryCache.invalidate(owner, listOf(parent))
+                    model.app.searchCache.invalidate()
+                }
+                retry++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (exception: Exception) {
+                error = requestError(exception, "无法新建文件夹")
+            } finally {
+                writing = false
+                creating = false
+            }
+        }
+    }
     LaunchedEffect(path, retry) {
         loading = true
         loadedPath = null
@@ -161,12 +213,22 @@ fun DestinationDialog(
         }
     }
     CloudDialog(
+        sheet = true, sheetHeight = .75f,
         onDismissRequest = close,
-        title = { Text(title) },
+        title = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                    ProviderBadge(model.app.profile.provider)
+                    Text(title, Modifier.weight(1f))
+                    IconAction("newfolder", "新建文件夹") { creating = true }
+                }
+                Breadcrumb(path, model.api.displayPath(path)) { path = it; input = it }
+            }
+        },
         text = {
             Column(
                 Modifier.cloudLoadingEdge(loading).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
             ) {
                 CloudTextField(
                     value = input,
@@ -191,7 +253,7 @@ fun DestinationDialog(
                         }
                     },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                     TextButton(
                         onClick = {
                             path = "/"
@@ -214,11 +276,11 @@ fun DestinationDialog(
                 if (error.isNotBlank()) {
                     Surface(
                         color = CloudColors.dangerContainer,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CloudShape.sm,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text(error, color = CloudColors.danger, fontSize = 12.sp)
+                        Column(Modifier.padding(CloudSpacing.insetSmall)) {
+                            Text(error, color = CloudColors.danger, style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = { retry++ }, enabled = !loading) {
                                 Text("重试加载目录")
                             }
@@ -230,35 +292,35 @@ fun DestinationDialog(
                         "此目录没有子文件夹，可直接选择。",
                         color = CloudMuted,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 10.dp),
+                        modifier = Modifier.padding(vertical = CloudSpacing.insetSmall),
                     )
                 LazyColumn(
-                    Modifier.heightIn(max = 240.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.heightIn(max = CloudSpacing.picker),
+                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                 ) {
-                    items(folders, key = { it.path }) { n ->
+                    items(folders, key = { it.identity }, contentType = { "folder" }) { n ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CloudShape.md,
                             color = CloudColors.cardSurfaceMuted,
-                            border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                            border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
                             modifier =
-                                Modifier.fillMaxWidth().clickable {
+                                Modifier.fillMaxWidth().heightIn(min = CloudSpacing.fab).pressable {
                                     path = n.path
                                     input = path
                                 },
                         ) {
                             Row(
-                                Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                Modifier.padding(horizontal = CloudSpacing.insetSmall, vertical = CloudSpacing.insetSmall),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                             ) {
                                 CloudIconBadge(
                                     "folder",
                                     CloudColors.folder,
                                     CloudColors.folderContainer,
-                                    boxSize = 32.dp,
-                                    iconSize = 17.dp,
-                                    shape = RoundedCornerShape(9.dp),
+                                    boxSize = CloudSpacing.xxl,
+                                    iconSize = CloudSpacing.smallIcon,
+                                    shape = CloudShape.sm,
                                 )
                                 Text(
                                     n.name,
@@ -268,7 +330,7 @@ fun DestinationDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                CloudIcon("chevron", CloudMuted, 16.dp)
+                                CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
                             }
                         }
                     }
@@ -277,14 +339,14 @@ fun DestinationDialog(
                     "选择后保存到：${model.api.displayPath(path)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = CloudSpacing.xs),
                 )
             }
         },
         confirmButton = {
-            FilledTonalButton(
+            ActionButton(
                 enabled = !loading && error.isBlank() && loadedPath == path && input.trim() == path,
-                modifier = Modifier.semantics { contentDescription = "确认选择目录" },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "确认选择目录" },
                 onClick = {
                     if (owner.isNotBlank() && owner == model.app.session.accountId()) done(path)
                     else error = "账号已变化，请重新选择目录"
@@ -293,12 +355,13 @@ fun DestinationDialog(
                 Text("选择此目录")
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
     )
 }
 
 @Composable
 internal fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) {
+    val context = LocalContext.current
     val rows =
         listOf(
             "名称" to node.name,
@@ -312,26 +375,23 @@ internal fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit)
         )
     CloudDialog(
         onDismissRequest = close,
+        sheet = true,
         title = { Text("文件信息") },
         text = {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = CloudShape.md,
                 color = CloudColors.cardSurfaceMuted,
-                border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(CloudSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                 ) {
-                    rows.forEachIndexed { index, (label, value) ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                thickness = 0.75.dp,
-                                color = CloudColors.cardBorder.copy(alpha = 0.7f),
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    rows.forEach { (label, value) ->
+                        Column(Modifier.fillMaxWidth().clickable(enabled = value.isNotBlank() && value != "未提供") {
+                            context.copyPlainText(label, value, "已复制$label")
+                        }.heightIn(min = CloudSpacing.touch), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                             Text(
                                 label,
                                 style = MaterialTheme.typography.labelSmall,
@@ -347,48 +407,44 @@ internal fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit)
                 }
             }
         },
-        confirmButton = { FilledTonalButton(onClick = download) { Text("下载") } },
-        dismissButton = { TextButton(onClick = close) { Text("关闭") } },
+        confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = download) { Text("下载") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("关闭") } },
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, start: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = { model.pendingDownloads = null },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = CloudColors.cardSurface,
-        sheetMaxWidth = 640.dp,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+    CloudSheet({ model.pendingDownloads = null }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.inset).padding(bottom = CloudSpacing.xl)) {
             Text("下载到设备", style = MaterialTheme.typography.titleLarge)
             Text(
-                "已选 " + model.pendingDownloads.orEmpty().size + " 个项目",
+                "已选 ${model.pendingDownloads.orEmpty().size} 个项目" +
+                    if (model.pendingDownloads.orEmpty().mixed) " · 按百度网盘和 115 网盘分目录保存" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = CloudMuted,
-                modifier = Modifier.padding(top = 6.dp, bottom = 18.dp),
+                modifier = Modifier.padding(top = CloudSpacing.compact, bottom = CloudSpacing.smallIcon),
             )
             Surface(
                 onClick = choose,
-                shape = RoundedCornerShape(16.dp),
+                shape = CloudShape.task,
                 color = CloudColors.cardSurfaceMuted,
-                border = BorderStroke(0.85.dp, CloudColors.cardBorder),
+                border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(14.dp),
+                    Modifier.fillMaxWidth().padding(CloudSpacing.control),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
                 ) {
                     CloudIconBadge(
                         "folder",
                         CloudColors.folder,
                         CloudColors.folderContainer,
-                        boxSize = 40.dp,
-                        iconSize = 20.dp,
-                        shape = RoundedCornerShape(12.dp),
+                        boxSize = CloudSpacing.tileIcon,
+                        iconSize = CloudSpacing.inset,
+                        shape = CloudShape.md,
                     )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke)) {
                         Text("保存位置", style = MaterialTheme.typography.labelSmall, color = CloudMuted)
                         Text(
                             model.downloadFolderName,
@@ -405,11 +461,10 @@ internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, sta
                     )
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Button(
+            Spacer(Modifier.height(CloudSpacing.smallIcon))
+            ActionButton(
                 onClick = { if (model.downloadTree.isBlank()) choose() else start() },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     if (model.downloadTree.isBlank()) "选择下载目录" else "开始下载",
@@ -424,7 +479,7 @@ internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, sta
 @Composable
 internal fun FileSelectionTopBar(
     model: CloudModel,
-    expandedHeight: Dp = 48.dp,
+    expandedHeight: Dp = CloudSpacing.touch,
     windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
 ) {
     TopAppBar(
@@ -469,14 +524,13 @@ internal fun SelectionActionBar(
     var more by remember { mutableStateOf(false) }
     val nodes = model.selection()
     LaunchedEffect(model.selected) { more = false }
-    Surface(color = CloudColors.navSurface) {
+    Surface(color = androidx.compose.ui.graphics.Color.Transparent) {
         Column(
             Modifier.fillMaxWidth()
                 .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
                 .testTag("selectionActionBar")
         ) {
-            HorizontalDivider(thickness = 0.75.dp, color = CloudColors.cardBorder)
-            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.navigation).padding(horizontal = CloudSpacing.compact)) {
                 listOf(
                         Triple("download", "download", "下载"),
                         Triple("share", "share", "分享"),
@@ -489,16 +543,17 @@ internal fun SelectionActionBar(
                             val tint = if (id == "delete") CloudRed else CloudBlue
                             Column(
                                 Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .alpha(if (nodes.mixed && id in setOf("move", "share")) .38f else 1f)
+                                    .clip(CloudShape.md)
                                     .clickable(enabled = !model.busy && nodes.isNotEmpty()) {
                                         if (id == "more") more = true else action(id, nodes)
                                     }
-                                    .padding(vertical = 8.dp)
+                                    .padding(vertical = CloudSpacing.sm)
                                     .semantics { contentDescription = "已选文件$label" },
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke),
                             ) {
-                                CloudIcon(icon, if (model.busy) CloudMuted else tint, 21.dp)
+                                CloudIcon(icon, if (model.busy) CloudMuted else tint, CloudSpacing.icon)
                                 Text(
                                     label,
                                     color = if (model.busy) CloudMuted else tint,
@@ -535,49 +590,52 @@ internal fun FileActionsMenu(
     select: () -> Unit,
     overflowOnly: Boolean = false,
 ) {
+    if (!expanded || nodes.isEmpty()) return
     val single = nodes.singleOrNull()
-    CloudDropdownMenu(expanded && nodes.isNotEmpty(), close) {
-        Text(
-            single?.name ?: "已选 ${nodes.size} 项",
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        HorizontalDivider(thickness = 0.75.dp, color = CloudColors.cardBorder)
-        val operations =
-            buildList<Triple<String, String, String>> {
-                add(Triple("download", "download", "下载"))
-                add(Triple("share", "share", "分享"))
-                if (single != null && (single.video || single.audio))
-                    add(Triple("play", "video", "播放"))
-                if (single?.text == true) add(Triple("preview", "file", "预览文本"))
-                if (single?.video == true) add(Triple("compatible", "video", "兼容播放"))
-                if (single != null) add(Triple("rename", "rename", "重命名"))
-                add(Triple("move", "move", "移动"))
-                add(Triple("copy", "copy", "复制"))
-                if (single != null) add(Triple("info", "info", "详细信息"))
-                add(Triple("select", "check", "多选"))
-                add(Triple("delete", "delete", "删除"))
+    CloudSheet(close) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(CloudSpacing.lg)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+                if (single != null) {
+                    val (icon, tint, background) = CloudColors.fileBadge(single)
+                    CloudIconBadge(icon, tint, background)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(single?.name ?: "已选 ${nodes.size} 项", style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (single != null) Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                        ProviderBadge(CloudProvider.from(single.provider))
+                        Text(if (single.directory) "文件夹" else "${bytes(single.size)} · ${date(single.modified)}", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                    }
+                }
             }
-        operations.forEach { (id, icon, label) ->
-            if (overflowOnly && id in setOf("download", "share", "move", "delete", "select"))
-                return@forEach
-            if (id == "delete") HorizontalDivider(thickness = 0.75.dp, color = CloudColors.cardBorder)
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        label,
-                        color =
-                            if (id == "delete") CloudRed else MaterialTheme.colorScheme.onSurface,
-                    )
-                },
-                leadingIcon = {
-                    CloudIcon(icon, if (id == "delete") CloudRed else CloudMuted, 19.dp)
-                },
-                onClick = { if (id == "select") select() else action(id) },
-            )
+            Spacer(Modifier.height(CloudSpacing.md))
+            val operations =
+                buildList<Triple<String, String, String>> {
+                    add(Triple("download", "download", "下载"))
+                    add(Triple("share", "share", "分享"))
+                    if (single != null && (single.video || single.audio))
+                        add(Triple("play", "video", "播放"))
+                    if (single?.text == true) add(Triple("preview", "file", "预览文本"))
+                    if (single?.video == true) add(Triple("compatible", "video", "兼容播放"))
+                    add(Triple("rename", "rename", "重命名"))
+                    add(Triple("move", "move", "移动"))
+                    add(Triple("copy", "copy", "复制"))
+                    if (single != null) add(Triple("info", "info", "详细信息"))
+                    add(Triple("select", "check", "多选"))
+                    add(Triple("delete", "delete", "删除"))
+                }
+            operations.filterNot { overflowOnly && it.first in setOf("download", "share", "move", "delete", "select") }
+                .groupBy { it.first == "delete" }.forEach { (danger, entries) ->
+                    Column(Modifier.fillMaxWidth().background(if (danger) CloudColors.dangerContainer else CloudColors.cardSurfaceMuted, CloudShape.lg)) {
+                        entries.forEach { (id, icon, label) ->
+                            val blocked = nodes.mixed && id in setOf("move", "copy", "share") || id == "rename" && single == null
+                            DropdownMenuItem(text = { Text(label, color = if (danger) CloudRed else CloudColors.primary) },
+                                modifier = Modifier.alpha(if (blocked) .38f else 1f),
+                                leadingIcon = { CloudIcon(icon, if (danger) CloudRed else CloudMuted, CloudSpacing.icon) },
+                                onClick = { if (id == "select") select() else action(id) })
+                        }
+                    }
+                    Spacer(Modifier.height(CloudSpacing.md))
+                }
         }
     }
 }

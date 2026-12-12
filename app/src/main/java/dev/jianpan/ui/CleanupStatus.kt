@@ -1,9 +1,9 @@
 package dev.jianpan.ui
 
+import dev.jianpan.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.unit.dp
 import dev.jianpan.core.requestError
 import dev.jianpan.transfer.*
 import kotlinx.coroutines.*
@@ -14,7 +14,7 @@ internal fun CleanupStatus(model: CloudModel, task: CloudSubmission) {
     val scope = rememberCoroutineScope()
     var retrying by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
         Text(
             task.cleanup,
             style = MaterialTheme.typography.bodySmall,

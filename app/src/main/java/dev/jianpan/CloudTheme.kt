@@ -1,6 +1,11 @@
 package dev.jianpan
 
 import android.app.Activity
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.animation.core.*
 import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,197 +21,197 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
 
-/** Shared layout scale for screens and controls; all text still follows system font scaling. */
 object CloudSpacing {
+    val none = 0.dp
+    val thin = 1.dp
+    val stroke = 2.dp
+    val tiny = 3.dp
+    val dot = 4.5.dp
+    val track = 5.dp
+    val compact = 6.dp
+    val insetSmall = 10.dp
+    val control = 14.dp
+    val smallIcon = 18.dp
+    val emphasis = 26.dp
+    val largeIcon = 28.dp
+    val avatarSmall = 34.dp
+    val handle = 36.dp
+    val tileIcon = 40.dp
+    val toolbar = 52.dp
+    val avatar = 54.dp
+    val fab = 56.dp
+    val navigation = 60.dp
+    val rail = 80.dp
+    val artwork = 62.dp
+    val illustration = 72.dp
+    val heroImage = 92.dp
+    val skeleton = 120.dp
+    val gridCell = 132.dp
+    val recent = 168.dp
+    val smallPanel = 180.dp
+    val mediumPanel = 200.dp
+    val menuMin = 232.dp
+    val picker = 240.dp
+    val dialogBody = 260.dp
+    val menuMax = 300.dp
+    val playerSide = 336.dp
+    val emptyWidth = 360.dp
+    val panelMax = 400.dp
+    val previewMax = 420.dp
     val xs = 4.dp
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
+    val inset = 20.dp
     val xl = 24.dp
     val xxl = 32.dp
+    val icon = 22.dp
+    val preview = 44.dp
+    val touch = 48.dp
+    val row = 64.dp
+    val clearance = 96.dp
     val contentWidth = 840.dp
+    val wide = 600.dp
+    val hairline = 0.5.dp
+    val outline = 1.5.dp
+}
+
+object FixedColor {
+    val white = Color.White
+    val black = Color.Black
+}
+
+object CloudShape {
+    val xs = RoundedCornerShape(6.dp)
+    val sm = RoundedCornerShape(10.dp)
+    val md = RoundedCornerShape(14.dp)
+    val task = RoundedCornerShape(16.dp)
+    val lg = RoundedCornerShape(18.dp)
+    val xl = RoundedCornerShape(24.dp)
+    val sheet = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val toolbar = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+    val pill = RoundedCornerShape(999.dp)
+    val material = Shapes(xs, sm, md, lg, xl)
+}
+
+object Motion {
+    const val instant = 100
+    const val fast = 180
+    const val normal = 260
+    const val medium = 320
+    const val image = 150
+    const val reveal = 200
+    const val search = 220
+    const val directory = 240
+    const val sweep = 1200
+    const val pressed = 0.985f
+    val easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    fun <Type> snappy() = spring<Type>(dampingRatio = .78f, stiffness = 500f)
+    fun <Type> gentle() = spring<Type>(dampingRatio = .85f, stiffness = 350f)
+    fun <Type> trailingEdge() = spring<Type>(dampingRatio = .88f, stiffness = 170f)
+    fun <Type> standard(duration: Int = normal) = tween<Type>(duration, easing = easing)
+}
+
+val LocalReduceMotion = compositionLocalOf { false }
+
+@Composable
+private fun reducedMotion(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    fun disabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    var reduced by remember(resolver) { mutableStateOf(disabled()) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { reduced = disabled() }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return reduced
 }
 
 @Immutable
-data class CloudPalette(
-    val isDark: Boolean,
-    val cardSurface: Color,
-    val cardSurfaceMuted: Color,
-    val cardBorder: Color,
-    val selectedSurface: Color,
-    val selectedBorder: Color,
-    val heroStart: Color,
-    val heroEnd: Color,
-    val navSurface: Color,
-    val folder: Color,
-    val folderContainer: Color,
-    val video: Color,
-    val videoContainer: Color,
-    val audio: Color,
-    val audioContainer: Color,
-    val image: Color,
-    val imageContainer: Color,
-    val document: Color,
-    val documentContainer: Color,
-    val success: Color,
-    val successContainer: Color,
-    val warning: Color,
-    val warningContainer: Color,
-    val danger: Color,
-    val dangerContainer: Color,
-)
-
-private val LightCloudPalette =
-    CloudPalette(
-        isDark = false,
-        cardSurface = Color(0xFFFFFFFF),
-        cardSurfaceMuted = Color(0xFFF7F9FC),
-        cardBorder = Color(0xFFE3E9F2),
-        selectedSurface = Color(0xFFEDF3FF),
-        selectedBorder = Color(0xFF8AA8F8),
-        heroStart = Color(0xFFEEF4FF),
-        heroEnd = Color(0xFFE3ECFF),
-        navSurface = Color(0xFFFCFDFF),
-        folder = Color(0xFFD98718),
-        folderContainer = Color(0xFFFEF3DF),
-        video = Color(0xFFD93F5E),
-        videoContainer = Color(0xFFFEECEF),
-        audio = Color(0xFF7048E8),
-        audioContainer = Color(0xFFF1ECFE),
-        image = Color(0xFF0E9082),
-        imageContainer = Color(0xFFE6F7F4),
-        document = Color(0xFF2558D9),
-        documentContainer = Color(0xFFEBF1FF),
-        success = Color(0xFF15803D),
-        successContainer = Color(0xFFE7F7ED),
-        warning = Color(0xFFB45309),
-        warningContainer = Color(0xFFFEF3DC),
-        danger = Color(0xFFCC2929),
-        dangerContainer = Color(0xFFFDECEC),
+class CloudPalette(val isDark: Boolean) {
+    private fun tone(light: Long, dark: Long) = Color(if (isDark) dark else light)
+    val canvas = tone(0xFFF5F6F8, 0xFF000000)
+    val cardSurface = tone(0xFFFFFFFF, 0xFF1A1B1E)
+    val cardSurfaceMuted = tone(0xFFF0F2F5, 0xFF24262B)
+    val cardBorder = tone(0x0A000000, 0x12FFFFFF)
+    val selectedSurface = tone(0xFFEBF2FF, 0xFF1B2B4B)
+    val selectedBorder = tone(0xFF2563EB, 0xFF4B83FF)
+    val navSurface = tone(0xEBFFFFFF, 0xE616171A)
+    val navIndicator = tone(0xFFE1EBFF, 0xFF1E345A)
+    val sheet = tone(0xFFFFFFFF, 0xFF1E2024)
+    val scrim = tone(0x52000000, 0x73000000)
+    val divider = tone(0xFFEBEFF5, 0xFF26282E)
+    val primary = tone(0xFF111827, 0xFFF3F4F6)
+    val secondary = tone(0xFF6B7280, 0xFF9CA3AF)
+    val tertiary = tone(0xFF9CA3AF, 0xFF6B7280)
+    val baidu = tone(0xFF1677FF, 0xFF529BFF)
+    val baiduContainer = tone(0xFFEBF3FF, 0xFF142642)
+    val pan115 = tone(0xFFEA580C, 0xFFFB923C)
+    val pan115Container = tone(0xFFFFF3EB, 0xFF3A2012)
+    val heroStart = baiduContainer
+    val heroEnd = cardSurface
+    val folder = tone(0xFFF59E0B, 0xFFFBBF24)
+    val folderContainer = tone(0xFFFFF7E6, 0xFF332611)
+    val video = tone(0xFF6366F1, 0xFF818CF8)
+    val videoContainer = tone(0xFFEEF2FF, 0xFF1E2040)
+    val audio = tone(0xFFEC4899, 0xFFF472B6)
+    val audioContainer = tone(0xFFFDF2F8, 0xFF361728)
+    val image = tone(0xFF10B981, 0xFF34D399)
+    val imageContainer = tone(0xFFECFDF5, 0xFF122E24)
+    val document = tone(0xFF3B82F6, 0xFF60A5FA)
+    val documentContainer = tone(0xFFEFF6FF, 0xFF172540)
+    val archive = tone(0xFF8B5CF6, 0xFFA78BFA)
+    val archiveContainer = tone(0xFFF5F3FF, 0xFF261E3D)
+    val installer = tone(0xFF22C55E, 0xFF4ADE80)
+    val installerContainer = tone(0xFFF0FDF4, 0xFF14301E)
+    val torrent = tone(0xFFF97316, 0xFFFB923C)
+    val torrentContainer = tone(0xFFFFF7ED, 0xFF382012)
+    val unknown = tone(0xFF6B7280, 0xFF9CA3AF)
+    val unknownContainer = tone(0xFFF3F4F6, 0xFF272930)
+    val success = tone(0xFF16A34A, 0xFF4ADE80)
+    val successContainer = installerContainer
+    val warning = tone(0xFFD97706, 0xFFFBBF24)
+    val warningContainer = folderContainer
+    val danger = tone(0xFFDC2626, 0xFFF87171)
+    val dangerContainer = tone(0xFFFEF2F2, 0xFF3B1518)
+    val shimmer = tone(0x80FFFFFF, 0x1AFFFFFF)
+    val toast = tone(0xFF1A1B1E, 0xFF34363D)
+    val scheme = (if (isDark) darkColorScheme() else lightColorScheme()).copy(
+        primary = selectedBorder, onPrimary = Color.White, secondary = selectedBorder,
+        primaryContainer = selectedSurface, onPrimaryContainer = selectedBorder,
+        secondaryContainer = cardSurfaceMuted, onSecondaryContainer = primary,
+        tertiary = warning, tertiaryContainer = warningContainer, onTertiaryContainer = primary,
+        background = canvas, onBackground = primary, surface = cardSurface, onSurface = primary,
+        surfaceVariant = cardSurfaceMuted, onSurfaceVariant = secondary, outline = tertiary,
+        outlineVariant = divider, surfaceTint = Color.Transparent, surfaceDim = canvas,
+        surfaceContainerLowest = canvas, surfaceContainerLow = cardSurface,
+        surfaceContainer = cardSurfaceMuted, surfaceContainerHigh = sheet, surfaceContainerHighest = cardSurfaceMuted,
+        inverseSurface = toast, inverseOnSurface = Color.White, inversePrimary = Color.White,
+        error = danger, errorContainer = dangerContainer, onError = Color.White, onErrorContainer = danger,
+        scrim = scrim,
     )
+}
 
-private val DarkCloudPalette =
-    CloudPalette(
-        isDark = true,
-        cardSurface = Color(0xFF151B24),
-        cardSurfaceMuted = Color(0xFF11161F),
-        cardBorder = Color(0xFF253042),
-        selectedSurface = Color(0xFF1B2B49),
-        selectedBorder = Color(0xFF5D85E6),
-        heroStart = Color(0xFF1A253A),
-        heroEnd = Color(0xFF151E30),
-        navSurface = Color(0xFF121821),
-        folder = Color(0xFFF3B552),
-        folderContainer = Color(0xFF332714),
-        video = Color(0xFFFF7A93),
-        videoContainer = Color(0xFF351B23),
-        audio = Color(0xFFB49BFF),
-        audioContainer = Color(0xFF271E3E),
-        image = Color(0xFF4FD1C5),
-        imageContainer = Color(0xFF132F2E),
-        document = Color(0xFF85ACFF),
-        documentContainer = Color(0xFF1B2A48),
-        success = Color(0xFF4ADE80),
-        successContainer = Color(0xFF142E20),
-        warning = Color(0xFFFBBF24),
-        warningContainer = Color(0xFF332712),
-        danger = Color(0xFFF87171),
-        dangerContainer = Color(0xFF361A1E),
-    )
-
+private val LightCloudPalette = CloudPalette(false)
+private val DarkCloudPalette = CloudPalette(true)
 val LocalCloudPalette = staticCompositionLocalOf { LightCloudPalette }
 
-private val CloudTypography =
-    Typography(
-        headlineLarge =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 30.sp,
-                lineHeight = 38.sp,
-                letterSpacing = (-0.4).sp,
-            ),
-        headlineMedium =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 25.sp,
-                lineHeight = 34.sp,
-                letterSpacing = (-0.3).sp,
-            ),
-        headlineSmall =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
-                lineHeight = 30.sp,
-                letterSpacing = (-0.2).sp,
-            ),
-        titleLarge =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
-                lineHeight = 28.sp,
-                letterSpacing = (-0.15).sp,
-            ),
-        titleMedium =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-                lineHeight = 23.sp,
-            ),
-        titleSmall =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            ),
-        bodyLarge =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
-            ),
-        bodyMedium =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-            ),
-        bodySmall =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            ),
-        labelLarge =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            ),
-        labelMedium =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            ),
-        labelSmall =
-            TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-            ),
-    )
+private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = FontFamily.SansSerif, fontSize = size.sp, lineHeight = line.sp,
+    fontWeight = weight, fontFeatureSettings = "tnum",
+)
+
+val CloudBadgeStyle = type(10, 14, FontWeight.Medium)
+private val CloudTypography = Typography(
+    headlineLarge = type(24, 32, FontWeight.Bold), headlineMedium = type(24, 32, FontWeight.Bold),
+    headlineSmall = type(18, 24, FontWeight.SemiBold), titleLarge = type(18, 24, FontWeight.SemiBold),
+    titleMedium = type(16, 22, FontWeight.SemiBold), titleSmall = type(15, 20, FontWeight.Medium),
+    bodyLarge = type(15, 20, FontWeight.Medium), bodyMedium = type(14, 20), bodySmall = type(12, 16),
+    labelLarge = type(15, 20, FontWeight.Medium), labelMedium = type(12, 16, FontWeight.Medium),
+    labelSmall = type(11, 14, FontWeight.Medium),
+)
 
 enum class ThemeMode(val label: String) {
     LIGHT("白"),
@@ -241,83 +246,7 @@ fun CloudTheme(
     val app = context.applicationContext as CloudApp
     val dark = (mode ?: app.themeMode).dark(isSystemInDarkTheme())
     val palette = if (dark) DarkCloudPalette else LightCloudPalette
-    val scheme =
-        if (dark)
-            darkColorScheme(
-                primary = Color(0xFF85ACFF),
-                onPrimary = Color(0xFF0A2457),
-                secondary = Color(0xFF94B5F8),
-                onSecondary = Color(0xFF0F2752),
-                secondaryContainer = Color(0xFF1E2D47),
-                onSecondaryContainer = Color(0xFFD8E5FF),
-                tertiary = Color(0xFFF3B552),
-                onTertiary = Color(0xFF3F2804),
-                tertiaryContainer = Color(0xFF352815),
-                onTertiaryContainer = Color(0xFFFFE1AD),
-                onBackground = Color(0xFFE8EDF6),
-                surfaceDim = Color(0xFF0D1117),
-                surfaceBright = Color(0xFF2A3444),
-                surfaceContainerLowest = Color(0xFF11161F),
-                surfaceContainerLow = Color(0xFF151B24),
-                surfaceContainer = Color(0xFF1B2330),
-                surfaceContainerHigh = Color(0xFF222C3C),
-                surfaceContainerHighest = Color(0xFF2B374A),
-                outline = Color(0xFF7F90AA),
-                outlineVariant = Color(0xFF2B3648),
-                inverseSurface = Color(0xFFE8EDF6),
-                inverseOnSurface = Color(0xFF17202E),
-                inversePrimary = Color(0xFF2558D9),
-                surfaceTint = Color(0xFF85ACFF),
-                error = Color(0xFFF87171),
-                onError = Color(0xFF5B0B0B),
-                errorContainer = Color(0xFF47181B),
-                onErrorContainer = Color(0xFFFFD8D6),
-                background = Color(0xFF0D1117),
-                surface = Color(0xFF151B24),
-                surfaceVariant = Color(0xFF222C3C),
-                onSurface = Color(0xFFE8EDF6),
-                onSurfaceVariant = Color(0xFF9AA8BE),
-                primaryContainer = Color(0xFF1D2E4F),
-                onPrimaryContainer = Color(0xFFDCE8FF),
-            )
-        else
-            lightColorScheme(
-                primary = Color(0xFF2558D9),
-                onPrimary = Color.White,
-                secondary = Color(0xFF3B63A8),
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE9F0FA),
-                onSecondaryContainer = Color(0xFF18366B),
-                tertiary = Color(0xFFB36B12),
-                onTertiary = Color.White,
-                tertiaryContainer = Color(0xFFFEF2DB),
-                onTertiaryContainer = Color(0xFF4D3309),
-                onBackground = Color(0xFF161F2E),
-                surfaceVariant = Color(0xFFECF1F8),
-                surfaceDim = Color(0xFFDCE3EE),
-                surfaceBright = Color.White,
-                surfaceContainerLowest = Color(0xFFFFFFFF),
-                surfaceContainerLow = Color(0xFFF6F8FC),
-                surfaceContainer = Color(0xFFEEF2F8),
-                surfaceContainerHigh = Color(0xFFE6ECF5),
-                surfaceContainerHighest = Color(0xFFDCE4F0),
-                outline = Color(0xFF7A8BA3),
-                outlineVariant = Color(0xFFDCE3EE),
-                inverseSurface = Color(0xFF1E2838),
-                inverseOnSurface = Color(0xFFF4F6FA),
-                inversePrimary = Color(0xFF85ACFF),
-                surfaceTint = Color(0xFF2558D9),
-                error = Color(0xFFCC2929),
-                onError = Color.White,
-                errorContainer = Color(0xFFFDECEC),
-                onErrorContainer = Color(0xFF6A1414),
-                background = Color(0xFFF4F6FA),
-                surface = Color(0xFFFFFFFF),
-                onSurface = Color(0xFF161F2E),
-                onSurfaceVariant = Color(0xFF5D6B82),
-                primaryContainer = Color(0xFFE6EEFF),
-                onPrimaryContainer = Color(0xFF143487),
-            )
+    val scheme = palette.scheme
     SideEffect {
         (context as? Activity)?.let { activity ->
             activity.applyCloudSystemBars(dark)
@@ -326,18 +255,12 @@ fun CloudTheme(
             }
         }
     }
-    CompositionLocalProvider(LocalCloudPalette provides palette) {
+    CompositionLocalProvider(LocalCloudPalette provides palette, LocalReduceMotion provides reducedMotion(),
+        LocalContentColor provides palette.primary) {
         MaterialTheme(
             colorScheme = scheme,
             typography = CloudTypography,
-            shapes =
-                Shapes(
-                    extraSmall = RoundedCornerShape(8.dp),
-                    small = RoundedCornerShape(12.dp),
-                    medium = RoundedCornerShape(16.dp),
-                    large = RoundedCornerShape(20.dp),
-                    extraLarge = RoundedCornerShape(26.dp),
-                ),
+            shapes = CloudShape.material,
             content = content,
         )
     }

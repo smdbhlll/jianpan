@@ -10,8 +10,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jianpan.*
 
 enum class ManagementPage {
@@ -27,6 +25,7 @@ fun ManagementScaffold(
     refresh: () -> Unit,
     refreshing: Boolean,
     canGoBack: Boolean = true,
+    embedded: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
@@ -34,13 +33,14 @@ fun ManagementScaffold(
     BackHandler { if (canGoBack) close() }
     Scaffold(
         modifier = Modifier.fillMaxSize().semantics { contentDescription = "独立管理页面" },
+        contentWindowInsets = WindowInsets(0),
         containerColor = CloudBg,
         topBar = {
-            TopAppBar(
+            if (!embedded) TopAppBar(
                 title = {
                     Text(
                         title,
-                        fontSize = 20.sp,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -59,7 +59,8 @@ fun ManagementScaffold(
                     actions()
                     TextButton(onClick = refresh, enabled = !refreshing) { Text("刷新") }
                 },
-                expandedHeight = 52.dp,
+                windowInsets = WindowInsets(0),
+                expandedHeight = CloudSpacing.row,
                 colors =
                     TopAppBarDefaults.topAppBarColors(
                         containerColor = CloudBg,
@@ -73,7 +74,8 @@ fun ManagementScaffold(
             Modifier.fillMaxSize().padding(padding).cloudLoadingEdge(refreshing),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
+            if (embedded) CloudRefresh(refreshing, refresh, content = content)
+            else Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
         }
     }
 }

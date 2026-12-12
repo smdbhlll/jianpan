@@ -1,12 +1,12 @@
 package dev.jianpan.playback
 
+import dev.jianpan.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import dev.jianpan.CloudMenuNote
 import dev.jianpan.core.Node
@@ -36,7 +36,7 @@ internal fun PlaybackMarks(owner: String, node: Node?, player: Player?, close: (
             }
             .apply()
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.control)) {
         FilledTonalButton(
             onClick = {
                 val ms = player.currentPosition.coerceAtLeast(0)

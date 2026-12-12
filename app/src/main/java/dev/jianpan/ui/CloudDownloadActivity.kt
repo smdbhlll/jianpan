@@ -1,5 +1,9 @@
 package dev.jianpan.ui
 
+import dev.jianpan.*
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -59,7 +63,7 @@ class CloudDownloadActivity : ComponentActivity() {
                         title = { Text("下载链接无效") },
                         text = { Text(validationError) },
                         confirmButton = {
-                            TextButton(onClick = { closeWindow() }) { Text("关闭") }
+                            ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { closeWindow() }) { Text("关闭") }
                         },
                     )
                 } else
@@ -74,8 +78,7 @@ class CloudDownloadActivity : ComponentActivity() {
                         }
                     }
                 if (login)
-                    CookieDialog({ login = false }) { cookie ->
-                        login = false
+                    CookieDialog({ login = false }, busy = model.busy) { cookie ->
                         model.loginCookie(cookie)
                     }
                 if (model.error.isNotBlank())
@@ -84,7 +87,7 @@ class CloudDownloadActivity : ComponentActivity() {
                         title = { Text("操作提示") },
                         text = { Text(model.error) },
                         confirmButton = {
-                            TextButton(onClick = { model.error = "" }) { Text("知道了") }
+                            ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { model.error = "" }) { Text("知道了") }
                         },
                     )
             }

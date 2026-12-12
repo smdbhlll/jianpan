@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.jianpan.core.*
 import dev.jianpan.ui.CloudModel
 import dev.jianpan.ui.ProviderIcon
@@ -55,12 +53,13 @@ internal fun OpenShareDialog(
         }
     }
     CloudDialog(
+        sheet = true,
         onDismissRequest = close,
         title = { Text(if (model.is115) "打开 115 分享" else "打开百度网盘分享") },
         text = {
             Column(
                 Modifier.cloudLoadingEdge(reading).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 CloudTextField(
                     value = value,
@@ -96,14 +95,14 @@ internal fun OpenShareDialog(
                 if (failure.isNotEmpty())
                     Surface(
                         color = CloudColors.dangerContainer,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CloudShape.sm,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             failure,
                             color = CloudColors.danger,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(CloudSpacing.insetSmall),
                         )
                     }
                 TextButton(onClick = { official(value, pwd) }, enabled = value.isNotBlank()) {
@@ -112,7 +111,7 @@ internal fun OpenShareDialog(
             }
         },
         confirmButton = {
-            FilledTonalButton(
+            ActionButton(modifier = Modifier.fillMaxWidth(), busy = reading,
                 enabled = value.isNotBlank() && !reading,
                 onClick = {
                     failure = ""
@@ -122,7 +121,7 @@ internal fun OpenShareDialog(
                 Text("打开并读取")
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
     )
 }
 
@@ -133,12 +132,13 @@ internal fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () -
     var result by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
     CloudDialog(
+        sheet = true,
         onDismissRequest = close,
         title = { Text("创建分享") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 CloudPillTag(
                     "已选 ${nodes.size} 个项目",
@@ -153,14 +153,9 @@ internal fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () -
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text("有效期", style = MaterialTheme.typography.labelMedium, color = CloudMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                     listOf(1 to "1天", 7 to "7天", 30 to "30天", 0 to "永久").forEach { (d, s) ->
-                        FilterChip(
-                            selected = days == d,
-                            onClick = { days = d },
-                            label = { Text(s) },
-                            shape = CircleShape,
-                        )
+                        CloudChip(s, days == d) { days = d }
                     }
                 }
                 if (result.isNotBlank())
@@ -175,7 +170,7 @@ internal fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () -
         },
         confirmButton = {
             if (result.isBlank())
-                FilledTonalButton(
+                ActionButton(modifier = Modifier.fillMaxWidth(), busy = model.busy,
                     enabled = !model.busy,
                     onClick = {
                         model.share(nodes, pwd.ifBlank { PanApi.randomSharePassword() }, days) {
@@ -186,7 +181,7 @@ internal fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () -
                     Text("生成分享")
                 }
             else
-                FilledTonalButton(
+                ActionButton(modifier = Modifier.fillMaxWidth(), busy = model.busy,
                     onClick = {
                         clipboard.setText(AnnotatedString(result))
                         close()
@@ -195,7 +190,7 @@ internal fun CreateShareDialog(model: CloudModel, nodes: List<Node>, close: () -
                     Text("复制并关闭")
                 }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
     )
 }
 
@@ -209,20 +204,21 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
     var chooseDestination by remember { mutableStateOf(false) }
     var previewId by rememberSaveable(share.link.url, share.directory) { mutableStateOf<String?>(null) }
     CloudDialog(
+        sheet = true,
         onDismissRequest = model::closeShare,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                ProviderIcon(share.link.provider, 22.dp)
+                ProviderIcon(share.link.provider, CloudSpacing.icon)
                 Text("分享内容")
             }
         },
         text = {
             Column(
                 Modifier.cloudLoadingEdge(model.busy).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
             ) {
                 Text(
                     (listOf("分享根目录") + model.shareFolders.map { it.name }).joinToString(" / "),
@@ -241,7 +237,7 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                     if (model.shareFolders.isNotEmpty())
                         TextButton(enabled = !model.busy, onClick = { model.shareDirectory(null) }) {
                             Text("返回上级")
@@ -251,19 +247,19 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
                 if (share.nodes.isEmpty()) Text("此目录没有文件", color = CloudMuted)
                 key(share.directory) {
                     LazyColumn(
-                        Modifier.heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Modifier.heightIn(max = CloudSpacing.dialogBody),
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                     ) {
-                        items(share.nodes, key = { it.remoteId }) { n ->
+                        items(share.nodes, key = { it.remoteId }, contentType = { "entry" }) { n ->
                             val checked = n.remoteId in model.shareSelected || model.shareParentSelected
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CloudShape.md,
                                 color =
                                     if (checked) CloudColors.selectedSurface
                                     else CloudColors.cardSurfaceMuted,
                                 border =
                                     BorderStroke(
-                                        0.75.dp,
+                                        CloudSpacing.hairline,
                                         if (checked) CloudColors.selectedBorder
                                         else CloudColors.cardBorder,
                                     ),
@@ -274,7 +270,7 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
                                     },
                             ) {
                                 Row(
-                                    Modifier.padding(end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                    Modifier.padding(end = CloudSpacing.insetSmall, top = CloudSpacing.xs, bottom = CloudSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Checkbox(
@@ -286,7 +282,7 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
                                                 contentDescription = "勾选 ${n.name}"
                                             },
                                     )
-                                    Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                                    Column(Modifier.weight(1f).padding(vertical = CloudSpacing.xs)) {
                                         Text(
                                             n.name,
                                             style = MaterialTheme.typography.bodyMedium,
@@ -306,7 +302,7 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
                                             color = CloudMuted,
                                         )
                                     }
-                                    CloudIcon("chevron", CloudMuted, 16.dp)
+                                    CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
                                 }
                             }
                         }
@@ -318,16 +314,15 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(
+            ActionButton(modifier = Modifier.fillMaxWidth(), busy = model.busy,
                 enabled =
                     !model.busy && model.shareSelected.isNotEmpty() && destination.isNotBlank(),
-                shape = CircleShape,
                 onClick = { model.saveShare(destination) },
             ) {
                 Text(if (model.is115) "保存到 115" else "保存到百度")
             }
         },
-        dismissButton = { TextButton(onClick = model::closeShare) { Text("关闭") } },
+        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = model::closeShare) { Text("关闭") } },
     )
     previewId?.let { id ->
         share.nodes.find { it.remoteId == id }?.let { node ->

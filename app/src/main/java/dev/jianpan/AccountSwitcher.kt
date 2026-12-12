@@ -16,7 +16,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.jianpan.ui.CloudModel
 import dev.jianpan.ui.ProviderIcon
 
@@ -37,10 +36,11 @@ internal fun AccountAvatar(
             Modifier.fillMaxSize()
                 .clip(CircleShape)
                 .background(CloudColors.cardSurface)
-                .border(1.dp, CloudColors.cardBorder, CircleShape),
+                .border(CloudSpacing.thin, CloudColors.cardBorder, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (avatar == null) ProviderIcon(model.app.profile.provider, size * .72f, null)
+            if (avatar == null && !showBadge) CloudIcon("account", CloudMuted, size * .8f)
+            else if (avatar == null) ProviderIcon(model.app.profile.provider, size * .72f, null)
             else Image(
                 bitmap = remember(avatar) { avatar.asImageBitmap() },
                 contentDescription = description,
@@ -54,7 +54,7 @@ internal fun AccountAvatar(
                     .size(size * 0.42f)
                     .clip(CircleShape)
                     .background(CloudColors.cardSurface)
-                    .border(1.dp, CloudColors.cardBorder, CircleShape),
+                    .border(CloudSpacing.thin, CloudColors.cardBorder, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 ProviderIcon(model.app.profile.provider, size * 0.30f, null)
@@ -64,17 +64,24 @@ internal fun AccountAvatar(
 }
 
 @Composable
-internal fun HomeAccountSwitcher(model: CloudModel) {
+internal fun AccountSettingsButton(model: CloudModel, onClick: () -> Unit) {
+    IconButton(onClick, Modifier.semantics { contentDescription = "账号设置" }) {
+        AccountAvatar(model, CloudSpacing.avatarSmall)
+    }
+}
+
+@Composable
+internal fun AccountSwitcher(model: CloudModel, size: Dp = CloudSpacing.avatarSmall, label: String = "切换网盘") {
     val active = model.app.profile
     var expanded by remember(active.id) { mutableStateOf(false) }
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier.semantics {
-                contentDescription = "切换网盘"
+            modifier = Modifier.size(size.coerceAtLeast(CloudSpacing.touch)).semantics {
+                contentDescription = label
                 stateDescription = "${active.provider.label} · ${active.name}"
             },
-        ) { AccountAvatar(model, 34.dp, showBadge = true) }
+        ) { AccountAvatar(model, size, showBadge = true) }
         CloudDropdownMenu(
             expanded, { expanded = false },
             modifier = Modifier.semantics { contentDescription = "账号列表" },
@@ -86,6 +93,7 @@ internal fun HomeAccountSwitcher(model: CloudModel) {
                 CloudMenuChoice(profile.name, current, profile.provider.label + if (current) " · 当前" else "") {
                     expanded = false
                     if (!current) model.switchProfile(profile.id)
+                    model.fusion.chooseSource(profile.provider)
                 }
             }
         }

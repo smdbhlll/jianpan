@@ -1,9 +1,28 @@
 <resources>
     <item name="player_unlock" type="id" />
     <style name="PlaybackAction">
-        <item name="android:layout_width">48dp</item>
-        <item name="android:layout_height">48dp</item>
-        <item name="android:padding">12dp</item>
+        <item name="android:layout_width">@dimen/player_icon_slot</item>
+        <item name="android:layout_height">@dimen/player_icon_slot</item>
+        <item name="android:padding">@dimen/player_icon_padding</item>
         <item name="android:background">@drawable/player_button</item>
     </style>
+    <color name="player_text">#FFFFFF</color>
+    <color name="player_caption">#B8FFFFFF</color>
+    <color name="player_progress">#4B83FF</color>
+    <color name="player_buffer">#88FFFFFF</color>
+    <color name="player_track">#50FFFFFF</color>
+    <dimen name="player_section">16sp</dimen>
+    <dimen name="player_position">13sp</dimen>
+    <dimen name="player_caption">12sp</dimen>
+    <dimen name="player_speed">15sp</dimen>
+    <dimen name="player_icon_slot">48dp</dimen>
+    <dimen name="player_icon_padding">12dp</dimen>
+    <dimen name="player_toolbar">56dp</dimen>
+    <dimen name="player_seek">32dp</dimen>
+    <dimen name="player_seek_bottom">52dp</dimen>
+    <dimen name="player_edge">16dp</dimen>
+    <dimen name="player_inset">8dp</dimen>
+    <dimen name="player_gap">6dp</dimen>
+    <dimen name="player_line">4dp</dimen>
+    <dimen name="player_play">9dp</dimen>
 </resources>

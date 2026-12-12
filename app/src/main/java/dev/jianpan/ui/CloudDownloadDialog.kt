@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,8 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jianpan.*
 import dev.jianpan.core.*
 import dev.jianpan.transfer.*
@@ -40,6 +37,14 @@ fun CloudDownloadDialog(
     val profile = model.app.profile.id
     val loggedIn = model.hasSession && owner.isNotBlank() && model.account != null
     var link by rememberSaveable { mutableStateOf(initial) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        if (initial.isBlank() && link.isBlank()) {
+            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+            val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+            runCatching { CloudDownloadLink.fromText(text) }.getOrNull()?.let { link = it.url }
+        }
+    }
     val default = model.app.cloudDownloadDefaults.get(owner)
     val destination = default?.path ?: "/"
     val destinationLabel = default?.label ?: api.displayPath("/")
@@ -105,6 +110,7 @@ fun CloudDownloadDialog(
         }
     }
     CloudDialog(
+        sheet = true,
         onDismissRequest = { if (!submitting) close() },
         title = { Text("115 云下载") },
         text = {
@@ -113,10 +119,10 @@ fun CloudDownloadDialog(
                     .cloudLoadingEdge(metadataLoading || loadingTasks)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text("任务由 115 服务器执行。", fontSize = 13.sp)
-                if (loggedIn) Text("账号：${model.account?.name.orEmpty()}", fontSize = 13.sp)
+                Text("任务由 115 服务器执行。", style = MaterialTheme.typography.bodyMedium)
+                if (loggedIn) Text("账号：${model.account?.name.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
                 else {
-                    Text("登录后可将此链接保存到 115，链接会保留。", fontSize = 13.sp)
+                    Text("登录后可将此链接保存到 115，链接会保留。", style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = login) { Text("登录 115") }
                 }
                 CloudTextField(
@@ -124,17 +130,17 @@ fun CloudDownloadDialog(
                     { link = it },
                     enabled = !submitting,
                     label = { Text("magnet / ed2k 下载链接") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().padding(top = CloudSpacing.md),
+                    minLines = 3, maxLines = 4,
                 )
                 if (link.isNotBlank() && validLink == null)
                     Text(
                         "请输入有效的单条 magnet 或 ed2k 文件链接",
                         color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 if (isEd2k)
-                    Text("${validLink?.name} · ${bytes(validLink?.size ?: 0)}", fontSize = 12.sp)
+                    Text("${validLink?.name} · ${bytes(validLink?.size ?: 0)}", style = MaterialTheme.typography.bodySmall)
                 CloudFolderField("保存目录", destinationLabel, !submitting && loggedIn) {
                     choose = true
                 }
@@ -142,13 +148,13 @@ fun CloudDownloadDialog(
                     if (isEd2k) "ed2k 为单文件任务，按完整文件下载，不应用磁力文件过滤。"
                     else if (!filter.enabled) "文件过滤：未启用"
                     else if (beforeFilter) "文件过滤：下载前精确过滤" else "文件过滤：离线完成后整理",
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier.padding(vertical = CloudSpacing.sm),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (filter.enabled && !beforeFilter)
                     Text(
                         "确认后立即提交；每个任务单独建目录，离线完成后将不匹配文件移入回收站。",
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = CloudMuted,
                     )
                 if (filter.enabled && filterErrors.isNotEmpty())
@@ -158,14 +164,14 @@ fun CloudDownloadDialog(
                     )
                 if (beforeFilter) {
                     if (metadataLoading) {
-                        Text("正在解析文件清单…", fontSize = 12.sp)
-                        Text("通过 BT 网络读取清单，不下载文件内容；最长等待约 45 秒。", fontSize = 12.sp)
+                        Text("正在解析文件清单…", style = MaterialTheme.typography.bodySmall)
+                        Text("通过 BT 网络读取清单，不下载文件内容；最长等待约 45 秒。", style = MaterialTheme.typography.bodySmall)
                     }
                     if (metadataError.isNotBlank()) {
                         Text(
                             metadataError,
                             color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                         TextButton(onClick = { metadataAttempt++ }, enabled = !metadataLoading) {
                             Text("重新解析文件清单")
@@ -181,17 +187,17 @@ fun CloudDownloadDialog(
                                 Text(
                                     "没有匹配文件，请到设置 → 云下载调整过滤规则",
                                     color = MaterialTheme.colorScheme.error,
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             TextButton(onClick = { showFiles = !showFiles }) {
                                 Text(if (showFiles) "收起文件列表" else "查看保留文件")
                             }
                             if (showFiles)
-                                LazyColumn(Modifier.heightIn(max = 180.dp)) {
-                                    items(selected, key = { it.index }) { file ->
-                                        Column(Modifier.padding(vertical = 4.dp)) {
-                                            Text(file.path, maxLines = 2, fontSize = 13.sp)
-                                            Text(bytes(file.size), fontSize = 12.sp)
+                                LazyColumn(Modifier.heightIn(max = CloudSpacing.smallPanel)) {
+                                    items(selected, key = { it.index }, contentType = { "entry" }) { file ->
+                                        Column(Modifier.padding(vertical = CloudSpacing.xs)) {
+                                            Text(file.path, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                            Text(bytes(file.size), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -199,24 +205,24 @@ fun CloudDownloadDialog(
                     }
                 }
                 if (error.isNotBlank())
-                    Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = ::load, enabled = !loadingTasks && loggedIn) {
                     Text("刷新离线任务")
                 }
                 LazyColumn(
-                    Modifier.heightIn(max = 200.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.heightIn(max = CloudSpacing.mediumPanel),
+                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                 ) {
-                    items(tasks, key = { it.hash }) { t ->
+                    items(tasks, key = { it.hash }, contentType = { "entry" }) { t ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CloudShape.md,
                             color = CloudColors.cardSurfaceMuted,
-                            border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                            border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.insetSmall, vertical = CloudSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke),
                             ) {
                                 Text(
                                     t.name.ifBlank { t.hash },
@@ -229,7 +235,7 @@ fun CloudDownloadDialog(
  1 -> "下载中"
  2 -> "已完成"
  else -> "状态 ${t.status}" }} · ${t.percent.coerceIn(0.0, 100.0).toInt()}% · ${bytes(t.size)}",
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = CloudMuted,
                                 )
                             }
@@ -239,7 +245,7 @@ fun CloudDownloadDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            ActionButton(modifier = Modifier.fillMaxWidth(), busy = submitting,
                 enabled =
                     !submitting &&
                         loggedIn &&
@@ -248,8 +254,8 @@ fun CloudDownloadDialog(
                             filterErrors.isEmpty() &&
                                 (!beforeFilter || manifest != null && selected.isNotEmpty())),
                 onClick = {
-                    if (submitting) return@TextButton
-                    val value = validLink ?: return@TextButton
+                    if (submitting) return@ActionButton
+                    val value = validLink ?: return@ActionButton
                     val target = destination
                     val indices = if (beforeFilter) selected.map { it.index } else null
                     val title = manifest?.name ?: value.label
@@ -288,20 +294,11 @@ fun CloudDownloadDialog(
                     }
                 },
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    // Preserve the button size while saving the task.
-                    Text("确认下载", Modifier.alpha(if (submitting) 0f else 1f))
-                    if (submitting)
-                        CloudInlineLoadingDots(
-                            modifier =
-                                Modifier.semantics { contentDescription = "正在添加任务" },
-                            dotSize = 4.5.dp,
-                        )
-                }
+                Text("确认下载")
             }
         },
         dismissButton = {
-            TextButton(onClick = close, enabled = !submitting) {
+            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close, enabled = !submitting) {
                 Text(if (external) "取消" else "关闭")
             }
         },

@@ -1,5 +1,6 @@
 package dev.jianpan.playback
 
+import dev.jianpan.*
 import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
@@ -27,7 +28,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -578,10 +577,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
             }
-            MaterialTheme(
-                colorScheme =
-                    darkColorScheme(primary = Color(0xFFA5BCFF), surface = Color(0xFF191C24))
-            ) {
+            dev.jianpan.CloudTheme(mode = dev.jianpan.ThemeMode.DARK) {
                 BackHandler(enabled = true) {
                     when {
                         panels.isNotEmpty() -> backPanel()
@@ -591,11 +587,11 @@ class PlayerActivity : ComponentActivity() {
                 }
                 Box(
                     Modifier.fillMaxSize()
-                        .background(Color.Black)
+                        .background(FixedColor.black)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .cloudLoadingEdge(
                             active = (!ready || resolving || buffering) && !inPip,
-                            thickness = 3.dp,
+                            thickness = CloudSpacing.tiny,
                             onDark = true,
                         )
                 ) {
@@ -639,7 +635,7 @@ class PlayerActivity : ComponentActivity() {
                         )
                     if (audioOnly && !inPip)
                         Column(
-                            Modifier.align(Alignment.Center).padding(bottom = 180.dp),
+                            Modifier.align(Alignment.Center).padding(bottom = CloudSpacing.smallPanel),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
@@ -650,7 +646,7 @@ class PlayerActivity : ComponentActivity() {
                             Text(
                                 "正在听视频",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = FixedColor.white,
                             )
                         }
                     if (locked && !inPip)
@@ -681,26 +677,26 @@ class PlayerActivity : ComponentActivity() {
                                 },
                                 modifier =
                                     Modifier.align(side.alignment)
-                                        .padding(horizontal = 16.dp)
-                                        .size(48.dp),
+                                        .padding(horizontal = CloudSpacing.lg)
+                                        .size(CloudSpacing.touch),
                             )
                         }
                     if (hint.isNotBlank() && !inPip)
                         Text(
                             hint,
                             Modifier.align(Alignment.TopCenter)
-                                .padding(top = 72.dp)
-                                .background(Color.Black.copy(.75f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            color = Color.White,
+                                .padding(top = CloudSpacing.illustration)
+                                .background(FixedColor.black.copy(.75f), CloudShape.task)
+                                .padding(horizontal = CloudSpacing.inset, vertical = CloudSpacing.md),
+                            color = FixedColor.white,
                         )
                     pendingResume
                         ?.takeIf { !inPip && !locked }
                         ?.let { progress ->
                             Row(
                                 Modifier.align(Alignment.TopCenter)
-                                    .padding(top = 72.dp)
-                                    .background(Color(0xE6191C24), RoundedCornerShape(16.dp))
+                                    .padding(top = CloudSpacing.illustration)
+                                    .background(dev.jianpan.CloudColors.sheet.copy(.90f), CloudShape.task)
                             ) {
                                 val seconds = progress.resumePosition() / 1000
                                 TextButton(
@@ -735,19 +731,19 @@ class PlayerActivity : ComponentActivity() {
                     if ((!ready || resolving) && !inPip)
                         Row(
                             Modifier.align(Alignment.TopCenter)
-                                .padding(top = 12.dp)
-                                .background(Color(0xB8141821), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .padding(top = CloudSpacing.md)
+                                .background(dev.jianpan.CloudColors.sheet.copy(.80f), CloudShape.pill)
+                                .padding(horizontal = CloudSpacing.control, vertical = CloudSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                         ) {
                             CloudInlineLoadingDots(
-                                color = Color(0xFFA5BCFF),
-                                dotSize = 4.dp,
+                                color = dev.jianpan.CloudBlue,
+                                dotSize = CloudSpacing.xs,
                             )
                             Text(
                                 if (ready) "正在连接播放线路" else "正在加载播放器",
-                                color = Color.White,
+                                color = FixedColor.white,
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
@@ -761,13 +757,13 @@ class PlayerActivity : ComponentActivity() {
                         }
                 }
                 if (error.isNotEmpty())
-                    AlertDialog(
+                    dev.jianpan.CloudDialog(
                         onDismissRequest = { error = "" },
                         title = { Text("播放提示") },
                         text = {
                             Text(
                                 error,
-                                Modifier.heightIn(max = 300.dp)
+                                Modifier.heightIn(max = CloudSpacing.menuMax)
                                     .verticalScroll(rememberScrollState()),
                             )
                         },
@@ -1160,8 +1156,8 @@ class PlayerActivity : ComponentActivity() {
                     listOf(.25f, .5f, .75f, 1f, 1.2f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
                         .chunked(3)) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                     ) {
                         for (value in row) FilterChip(
                             abs(speed - value) < .01,
@@ -1201,14 +1197,14 @@ class PlayerActivity : ComponentActivity() {
                     ::selectTrack,
                 )
                 if (page == Panel.SUBTITLE) {
-                    HorizontalDivider()
+                    CloudInsetDivider()
                     CloudMenuLink("打开外挂字幕", subtitle?.label ?: "SRT、VTT、SSA、ASS、TTML") {
                         pickSubtitle()
                     }
                     CloudMenuNote("字幕字号")
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                     ) {
                         listOf("小" to .8f, "标准" to 1f, "大" to 1.35f).forEach { (label, size) ->
                             FilterChip(
@@ -1335,8 +1331,8 @@ class PlayerActivity : ComponentActivity() {
                 }
                 .orEmpty()
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.smallIcon),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             if ((application as CloudApp).is115) {
                 Text(
@@ -1348,7 +1344,7 @@ class PlayerActivity : ComponentActivity() {
                         diagnostics,
                     )
                 )
-                HorizontalDivider()
+                CloudInsetDivider()
             }
             Text(
                 "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"

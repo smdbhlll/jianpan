@@ -1,0 +1,8 @@
+<resources>
+    <integer name="dialog_enter">200</integer>
+    <integer name="dialog_exit">150</integer>
+    <style name="CloudDialogMotion" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_out</item>
+    </style>
+</resources>

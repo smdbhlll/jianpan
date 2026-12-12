@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -34,6 +35,29 @@ constructor(
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : AndroidViewModel(application) {
     val app = application as CloudApp
+    internal val fusion = DriveFusion(app)
+    private val appSettings = app.getSharedPreferences("settings", 0)
+    var grid by mutableStateOf(appSettings.getBoolean("gridView", false))
+        private set
+    var recentGrid by mutableStateOf(appSettings.getBoolean("recentGridView", false))
+        private set
+
+    fun toggleGrid() {
+        grid = !grid
+        appSettings.edit().putBoolean("gridView", grid).apply()
+    }
+
+    fun toggleRecentGrid() {
+        recentGrid = !recentGrid
+        appSettings.edit().putBoolean("recentGridView", recentGrid).apply()
+    }
+
+    var listingFailure by mutableStateOf("")
+        private set
+    var searchFailure by mutableStateOf("")
+        private set
+    var authWarning by mutableStateOf(false)
+        private set
     private var boundApi = app.api
     val api
         get() = boundApi
@@ -61,9 +85,8 @@ constructor(
                 it.getString("owner") == app.session.accountId()
         }
     val magnetSearch by lazy { MagnetSearchState(app.magnetSearch, viewModelScope) }
-    private val searchSettings = app.getSharedPreferences("settings", 0)
     var defaultResourceTab by mutableStateOf(
-        ResourceTab.entries.find { it.name == searchSettings.getString("defaultResourceTab", null) }
+        ResourceTab.entries.find { it.name == appSettings.getString("defaultResourceTab", null) }
             ?: ResourceTab.SHARES
     )
         private set
@@ -71,14 +94,19 @@ constructor(
 
     fun updateDefaultResourceTab(tab: ResourceTab) {
         defaultResourceTab = tab
-        searchSettings.edit().putString("defaultResourceTab", tab.name).apply()
+        appSettings.edit().putString("defaultResourceTab", tab.name).apply()
     }
 
-    fun openPage(destination: Int) {
+    internal var pageOrigin: Offset? = null
+        private set
+
+    fun openPage(destination: Int, origin: Offset? = null) {
         if (destination == 3 && page != destination) resourceSearch.tab = defaultResourceTab
+        if (destination != page) pageOrigin = origin.takeIf { page == dev.jianpan.HOME }
         page = destination
     }
-    var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 3) ?: 0)
+    internal var transferTab by mutableIntStateOf(0)
+    var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 4) ?: dev.jianpan.HOME)
     var path by
         mutableStateOf(
             runCatching { cloudPath(restoredBrowse?.getString("path") ?: "/") }.getOrDefault("/")
@@ -142,6 +170,7 @@ constructor(
     private var searchJob: Job? = null
     private var searchVersion = 0
     var pendingDownloads by mutableStateOf<List<Node>?>(null)
+    private var downloadAccounts = emptyMap<String, Pair<String, String>>()
     var downloadTree by mutableStateOf(prefs.getString("downloadTree", "").orEmpty())
         private set
 
@@ -149,7 +178,8 @@ constructor(
         mutableStateOf(prefs.getString("downloadFolderName", "尚未选择目录").orEmpty())
         private set
 
-    var filter by mutableIntStateOf(restoredBrowse?.getInt("filter")?.coerceIn(0, 4) ?: 0)
+    private var browsingFilter = restoredBrowse?.getInt("browsingFilter") ?: 0
+    var filter by mutableIntStateOf(restoredBrowse?.getInt("filter")?.coerceIn(0, 5) ?: 0)
     var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
         private set
@@ -179,8 +209,10 @@ constructor(
     val listKey
         get() = listKey(searching)
 
-    private fun listKey(searchMode: Boolean) =
-        "${app.session.accountId()}:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter:$foldersFirst"
+    private fun listKey(searchMode: Boolean): String {
+        val source = if (searchMode) fusion.searchSource else fusion.source
+        return "${app.session.accountId()}:$source:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter:$foldersFirst"
+    }
 
     fun listState(searchMode: Boolean = searching): LazyListState =
         listStates
@@ -217,6 +249,7 @@ constructor(
                 putString("path", path)
                 putInt("page", page)
                 putInt("filter", filter)
+                putInt("browsingFilter", browsingFilter)
                 putBoolean("searching", searching)
                 putString("query", query)
                 putInt("index", list.firstVisibleItemIndex)
@@ -320,6 +353,8 @@ constructor(
         val owner = app.session.accountId()
         val loggedIn = app.session.loggedIn()
         if (!profileChanged && verifiedOwner == owner && hasSession == loggedIn) return
+        authWarning = false
+        listingFailure = ""
         accountScope.cancel()
         accountScope = newAccountScope()
         boundApi = app.api
@@ -403,6 +438,7 @@ constructor(
                         closeSearch()
                     }
                     if (!app.session.loggedIn()) return@coroutineScope
+                    authWarning = false
                     account = connected
                     verifiedOwner = app.session.accountId()
                     if (cachedAccount == null) saveAccount(connected, refreshAvatar = forceAccount)
@@ -414,6 +450,7 @@ constructor(
             } catch (e: PanException) {
                 if (profileId != app.profile.id) throw e
                 if (e.code in setOf(-6, -7, 110, 111)) {
+                    authWarning = true
                     hasSession = false
                     account = null
                     files = emptyList()
@@ -422,6 +459,7 @@ constructor(
                         app.clearCloudCache()
                     }
                     prefs.edit().remove("accountSnapshot").apply()
+                    return@runTask
                 }
                 throw e
             } finally {
@@ -453,6 +491,7 @@ constructor(
                 account = connected
                 verifiedOwner = app.session.accountId()
                 hasSession = true
+                authWarning = false
                 authenticated = true
                 saveAccount(connected)
                 CloudCleanupWorker.reconcile(app)
@@ -482,6 +521,7 @@ constructor(
 
     private suspend fun loadDirectory(target: String, force: Boolean, version: Int) {
         val owner = app.session.accountId()
+        listingFailure = ""
         val cached = io { if (owner.isBlank()) null else app.directoryCache.read(owner, target) }
         if (version != browseVersion) return
         if (cached != null) files = cached.files
@@ -517,6 +557,9 @@ constructor(
                     display.cancel()
                 }
             }
+        } catch (error: Exception) {
+            if (error !is CancellationException && version == browseVersion) listingFailure = requestError(error, "目录读取失败")
+            throw error
         } finally {
             if (version == browseVersion) listingLoading = false
         }
@@ -551,8 +594,14 @@ constructor(
     }
 
     fun refresh() {
+        fusion.revision++
         if (account != null || hasSession) {
-            if (searching && query.isNotBlank()) search(query, force = true) else browse(path, true)
+            if (searching && query.isNotBlank()) search(query, force = true)
+            else {
+                val currentFilter = filter
+                browse(path, true)
+                filter = currentFilter
+            }
         }
     }
 
@@ -572,6 +621,8 @@ constructor(
 
     fun beginSearch() {
         closeSearch()
+        browsingFilter = filter
+        filter = 0
         searching = true
         query = ""
         searchResults = emptyList()
@@ -579,6 +630,7 @@ constructor(
     }
 
     fun closeSearch() {
+        if (searching) filter = browsingFilter
         ++searchVersion
         searchJob?.cancel()
         searching = false
@@ -586,10 +638,12 @@ constructor(
         searchResults = emptyList()
         selected = emptySet()
         searchLoading = false
+        searchFailure = ""
     }
 
     fun search(word: String, force: Boolean = false) {
         val w = word.trim()
+        searchFailure = ""
         if (w.isBlank()) return
         searchJob?.cancel()
         val version = ++searchVersion
@@ -599,6 +653,12 @@ constructor(
         selected = emptySet()
         searchLoading = true
         val owner = app.session.accountId()
+        if (fusion.searchSource?.let { it != app.profile.provider } == true || !hasSession || owner.isBlank()) {
+            searchResults = emptyList()
+            searchLoading = false
+            if (hasSession && owner.isNotBlank()) remember(w)
+            return
+        }
         val cached = app.searchCache.read(owner, w)
         if (cached != null) searchResults = cached
         else if (previousQuery != w) searchResults = emptyList()
@@ -617,19 +677,23 @@ constructor(
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (version == searchVersion) error = requestError(e, "搜索失败")
+                if (version == searchVersion) searchFailure = requestError(e, "搜索失败")
             } finally {
                 if (version == searchVersion) searchLoading = false
             }
         }
     }
 
-    private val displayedFiles by derivedStateOf {
-        sortedNodes(files, sort, sortDescending, filter, foldersFirst)
+    private fun shown(search: Boolean): List<Node> {
+        val merged = fusion.combined(if (search) searchResults else files, search, query, path)
+        val all = if (filter == 5) merged.filter { !it.directory && (it.text || it.extension in
+            setOf("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "epub")) } else merged
+        return sortedNodes(all, sort, sortDescending, if (filter == 5) 0 else filter, foldersFirst)
+            .distinctBy { it.identity }
     }
-    private val displayedSearch by derivedStateOf {
-        sortedNodes(searchResults, sort, sortDescending, filter, foldersFirst)
-    }
+
+    private val displayedFiles by derivedStateOf { shown(false) }
+    private val displayedSearch by derivedStateOf { shown(true) }
 
     fun sortedFiles(searchMode: Boolean = searching) =
         if (searchMode) displayedSearch else displayedFiles
@@ -675,17 +739,56 @@ constructor(
         restoreSort()
     }
 
+    fun selectionKey(node: Node) = if (node.provider == app.profile.provider.id) node.path else node.identity
+
     fun toggle(f: Node) {
-        selected = if (f.path in selected) selected - f.path else selected + f.path
+        val key = selectionKey(f)
+        selected = if (key in selected) selected - key else selected + key
     }
 
     fun selectDisplayedFiles(invert: Boolean = false) {
-        selected = sortedFiles().asSequence().map { it.path }.filterNot { invert && it in selected }.toSet()
+        selected = sortedFiles().asSequence().map(::selectionKey).filterNot { invert && it in selected }.toSet()
     }
 
-    fun selection() = (if (searching) searchResults else files).filter { it.path in selected }
+    fun selection() = sortedFiles().filter { selectionKey(it) in selected }
 
-    fun mkdir(name: String) {
+    internal fun deleteAcrossDrives(targets: List<Node>) {
+        if (targets.all { it.provider == app.profile.provider.id }) {
+            manage("delete", targets)
+            return
+        }
+        val groups = targets.groupBy { it.provider }
+        val drives = runCatching { groups.keys.associateWith { fusion.drive(it) } }
+            .getOrElse { error = it.message.orEmpty(); return }
+        runTask("正在删除 ${targets.size} 个项目") {
+            val results = mutableListOf<String>()
+            for ((provider, nodes) in groups) {
+                val drive = drives.getValue(provider)
+                val label = drive.profile.provider.label
+                try {
+                    io {
+                        check(drive.valid()) { "登录状态已变化" }
+                        drive.api.manage("delete", nodes)
+                    }
+                    results += "$label 已删除 ${nodes.size} 项"
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    results += "$label：${requestError(failure, "删除未确认，请刷新核对")}"
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        app.directoryCache.invalidate(drive.owner, nodes.map { parentPath(it.path) } + "/")
+                        app.searchCache.invalidate()
+                    }
+                }
+            }
+            selected = emptySet()
+            message = results.joinToString("；")
+            refresh()
+        }
+    }
+
+    fun mkdir(name: String, committed: () -> Unit = {}) {
         val parent = path
         runTask {
             io {
@@ -693,11 +796,12 @@ constructor(
                 app.directoryCache.invalidate(app.session.accountId(), listOf(parent))
                 app.searchCache.invalidate()
             }
+            committed()
             reload()
         }
     }
 
-    fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "") =
+    fun manage(op: String, target: List<Node>, destination: String = "", newName: String = "", committed: () -> Unit = {}) =
         runTask(
             when (op) {
                 "delete" -> "正在删除 ${target.size} 个项目"
@@ -735,6 +839,7 @@ constructor(
                         app.searchCache.invalidate()
                     }
                 }
+            if (failure == null) committed()
             try {
                 reload()
             } catch (e: CancellationException) {
@@ -835,7 +940,7 @@ constructor(
         if (account != null) reload()
     }
 
-    fun play(node: Node, transcode: Boolean = false) {
+    fun play(node: Node, transcode: Boolean = false, animation: Bundle? = null) {
         saveBrowseState()
         val queue = dev.jianpan.playback.BrowsePlaybackQueue.capture(app.session.accountId(), app.profile.id, sortedFiles(), node)
         app.browsePlaybackQueue = queue
@@ -847,11 +952,17 @@ constructor(
                 .putExtra("title", node.name)
                 .putExtra("queueToken", queue.token)
                 .putExtra("compatible", transcode)
-                .putExtra("background", autoBackground)
+                .putExtra("background", autoBackground), animation
         )
     }
 
     fun download(target: List<Node>) {
+        downloadAccounts = runCatching {
+            target.map { it.provider }.distinct().associateWith { provider ->
+                val drive = fusion.drive(provider)
+                drive.profile.id to drive.owner
+            }
+        }.getOrElse { error = it.message.orEmpty(); return }
         pendingDownloads = target
     }
 
@@ -880,41 +991,46 @@ constructor(
             error = "请先选择下载目录"
             return
         }
+        val drives = runCatching {
+            targets.map { it.provider }.distinct().associateWith { provider ->
+                val drive = fusion.drive(provider)
+                check(downloadAccounts[provider] == (drive.profile.id to drive.owner)) { "下载账号已变化，请重新选择" }
+                drive
+            }
+        }.getOrElse { pendingDownloads = null; error = it.message.orEmpty(); return }
         pendingDownloads = null
         runTask {
-            val downloadApi = api
-            val owner = app.session.accountId()
             val context = currentCoroutineContext()
-            io { DocumentDownloads.checkWritable(app, Uri.parse(tree)) }
             val entries = io {
+                DocumentDownloads.checkWritable(app, Uri.parse(tree))
                 val out = linkedMapOf<String, Pair<Node, String>>()
                 fun collect(node: Node, relative: String) {
                     context.ensureActive()
+                    val drive = drives.getValue(node.provider)
+                    check(drive.valid()) { "账号已变化，请重新选择" }
                     if (node.directory) {
                         DocumentDownloads.createDirectory(app, Uri.parse(tree), relative)
-                        downloadApi.list(node.path).forEach {
+                        drive.api.list(node.path).forEach {
+                            check(it.provider == node.provider) { "文件来源与目录不一致" }
                             collect(it, "$relative/${validName(it.name)}")
                         }
-                    } else out.putIfAbsent(node.path, node to relative)
+                    } else out.putIfAbsent(node.identity, node to relative)
                 }
-                targets.forEach { collect(it, validName(it.name)) }
+                val separate = targets.mixed
+                targets.forEach {
+                    val folder = if (separate) CloudProvider.from(it.provider).label + "/" else ""
+                    collect(it, folder + validName(it.name))
+                }
                 out.values.toList()
             }
             entries.forEach { (node, relative) ->
-                val id = UUID.randomUUID().toString()
-                val task =
-                    Transfer(
-                        id = id,
-                        upload = false,
-                        node = node,
-                        local = "",
-                        treeUri = tree,
-                        relativePath = relative,
-                        owner = owner,
-                    )
+                val drive = drives.getValue(node.provider)
+                check(drive.valid()) { "账号已变化，请重新选择" }
+                val task = Transfer(upload = false, node = node, local = "", treeUri = tree, relativePath = relative,
+                    owner = drive.owner, linkedProfile = if (drive.profile.id == app.profile.id) "" else drive.profile.id)
                 io {
                     app.transfers.add(task)
-                    TransferWorker.enqueue(app, app.transfers, id)
+                    TransferWorker.enqueue(app, app.transfers, task.id)
                 }
             }
             message = "已加入 ${entries.size} 个下载任务"
@@ -1003,9 +1119,10 @@ constructor(
                 val current = app.transfers.get(t.id) ?: return
                 if (current.status != PAUSED && current.status != ERROR) return
                 if (
-                    app.session.loggedIn() &&
-                        current.owner.isNotBlank() &&
-                        current.owner == app.session.accountId()
+                    current.owner.isNotBlank() && if (current.linkedProfile.isNotBlank()) {
+                        app.profiles.entries.find { it.id == current.linkedProfile && it.provider.id == current.node.provider }
+                            ?.let(app::storedSession)?.let { it.loggedIn() && it.accountId() == current.owner } == true
+                    } else app.session.loggedIn() && current.owner == app.session.accountId()
                 )
                     TransferWorker.enqueue(
                         app,
@@ -1064,6 +1181,9 @@ constructor(
     }
 
     fun logout() {
+        prefs.edit().remove("recent:${app.session.accountId()}").apply()
+        authWarning = false
+        listingFailure = ""
         accountScope.cancel()
         accountScope = newAccountScope()
         busy = false

@@ -16,3 +16,4 @@ local.properties
 /research/
 /verification/
 /signing/
+/.operation-state/

@@ -1,270 +1,152 @@
 package dev.jianpan
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
 
-enum class LoadingEdge {
-    Top,
-    Bottom,
+enum class LoadingEdge { Top, Bottom }
+
+@Composable
+private fun sweep(): State<Float> {
+    if (LocalReduceMotion.current) return remember { mutableFloatStateOf(-1f) }
+    return rememberInfiniteTransition(label = "shimmer").animateFloat(-.5f, 1.2f,
+        infiniteRepeatable(tween(Motion.sweep, easing = LinearEasing)), label = "sweep")
 }
 
-/**
- * Zero-height, non-blocking fluid aurora beam drawn directly onto a container's edge.
- * Consumes 0 dp of vertical layout space and never intercepts touch events.
- */
-fun Modifier.cloudLoadingEdge(
-    active: Boolean,
-    edge: LoadingEdge = LoadingEdge.Top,
-    thickness: Dp = 2.5.dp,
-    onDark: Boolean = false,
-): Modifier = composed {
-    val alpha by
-        animateFloatAsState(
-            targetValue = if (active) 1f else 0f,
-            animationSpec = tween(durationMillis = if (active) 180 else 280),
-            label = "LoadingEdgeAlpha",
-        )
-    if (alpha <= 0.005f) return@composed this
-    val scheme = MaterialTheme.colorScheme
-    val palette = CloudColors
-    val primary = if (onDark) Color(0xFF8FB5FF) else scheme.primary
-    val accent = if (onDark) Color(0xFF5EEAD4) else palette.image
-    val track =
-        if (onDark) Color.White.copy(alpha = 0.14f)
-        else scheme.primary.copy(alpha = if (palette.isDark) 0.16f else 0.11f)
-
-    val infinite = rememberInfiniteTransition(label = "AuroraBeam")
-    val lead by
-        infinite.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 1280, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "AuroraLead",
-        )
-    val echo by
-        infinite.animateFloat(
-            initialValue = -0.55f,
-            targetValue = 1.45f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation =
-                        tween(
-                            durationMillis = 1280,
-                            delayMillis = 420,
-                            easing = CubicBezierEasing(0.22f, 0.8f, 0.36f, 1f),
-                        ),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "AuroraEcho",
-        )
-
-    this.drawWithContent {
+fun Modifier.cloudLoadingEdge(active: Boolean, edge: LoadingEdge = LoadingEdge.Top,
+    thickness: Dp = CloudSpacing.stroke, onDark: Boolean = false): Modifier = composed {
+    if (!active) return@composed this
+    val color = if (onDark) FixedColor.white else CloudBlue
+    val progress = sweep()
+    drawWithContent {
         drawContent()
-        val h = thickness.toPx().coerceAtLeast(2f)
-        val y = if (edge == LoadingEdge.Top) 0f else (size.height - h).coerceAtLeast(0f)
-        drawAuroraBeam(
-            y = y,
-            height = h,
-            width = size.width,
-            lead = lead,
-            echo = echo,
-            alpha = alpha,
-            primary = primary,
-            accent = accent,
-            track = track,
-        )
+        val top = if (edge == LoadingEdge.Top) 0f else size.height - thickness.toPx()
+        val offset = size.width * progress.value
+        drawLine(color.copy(alpha = .2f), Offset(0f, top), Offset(size.width, top), thickness.toPx())
+        drawLine(color, Offset(offset.coerceAtLeast(0f).coerceAtMost(size.width), top),
+            Offset((offset + size.width * .45f).coerceIn(0f, size.width), top), thickness.toPx())
     }
 }
 
 @Composable
-internal fun CloudFileLoadingStatus(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.padding(horizontal = CloudSpacing.lg)
-            .shadow(3.dp, CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
-            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-    ) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+fun CloudFileLoadingStatus(label: String, modifier: Modifier = Modifier) {
+    Row(modifier.background(CloudColors.sheet, CloudShape.pill).padding(CloudSpacing.md)
+        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        CloudInlineLoadingDots()
+        Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }
 
-/**
- * Modern fluid aurora shimmer bar for indeterminate progress slots (e.g. unknown-size transfers).
- */
 @Composable
-fun CloudAuroraTrack(
-    modifier: Modifier = Modifier,
-    primary: Color = MaterialTheme.colorScheme.primary,
-    accent: Color = CloudColors.image,
-    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-) {
-    val infinite = rememberInfiniteTransition(label = "AuroraTrack")
-    val lead by
-        infinite.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 1280, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "TrackLead",
-        )
-    val echo by
-        infinite.animateFloat(
-            initialValue = -0.55f,
-            targetValue = 1.45f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation =
-                        tween(
-                            durationMillis = 1280,
-                            delayMillis = 420,
-                            easing = CubicBezierEasing(0.22f, 0.8f, 0.36f, 1f),
-                        ),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "TrackEcho",
-        )
-    Canvas(modifier.clip(CircleShape)) {
-        drawAuroraBeam(
-            y = 0f,
-            height = size.height,
-            width = size.width,
-            lead = lead,
-            echo = echo,
-            alpha = 1f,
-            primary = primary,
-            accent = accent,
-            track = trackColor,
-        )
-    }
+fun CloudInlineLoadingDots(modifier: Modifier = Modifier, color: Color = CloudBlue, dotSize: Dp = CloudSpacing.dot) {
+    CircularProgressIndicator(modifier.size(dotSize * 4), color = color, strokeWidth = CloudSpacing.stroke)
 }
 
-/**
- * Compact 3-dot fluid wave pulse for inline slots (buttons or non-blocking status pills).
- * Never adds extra vertical space beyond its host text/button height.
- */
 @Composable
-fun CloudInlineLoadingDots(
-    modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary,
-    dotSize: Dp = 5.dp,
-) {
-    val infinite = rememberInfiniteTransition(label = "InlineDots")
-    val phase by
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 1050, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "DotPhase",
-        )
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(dotSize * 0.75f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(3) { index ->
-            val wave = ((sin(phase - index * 0.85f) + 1f) * 0.5f)
-            val scale = 0.65f + 0.35f * wave
-            val alpha = 0.35f + 0.65f * wave
-            Box(
-                Modifier.size(dotSize * scale)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = alpha))
-            )
+fun CloudAuroraTrack(modifier: Modifier, trackColor: Color) {
+    LinearProgressIndicator(modifier.clip(CloudShape.xs), color = CloudBlue, trackColor = trackColor)
+}
+
+@Composable
+fun SmoothProgress(value: Float, modifier: Modifier = Modifier, color: Color = CloudBlue) {
+    val animated = animateFloatAsState(value.coerceIn(0f, 1f), Motion.standard(), label = "progress")
+    LinearProgressIndicator(progress = { animated.value }, modifier = modifier.fillMaxWidth().height(CloudSpacing.track).clip(CloudShape.xs),
+        color = color, trackColor = CloudColors.cardSurfaceMuted, gapSize = CloudSpacing.none, drawStopIndicator = {})
+}
+
+@Composable
+fun FileSkeleton(home: Boolean = false) {
+    val progress = sweep()
+    val tint = CloudColors.shimmer
+    val surface = CloudColors.cardSurfaceMuted
+    val placeholder = Modifier.clip(CloudShape.sm).background(surface)
+    Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).clip(CloudShape.lg)
+        .semantics { contentDescription = "正在加载" }.drawWithContent {
+            drawContent()
+            if (progress.value >= -.5f && size.width > 0) {
+                val offset = size.width * progress.value
+                drawRect(Brush.linearGradient(listOf(Color.Transparent, tint, Color.Transparent),
+                    Offset(offset, 0f), Offset(offset + size.width * .4f, size.width * .146f)))
+            }
+        }, verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+        if (home) {
+            Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+                repeat(2) { Box(Modifier.weight(1f).height(CloudSpacing.skeleton).background(surface, CloudShape.lg)) }
+            }
+            Box(Modifier.fillMaxWidth().height(CloudSpacing.clearance).background(surface, CloudShape.lg))
+        } else {
+            Column(Modifier.background(CloudColors.cardSurface).padding(horizontal = CloudSpacing.lg)) {
+                repeat(9) { index ->
+                    Row(Modifier.height(CloudSpacing.row), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+                        Box(Modifier.size(CloudSpacing.preview).then(placeholder))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                            Box(Modifier.fillMaxWidth(.55f + index % 3 * .14f).height(CloudSpacing.lg).then(placeholder))
+                            Box(Modifier.fillMaxWidth(.4f).height(CloudSpacing.md).then(placeholder))
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-private fun DrawScope.drawAuroraBeam(
-    y: Float,
-    height: Float,
-    width: Float,
-    lead: Float,
-    echo: Float,
-    alpha: Float,
-    primary: Color,
-    accent: Color,
-    track: Color,
-) {
-    if (width <= 0f || height <= 0f) return
-    val radius = CornerRadius(height / 2f, height / 2f)
-    drawRoundRect(
-        color = track.copy(alpha = track.alpha * alpha),
-        topLeft = Offset(0f, y),
-        size = Size(width, height),
-        cornerRadius = radius,
-    )
-
-    fun drawComet(centerFraction: Float, spanRatio: Float, strength: Float) {
-        val span = width * spanRatio
-        val rawStart = centerFraction * width - span * 0.5f
-        val start = rawStart.coerceIn(0f, width)
-        val end = (rawStart + span).coerceIn(0f, width)
-        if (end - start <= 1f) return
-        drawRoundRect(
-            brush =
-                Brush.horizontalGradient(
-                    colors =
-                        listOf(
-                            Color.Transparent,
-                            primary.copy(alpha = 0.55f * strength * alpha),
-                            accent.copy(alpha = 0.95f * strength * alpha),
-                            primary.copy(alpha = 0.95f * strength * alpha),
-                            Color.Transparent,
-                        ),
-                    startX = rawStart,
-                    endX = rawStart + span,
-                ),
-            topLeft = Offset(start, y),
-            size = Size(end - start, height),
-            cornerRadius = radius,
-        )
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CloudRefresh(refreshing: Boolean, refresh: () -> Unit, inset: Dp = CloudSpacing.none, content: @Composable BoxScope.() -> Unit) {
+    val state = rememberPullToRefreshState()
+    val view = LocalView.current
+    val threshold = with(LocalDensity.current) { CloudSpacing.row.toPx() }
+    LaunchedEffect(state) {
+        var ticked = false
+        snapshotFlow { state.distanceFraction }.collect { distance ->
+            if (distance <= 0f) ticked = false
+            if (distance >= 1f && !ticked && !state.isAnimating) {
+                ticked = true
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
     }
+    PullToRefreshBox(refreshing, refresh, Modifier.fillMaxSize(), state = state, indicator = {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = inset).graphicsLayer {
+            translationY = state.distanceFraction * threshold - size.height
+            alpha = state.distanceFraction.coerceIn(0f, 1f)
+        }.shadow(CloudSpacing.tiny, CloudShape.pill).background(CloudColors.cardSurface, CloudShape.pill)
+            .padding(horizontal = CloudSpacing.inset, vertical = CloudSpacing.md)) {
+            if (refreshing) CloudInlineLoadingDots()
+            else CircularProgressIndicator({ state.distanceFraction.coerceIn(0f, 1f) }, Modifier.size(CloudSpacing.smallIcon), strokeWidth = CloudSpacing.stroke)
+        }
+    }, content = content)
+}
 
-    drawComet(lead, spanRatio = 0.44f, strength = 1f)
-    drawComet(echo, spanRatio = 0.28f, strength = 0.65f)
+@Composable
+fun PageFooter(loading: Boolean, failed: Boolean, retry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.touch), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.CenterHorizontally)) {
+        if (failed) TextButton(onClick = retry) { Text("加载失败，点击重试") }
+        else {
+            if (loading) CloudInlineLoadingDots()
+            Text(if (loading) "正在加载更多…" else "已显示全部文件", color = CloudMuted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }

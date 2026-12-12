@@ -31,6 +31,7 @@ data class Transfer(
     val worker: String = "",
     val treeUri: String = "",
     val relativePath: String = node.name,
+    val linkedProfile: String = "",
 ) {
     fun json() =
         JSONObject()
@@ -49,6 +50,7 @@ data class Transfer(
             .put("worker", worker)
             .put("treeUri", treeUri)
             .put("relativePath", relativePath)
+            .put("linkedProfile", linkedProfile)
 
     companion object {
         fun from(j: JSONObject) =
@@ -68,6 +70,7 @@ data class Transfer(
                 j.optString("worker"),
                 j.optString("treeUri"),
                 j.optString("relativePath", j.getJSONObject("node").optString("server_filename")),
+                j.optString("linkedProfile"),
             )
     }
 }

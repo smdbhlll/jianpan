@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
 import dev.jianpan.*
 import dev.jianpan.core.*
@@ -24,7 +22,7 @@ import dev.jianpan.transfer.*
 import kotlinx.coroutines.*
 
 @Composable
-fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
+fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -> Unit) {
     val api = remember { model.api as? Pan115Api } ?: return
     val owner = remember { model.app.session.accountId() }
     val profile = remember { model.app.profile.id }
@@ -129,7 +127,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
         }
     }
     ManagementScaffold(
-        title = "离线任务列表",
+        title = "离线任务列表", embedded = embedded,
         close = close,
         refresh = {
             scope.launch {
@@ -142,15 +140,10 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                items(listOf("全部", "进行中", "已完成", "失败")) { option ->
-                    FilterChip(
-                        selected = filter == option,
-                        onClick = { filter = option },
-                        label = { Text(option) },
-                        shape = CircleShape,
-                    )
+                items(listOf("全部", "进行中", "已完成", "失败"), key = { it }, contentType = { "filter" }) { option ->
+                    CloudChip(option, filter == option) { filter = option }
                 }
             }
             LaunchedEffect(filter) { listState.scrollToItem(0) }
@@ -160,8 +153,8 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item("overview", "overview") {
+                    Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                         Text(
                             "115 网盘 · 已加载 ${tasks.size} 个任务",
                             style = MaterialTheme.typography.bodySmall,
@@ -182,22 +175,22 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                     }
                 }
                 if (error.isNotBlank())
-                    item {
+                    item("error", "error") {
                         Surface(
                             color = CloudColors.dangerContainer,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CloudShape.md,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 error,
                                 color = CloudColors.danger,
                                 style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(CloudSpacing.md),
                             )
                         }
                     }
                 if (loaded && visibleTasks.isEmpty() && unmatched.isEmpty())
-                    item {
+                    item("empty", "empty") {
                         Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth()) {
                             EmptyContent(
                                 if (tasks.isEmpty()) "暂无离线任务"
@@ -207,7 +200,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             )
                         }
                     }
-                itemsIndexed(visibleTasks) { _, task ->
+                itemsIndexed(visibleTasks, key = { _, task -> "remote:${task.hash.ifBlank { task.name }}" }, contentType = { _, _ -> "offline" }) { _, task ->
                     val palette = CloudColors
                     val (pillColor, pillBg) =
                         when (task.status) {
@@ -216,10 +209,10 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             in 0..1 -> CloudBlue to MaterialTheme.colorScheme.primaryContainer
                             else -> CloudMuted to MaterialTheme.colorScheme.surfaceContainerHigh
                         }
-                    CloudCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    CloudCard(shape = CloudShape.lg, modifier = Modifier.fillMaxWidth()) {
                         Column(
                             Modifier.padding(CloudSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                         ) {
                             Text(
                                 task.name.ifBlank { task.hash },
@@ -230,7 +223,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                             ) {
                                 CloudPillTag(task.statusLabel, pillColor, pillBg)
                                 Text(
@@ -242,9 +235,9 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                             if (task.status in 0..1)
                                 LinearProgressIndicator(
                                     progress = { (task.progressPercent / 100).toFloat() },
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    modifier = Modifier.fillMaxWidth().height(CloudSpacing.track).clip(CircleShape),
                                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    gapSize = 0.dp,
+                                    gapSize = CloudSpacing.none,
                                     drawStopIndicator = {},
                                 )
                             matching(task)?.let { CleanupStatus(model, it) }
@@ -252,7 +245,7 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                     }
                 }
                 if (nextPage != null)
-                    item {
+                    item("next", "next") {
                         TextButton(
                             enabled = !loading,
                             onClick = { scope.launch { refresh(more = true) } },
@@ -262,18 +255,18 @@ fun OfflineTasksScreen(model: CloudModel, close: () -> Unit) {
                         }
                     }
                 if (unmatched.isNotEmpty())
-                    item {
+                    item("local-header", "local-header") {
                         Text(
                             "本机任务",
                             style = MaterialTheme.typography.labelLarge,
                             color = CloudMuted,
                         )
                     }
-                items(unmatched, key = { "local:${it.id}" }) { pending ->
-                    CloudCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                items(unmatched, key = { "local:${it.id}" }, contentType = { "entry" }) { pending ->
+                    CloudCard(shape = CloudShape.lg, modifier = Modifier.fillMaxWidth()) {
                         Column(
                             Modifier.padding(CloudSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                         ) {
                             Text(
                                 pending.label,

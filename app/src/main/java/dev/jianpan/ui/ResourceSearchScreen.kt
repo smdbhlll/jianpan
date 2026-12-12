@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,13 +18,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.jianpan.*
 import dev.jianpan.R
 import dev.jianpan.core.*
 
 @Composable
-fun ProviderIcon(provider: CloudProvider, size: Dp = 24.dp, description: String? = provider.label) {
+fun ProviderIcon(provider: CloudProvider, size: Dp = CloudSpacing.xl, description: String? = provider.label) {
     Image(painterResource(if (provider == CloudProvider.BAIDU) R.drawable.provider_baidu else R.drawable.provider_115),
         contentDescription = description, modifier = Modifier.size(size))
 }
@@ -49,7 +47,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                     ),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                if (state.submitted.isNotEmpty()) item {
+                if (state.submitted.isNotEmpty()) item("summary", "summary") {
                     Text(
                         when {
                             busy -> "${state.submitted} · 正在搜索，已找到 ${hits.size} 条"
@@ -62,34 +60,25 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                         color = CloudMuted,
                     )
                 }
-                items(hits, key = { it.link.url }) { item ->
+                items(hits, key = { it.link.url }, contentType = { "entry" }) { item ->
                 val provider = item.link.provider
                 CloudCard(
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { open(item) },
+                    shape = CloudShape.lg,
+                    modifier = Modifier.fillMaxWidth().clip(CloudShape.lg).pressable { open(item) },
                 ) {
                     Column(
-                        Modifier.padding(horizontal = CloudSpacing.md, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = CloudColors.cardSurfaceMuted,
-                                border = BorderStroke(0.75.dp, CloudColors.cardBorder),
-                            ) {
-                                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                    ProviderIcon(provider, 22.dp)
-                                }
-                            }
+                            ProviderBadge(provider)
                             Text(
                                 item.title,
                                 Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -109,12 +98,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                                 overflow = TextOverflow.Ellipsis,
                             )
                             TextButton(onClick = { clipboard.setText(AnnotatedString(item.text)) }) { Text("复制") }
-                            FilledTonalButton(
-                                onClick = { open(item) },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 34.dp),
-                            ) {
+                            ActionButton(secondary = true, onClick = { open(item) }) {
                                 Text("预览分享", style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -124,7 +108,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
             feeds.forEach { feed ->
                 val status = state.status(feed)
                 if (status.error.isNotEmpty()) {
-                    item(key = "${feed.name}:error") {
+                    item(key = "${feed.name}:error", contentType = "failure") {
                         val container =
                             if (status.partial) CloudColors.warningContainer
                             else CloudColors.dangerContainer
@@ -137,7 +121,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                         Surface(
                             onClick = { state.retry(feed) },
                             enabled = !status.busy,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CloudShape.md,
                             color = container,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -145,17 +129,17 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                                 "${feed.label}：${status.error} · $retryLabel",
                                 color = content,
                                 style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = CloudSpacing.control, vertical = CloudSpacing.insetSmall),
                             )
                         }
                     }
                 }
                 if (status.showLoadMore) {
-                    item(key = "${feed.name}:more") {
+                    item(key = "${feed.name}:more", contentType = "pagination") {
                         OutlinedButton(
                             onClick = { state.loadMore(feed) },
                             enabled = !status.busy,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CloudShape.md,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("加载更多 · ${feed.label}")
@@ -170,28 +154,28 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
 
 @Composable
 fun ResourceAccountDialog(model: CloudModel, target: CloudProvider, official: (() -> Unit)?, close: () -> Unit, choose: (String) -> Unit) {
-    CloudDialog(onDismissRequest = close, title = { Text("选择${target.label}账号") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    CloudDialog(sheet = true, onDismissRequest = close, title = { Text("选择${target.label}账号") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
             Text(
                 "此资源只能保存到${target.label}。切换账号会暂停当前传输，不会自动转存。",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (official != null) TextButton(onClick = official) { Text("不切换账号，在官方分享页查看") }
-            LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(model.app.profiles.entries.filter { it.provider == target }) { profile ->
+            LazyColumn(Modifier.heightIn(max = CloudSpacing.picker), verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
+                items(model.app.profiles.entries.filter { it.provider == target }, key = { it.id }, contentType = { "profile" }) { profile ->
                     Surface(
                         onClick = { choose(profile.id) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CloudShape.md,
                         color = CloudColors.cardSurfaceMuted,
-                        border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                        border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                         ) {
-                            ProviderIcon(profile.provider, 22.dp, null)
+                            ProviderIcon(profile.provider, CloudSpacing.icon, null)
                             Text(
                                 profile.name,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -204,5 +188,5 @@ fun ResourceAccountDialog(model: CloudModel, target: CloudProvider, official: ((
             if (model.app.profiles.entries.none { it.provider == target })
                 Text("请先到设置添加${target.label}账号。", color = CloudMuted)
         }
-    }, confirmButton = { TextButton(onClick = close) { Text("取消") } })
+    }, confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = close) { Text("取消") } })
 }

@@ -25,12 +25,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import dev.jianpan.cloudLoadingEdge
+import dev.jianpan.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.jianpan.core.*
 import kotlinx.coroutines.*
 
@@ -88,7 +92,7 @@ class ImageZoomState {
             else
                 bounded(startOffset * ratio + (viewport.center - position) * (ratio - 1f), endScale)
         try {
-            animate(0f, 1f, animationSpec = tween(240, easing = FastOutSlowInEasing)) { fraction, _
+            animate(0f, 1f, animationSpec = Motion.standard(Motion.directory)) { fraction, _
                 ->
                 ensureActive()
                 scale = startScale + (endScale - startScale) * fraction
@@ -203,52 +207,50 @@ fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
             loading = false
         }
     }
+    val scope = rememberCoroutineScope()
+    val reveal = remember { Animatable(0f) }
+    val drag = remember { Animatable(0f) }
+    LaunchedEffect(node) { reveal.animateTo(1f, Motion.standard()) }
+    fun dismiss() {
+        scope.launch { reveal.animateTo(0f, Motion.standard(Motion.fast)); close() }
+    }
     Dialog(
-        onDismissRequest = close,
+        onDismissRequest = ::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            Modifier.fillMaxSize()
-                .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    onClick = close,
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f),
-                ) {
-                    Text(
-                        "返回",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        Column(Modifier.fillMaxSize().graphicsLayer {
+            val movement = (drag.value / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            translationY = drag.value
+            alpha = reveal.value * (1f - movement)
+            transformOrigin = model.fusion.mediaOrigin
+            scaleX = .82f + .18f * reveal.value - movement * .24f
+            scaleY = scaleX
+        }.background(FixedColor.black).windowInsetsPadding(WindowInsets.safeDrawing)
+            .pointerInput(zoom) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var distance = 0f
+                    do {
+                        val event = awaitPointerEvent()
+                        val current = event.changes.firstOrNull() ?: break
+                        if (event.changes.size != 1 || zoom.scale > 1.01f) { distance = 0f; break }
+                        val delta = current.position - down.position
+                        distance = if (delta.y > viewConfiguration.touchSlop && delta.y > kotlin.math.abs(delta.x)) delta.y else 0f
+                        val target = distance
+                        scope.launch { drag.snapTo(target) }
+                    } while (current.pressed)
+                    if (distance > size.height * .18f) dismiss()
+                    else scope.launch { drag.animateTo(0f, Motion.gentle()) }
                 }
-                Text(
-                    node.name,
-                    Modifier.weight(1f),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Surface(
-                    onClick = { model.download(listOf(node)) },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f),
-                ) {
-                    Text(
-                        "下载",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+            }) {
+            Row(Modifier.fillMaxWidth().padding(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(::dismiss, Modifier.semantics { contentDescription = "返回" }) { CloudIcon("back", FixedColor.white) }
+                Text(node.name, Modifier.weight(1f), color = FixedColor.white, style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton({ model.download(listOf(node)); close() }, Modifier.semantics { contentDescription = "下载" }) {
+                    CloudIcon("download", FixedColor.white)
                 }
             }
             Box(
@@ -278,17 +280,17 @@ fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
                 }
                 if (failure.isNotBlank())
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(failure, color = Color.White, modifier = Modifier.padding(20.dp))
+                        Text(failure, color = FixedColor.white, modifier = Modifier.padding(CloudSpacing.inset))
                         Surface(
                             onClick = { attempt++ },
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.16f),
+                            color = FixedColor.white.copy(alpha = 0.16f),
                         ) {
                             Text(
                                 "重试",
-                                color = Color.White,
+                                color = FixedColor.white,
                                 style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = CloudSpacing.smallIcon, vertical = CloudSpacing.insetSmall),
                             )
                         }
                     }

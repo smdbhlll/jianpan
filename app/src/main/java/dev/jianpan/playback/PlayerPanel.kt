@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,7 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import dev.jianpan.*
 import dev.jianpan.R
 
 internal enum class Panel(val title: String) {
@@ -47,28 +46,28 @@ internal data class PlayerTile(
 @Composable
 internal fun PlayerTiles(tiles: List<PlayerTile>) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
     ) {
         tiles.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
                 for (tile in row) {
                     Column(
                         Modifier.weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (tile.active) Color(0xFF394765) else Color(0xFF303239))
-                            .clickable(onClick = tile.run)
-                            .padding(vertical = 10.dp),
+                            .clip(CloudShape.md)
+                            .background(if (tile.active) CloudColors.selectedSurface else CloudColors.cardSurfaceMuted)
+                            .pressable(click = tile.run)
+                            .padding(vertical = CloudSpacing.insetSmall),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
                             painterResource(tile.icon),
                             null,
-                            Modifier.size(22.dp),
+                            Modifier.size(CloudSpacing.icon),
                             tint =
-                                if (tile.active) MaterialTheme.colorScheme.primary else Color.White,
+                                if (tile.active) MaterialTheme.colorScheme.primary else FixedColor.white,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(CloudSpacing.xs))
                         Text(
                             tile.label,
                             style = MaterialTheme.typography.labelMedium,
@@ -95,7 +94,7 @@ internal fun PlayerPanel(
         val side = maxWidth > maxHeight
         Box(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = .28f))
+                .background(CloudColors.scrim)
                 .clickable(
                     remember { MutableInteractionSource() },
                     indication = null,
@@ -107,22 +106,23 @@ internal fun PlayerPanel(
             modifier =
                 (if (side)
                         Modifier.align(Alignment.CenterEnd)
-                            .padding(10.dp)
-                            .width(minOf(336.dp, maxWidth * .57f))
+                            .padding(CloudSpacing.insetSmall)
+                            .width(minOf(CloudSpacing.playerSide, maxWidth * .57f))
                             .fillMaxHeight()
                     else
                         Modifier.align(Alignment.BottomCenter)
-                            .padding(8.dp)
                             .fillMaxWidth()
                             .heightIn(max = maxHeight * .72f))
                     .semantics { paneTitle = page.title },
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFA202228),
-            contentColor = Color.White,
+            shape = if (side) CloudShape.xl else CloudShape.sheet,
+            color = CloudColors.sheet,
+            contentColor = FixedColor.white,
         ) {
-            Column(Modifier.padding(vertical = 6.dp)) {
+            Column(Modifier.padding(vertical = CloudSpacing.sm)) {
+                if (!side) Box(Modifier.align(Alignment.CenterHorizontally).size(CloudSpacing.handle, CloudSpacing.xs)
+                    .background(CloudColors.tertiary, CloudShape.pill))
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (canGoBack)
@@ -131,7 +131,7 @@ internal fun PlayerPanel(
                         }
                     Text(
                         page.title,
-                        Modifier.weight(1f).padding(start = 10.dp),
+                        Modifier.weight(1f).padding(start = CloudSpacing.insetSmall),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     TextButton(onClick = close) { Text("完成") }
@@ -140,7 +140,7 @@ internal fun PlayerPanel(
                     Column(
                         Modifier.fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = CloudSpacing.sm)
                     ) {
                         content()
                     }

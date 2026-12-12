@@ -1,9 +1,10 @@
 package dev.jianpan.ui
 
+import dev.jianpan.*
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,7 +15,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.jianpan.CloudColors
 import dev.jianpan.CloudDialog
 import dev.jianpan.CloudMuted
@@ -30,7 +30,7 @@ internal fun LocalAccountsDialog(model: CloudModel, close: () -> Unit) {
             title = { Text("从本机删除账号？") },
             text = { Text("将移除「${target.name}」（${target.provider.label}）的本机登录信息。网盘文件和已下载的文件会保留。") },
             confirmButton = {
-                TextButton(
+                ActionButton(modifier = Modifier.fillMaxWidth(), danger = true,
                     onClick = {
                         removingId = null
                         model.removeAccount(target.id)
@@ -39,30 +39,31 @@ internal fun LocalAccountsDialog(model: CloudModel, close: () -> Unit) {
                     Text("确认删除", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { removingId = null }) { Text("取消") } },
+            dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { removingId = null }) { Text("取消") } },
         )
     } else {
         CloudDialog(
             onDismissRequest = close,
+            sheet = true,
             title = { Text("管理网盘账号") },
             text = {
                 Column(
                     Modifier.fillMaxWidth()
-                        .heightIn(max = 400.dp)
+                        .heightIn(max = CloudSpacing.panelMax)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                 ) {
                     if (profiles.entries.isEmpty()) Text("暂无已添加账号", color = CloudMuted)
                     profiles.entries.forEach { profile ->
                         val current = profiles.activeId == profile.id
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CloudShape.md,
                             color =
                                 if (current) CloudColors.selectedSurface
                                 else CloudColors.cardSurfaceMuted,
                             border =
                                 BorderStroke(
-                                    0.75.dp,
+                                    CloudSpacing.hairline,
                                     if (current) CloudColors.selectedBorder
                                     else CloudColors.cardBorder,
                                 ),
@@ -70,12 +71,12 @@ internal fun LocalAccountsDialog(model: CloudModel, close: () -> Unit) {
                         ) {
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .heightIn(min = 58.dp)
-                                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    .heightIn(min = CloudSpacing.navigation)
+                                    .padding(start = CloudSpacing.md, end = CloudSpacing.compact, top = CloudSpacing.compact, bottom = CloudSpacing.compact),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                             ) {
-                                ProviderIcon(profile.provider, 24.dp, null)
+                                ProviderIcon(profile.provider, CloudSpacing.xl, null)
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         profile.name,
@@ -106,7 +107,7 @@ internal fun LocalAccountsDialog(model: CloudModel, close: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = close) { Text("完成") } },
+            confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = close) { Text("完成") } },
         )
     }
 }

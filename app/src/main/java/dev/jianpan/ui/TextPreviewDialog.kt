@@ -1,17 +1,16 @@
 package dev.jianpan.ui
 
+import dev.jianpan.*
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.jianpan.CloudBg
@@ -47,10 +46,10 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(Modifier.fillMaxSize(), color = CloudBg) {
+        Surface(Modifier.fillMaxSize().expandFrom(LocalRevealOrigin.current), color = CloudBg) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp),
+                    Modifier.fillMaxWidth().heightIn(min = CloudSpacing.toolbar).padding(horizontal = CloudSpacing.compact),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = close) { Text("返回") }
@@ -71,19 +70,15 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
                             Text("复制全文")
                         }
                 }
-                HorizontalDivider(
-                    modifier = Modifier.cloudLoadingEdge(loading),
-                    thickness = 0.75.dp,
-                    color = CloudColors.cardBorder,
-                )
+                Spacer(Modifier.fillMaxWidth().height(CloudSpacing.xs).cloudLoadingEdge(loading))
                 Text(
                     "${bytes(node.size)} · ${document?.encoding ?: "文本预览"}",
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
                 )
                 if (failure.isNotEmpty())
-                    Column(Modifier.padding(20.dp)) {
+                    Column(Modifier.padding(CloudSpacing.inset)) {
                         Text(failure)
                         TextButton(
                             onClick = {
@@ -95,22 +90,21 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
                         }
                     }
                 CloudCard(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = CloudShape.lg,
                     modifier =
                         Modifier.weight(1f)
                             .fillMaxWidth()
                             .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs),
                 ) {
                     SelectionContainer(Modifier.fillMaxSize()) {
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CloudSpacing.lg)) {
                             if (document?.content?.isEmpty() == true)
-                                item { Text("空文本文件", color = CloudMuted) }
-                            itemsIndexed(parts, key = { i, _ -> i }) { _, part ->
+                                item("empty", "empty") { Text("空文本文件", color = CloudMuted) }
+                            itemsIndexed(parts, key = { index, _ -> index }, contentType = { _, _ -> "paragraph" }) { _, part ->
                                 Text(
                                     part,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 22.sp,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }

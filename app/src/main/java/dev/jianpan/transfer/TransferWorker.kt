@@ -41,9 +41,20 @@ class TransferWorker(context: Context, params: WorkerParameters) :
 
     private val taskId = inputData.getString("id").orEmpty()
     private val profileId = app.profile.id
+    private val linked = store.get(taskId)?.takeIf { !it.upload && it.linkedProfile.isNotBlank() }?.let { task ->
+        app.profiles.entries.firstOrNull { it.id == task.linkedProfile && it.provider.id == task.node.provider }
+            ?.let(app::linkedDrive)?.takeIf { it.owner == task.owner }
+    }
+
+    private fun authorized(task: Transfer?): Boolean {
+        if (task == null || task.owner.isBlank()) return false
+        if (task.linkedProfile.isNotBlank()) return linked != null && linked.valid() &&
+            task.owner == linked.owner && task.linkedProfile == linked.profile.id && task.node.provider == linked.profile.provider.id
+        return app.profile.id == profileId && app.session.loggedIn() && task.owner == app.session.accountId()
+    }
     // Each worker owns its calls, so cancelling one transfer cannot cancel another.
     private val http =
-        app.http
+        (linked?.client ?: app.http)
             .newBuilder()
             .dispatcher(okhttp3.Dispatcher())
             .addInterceptor { chain ->
@@ -57,7 +68,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 chain.proceed(chain.request())
             }
             .build()
-    private val api = app.api.withClient(http)
+    private val api = (linked?.api ?: app.api).withClient(http)
 
     private fun active() {
         if (
@@ -66,11 +77,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                 store.get(taskId)?.worker != id.toString()
         )
             throw InterruptedIOException("传输已暂停")
-        if (
-            app.profile.id != profileId ||
-                !app.session.loggedIn() ||
-                store.get(taskId)?.owner != app.session.accountId()
-        )
+        if (!authorized(store.get(taskId)))
             throw PanException(-6, "账号已退出，请重新登录")
     }
 
@@ -104,7 +111,7 @@ class TransferWorker(context: Context, params: WorkerParameters) :
             if (task.worker != id.toString()) return@withContext Result.success()
             if (task.status != QUEUED) return@withContext Result.success()
             try {
-                check(task.owner.isNotBlank() && task.owner == app.session.accountId()) {
+                check(authorized(task)) {
                     "请登录创建此任务的网盘账号后继续"
                 }
                 setForeground(foreground(task.node.name))

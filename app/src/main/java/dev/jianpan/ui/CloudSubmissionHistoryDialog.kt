@@ -4,12 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import dev.jianpan.*
 import dev.jianpan.core.*
 import dev.jianpan.transfer.*
@@ -26,28 +24,29 @@ fun CloudSubmissionHistoryDialog(model: CloudModel, close: () -> Unit) {
     val ownSubmissions =
         submissions.filter { it.owner == owner && it.profile == profile }.takeLast(20).reversed()
     CloudDialog(
+        sheet = true,
         onDismissRequest = close,
         title = { Text("提交记录") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                 if (ownSubmissions.isEmpty()) Text("暂无提交记录", color = CloudMuted)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 if (ownSubmissions.isNotEmpty()) {
                     LazyColumn(
-                        Modifier.heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        Modifier.heightIn(max = CloudSpacing.previewMax),
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                     ) {
-                        items(ownSubmissions, key = { it.id }) { task ->
+                        items(ownSubmissions, key = { it.id }, contentType = { "entry" }) { task ->
                             var reviewed by remember(task.id, task.status) { mutableStateOf(false) }
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CloudShape.md,
                                 color = CloudColors.cardSurfaceMuted,
-                                border = BorderStroke(0.75.dp, CloudColors.cardBorder),
+                                border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(
-                                    Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    Modifier.fillMaxWidth().padding(CloudSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                                 ) {
                                     Text(
                                         task.label,
@@ -100,6 +99,6 @@ fun CloudSubmissionHistoryDialog(model: CloudModel, close: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("关闭") } },
+        confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = close) { Text("关闭") } },
     )
 }

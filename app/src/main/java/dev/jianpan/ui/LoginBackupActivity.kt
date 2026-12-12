@@ -13,7 +13,6 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,7 +24,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jianpan.*
@@ -276,20 +274,20 @@ class LoginBackupActivity : ComponentActivity() {
                                 .imePadding()
                                 .verticalScroll(rememberScrollState())
                                 .padding(CloudSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.lg),
                         ) {
                             BackupCard {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                                 ) {
                                     CloudIconBadge(
                                         "lock",
                                         CloudBlue,
                                         MaterialTheme.colorScheme.primaryContainer,
-                                        boxSize = 36.dp,
-                                        iconSize = 18.dp,
-                                        shape = RoundedCornerShape(11.dp),
+                                        boxSize = CloudSpacing.handle,
+                                        iconSize = CloudSpacing.smallIcon,
+                                        shape = CloudShape.sm,
                                     )
                                     Text("加密导出", style = MaterialTheme.typography.titleMedium)
                                 }
@@ -304,11 +302,10 @@ class LoginBackupActivity : ComponentActivity() {
                                 BackupPassword("确认导出密码", model.confirmation, !model.busy) {
                                     model.confirmation = it
                                 }
-                                Button(
+                                ActionButton(busy = model.busy,
                                     onClick = model::prepareExport,
                                     enabled = !model.busy,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = CloudSpacing.touch),
                                 ) {
                                     Text("选择位置并加密导出")
                                 }
@@ -316,15 +313,15 @@ class LoginBackupActivity : ComponentActivity() {
                             BackupCard {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
                                 ) {
                                     CloudIconBadge(
                                         "download",
                                         CloudColors.image,
                                         CloudColors.imageContainer,
-                                        boxSize = 36.dp,
-                                        iconSize = 18.dp,
-                                        shape = RoundedCornerShape(11.dp),
+                                        boxSize = CloudSpacing.handle,
+                                        iconSize = CloudSpacing.smallIcon,
+                                        shape = CloudShape.sm,
                                     )
                                     Text("加密导入", style = MaterialTheme.typography.titleMedium)
                                 }
@@ -336,7 +333,7 @@ class LoginBackupActivity : ComponentActivity() {
                                 BackupPassword("导入密码", model.importPassword, !model.busy) {
                                     model.importPassword = it
                                 }
-                                Button(
+                                ActionButton(busy = model.busy,
                                     onClick = {
                                         if (model.beginImport()) {
                                             try {
@@ -347,8 +344,7 @@ class LoginBackupActivity : ComponentActivity() {
                                         }
                                     },
                                     enabled = !model.busy,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = CloudSpacing.touch),
                                 ) {
                                     Text("选择备份并导入")
                                 }
@@ -361,27 +357,27 @@ class LoginBackupActivity : ComponentActivity() {
                             if (model.error.isNotBlank())
                                 Surface(
                                     color = CloudColors.dangerContainer,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = CloudShape.md,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
                                         model.error,
                                         color = CloudColors.danger,
                                         style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(12.dp),
+                                        modifier = Modifier.padding(CloudSpacing.md),
                                     )
                                 }
                             if (model.message.isNotBlank())
                                 Surface(
                                     color = CloudColors.successContainer,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = CloudShape.md,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
                                         model.message,
                                         color = CloudColors.success,
                                         style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(12.dp),
+                                        modifier = Modifier.padding(CloudSpacing.md),
                                     )
                                 }
                         }
@@ -394,10 +390,10 @@ class LoginBackupActivity : ComponentActivity() {
 
 @Composable
 private fun BackupCard(content: @Composable ColumnScope.() -> Unit) {
-    CloudCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+    CloudCard(shape = CloudShape.lg, modifier = Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(CloudSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
             content = content,
         )
     }

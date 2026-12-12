@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.jianpan.*
 import dev.jianpan.core.*
 import kotlinx.coroutines.*
@@ -102,18 +100,17 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                 enabled = !loading && loaded && entries.isNotEmpty(),
                 colors = ButtonDefaults.textButtonColors(contentColor = CloudRed),
             ) {
-                Text("清空")
+                Text("清空回收站")
             }
         },
         bottomBar = {
             if (entries.isNotEmpty())
                 Surface(color = CloudColors.navSurface) {
                     Column {
-                        HorizontalDivider(thickness = 0.75.dp, color = CloudColors.cardBorder)
                         Row(
                             Modifier.fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -154,54 +151,54 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
             contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
-            item {
+            item("overview", "overview") {
                 Text(
-                    "${model.app.profile.provider.label} · ${entries.size} 项",
+                    "${model.app.profile.provider.label} · ${entries.size} 项  ·  文件到期后将自动清除，保留期限以网盘为准",
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
                 )
             }
             if (error.isNotBlank())
-                item {
+                item("error", "error") {
                     Surface(
                         color = CloudColors.dangerContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CloudShape.md,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             error,
                             color = CloudColors.danger,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(CloudSpacing.md),
                         )
                     }
                 }
             if (status.isNotBlank())
-                item {
+                item("status", "status") {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CloudShape.md,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             status,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(CloudSpacing.md),
                         )
                     }
                 }
             if (loaded && entries.isEmpty())
-                item {
+                item("empty", "empty") {
                     Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth()) {
                         EmptyContent("回收站为空", "已删除的文件会暂存在这里")
                     }
                 }
-            items(entries, key = { it.id }) { entry ->
+            items(entries, key = { it.id }, contentType = { "entry" }) { entry ->
                 CloudCard(
                     modifier = Modifier.fillMaxWidth(),
                     selected = entry.id in selection,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CloudShape.lg,
                 ) {
                     Row(
                         Modifier.fillMaxWidth()
@@ -214,18 +211,14 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                                         if (it) selection + entry.id else selection - entry.id
                                 },
                             )
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(
-                            entry.id in selection,
-                            onCheckedChange = null,
-                            enabled = !loading,
-                            modifier = Modifier.width(40.dp),
-                        )
+                        val (icon, tint, background) = CloudColors.fileBadge(Node(0, "", entry.name, entry.directory))
+                        CloudIconBadge(icon, tint, background, modifier = Modifier.padding(end = CloudSpacing.md))
                         Column(
                             Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
                         ) {
                             Text(
                                 entry.name,
@@ -255,11 +248,13 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                                     color = CloudMuted,
                                 )
                         }
+                        val checked = entry.id in selection
+                        CloudIcon(if (checked) "select" else "selectoff", if (checked) CloudBlue else CloudMuted, CloudSpacing.icon, checked)
                     }
                 }
             }
             if (next != null)
-                item {
+                item("next", "next") {
                     TextButton(
                         onClick = { next?.let { refresh(it) } },
                         enabled = !loading,
@@ -287,7 +282,7 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                     Text(
                         if (operation == "restore") "将 ${targets.size} 个项目还原到原位置。"
                         else if (operation == "clear") "将永久删除当前账号回收站中的全部项目，包含尚未加载的内容。此操作无法撤销。"
@@ -307,12 +302,9 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(
+                ActionButton(modifier = Modifier.fillMaxWidth(),
                     enabled = !needsPassword || password.matches(Regex("[0-9]{6}")),
-                    colors =
-                        ButtonDefaults.textButtonColors(
-                            contentColor = if (destructive) CloudRed else CloudBlue
-                        ),
+                    danger = destructive,
                     onClick = {
                         confirm = null
                         loading = true
@@ -369,7 +361,7 @@ fun RecycleBinScreen(model: CloudModel, close: () -> Unit) {
                     Text(if (destructive) "确认删除" else "还原")
                 }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
+            dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { confirm = null }) { Text("取消") } },
         )
     }
 }

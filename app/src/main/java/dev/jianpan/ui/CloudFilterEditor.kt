@@ -2,7 +2,6 @@ package dev.jianpan.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import dev.jianpan.*
 import dev.jianpan.core.*
 import kotlinx.coroutines.*
@@ -73,12 +71,12 @@ internal fun CloudToggleRow(
     Row(
         Modifier.fillMaxWidth()
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 8.dp),
+            .padding(vertical = CloudSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked, null, enabled = enabled)
+        CloudSwitch(checked, enabled)
     }
 }
 
@@ -96,10 +94,9 @@ internal fun CloudFilterEditor(
     if (filter.enabled) {
         Box {
             var menu by remember { mutableStateOf(false) }
-            OutlinedButton(
+            ActionButton(secondary = true,
                 onClick = { menu = true },
                 enabled = enabled,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("过滤时机：" + if (filter.beforeDownload) "下载前精确过滤" else "离线完成后整理")
@@ -140,7 +137,7 @@ internal fun CloudFilterEditor(
         CloudTextField(
             filter.exclude,
             { change(filter.copy(exclude = it)) },
-            Modifier.fillMaxWidth().padding(top = 8.dp),
+            Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
             label = { Text("排除关键词") },
             supportingText = { Text("命中任一即排除，例如 sample, 预告") },
@@ -149,7 +146,7 @@ internal fun CloudFilterEditor(
         CloudTextField(
             filter.regex,
             { change(filter.copy(regex = it)) },
-            Modifier.fillMaxWidth().padding(top = 8.dp),
+            Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
             label = { Text("文件名正则") },
             supportingText = { Text(message("regex", "留空不限；默认忽略大小写")) },
@@ -172,7 +169,7 @@ internal fun CloudFilterEditor(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
             CloudTextField(
                 filter.min,
                 { change(filter.copy(min = it)) },
@@ -217,10 +214,9 @@ internal fun CloudFilterEditor(
         }
         Box {
             var menu by remember { mutableStateOf(false) }
-            OutlinedButton(
+            ActionButton(secondary = true,
                 onClick = { menu = true },
                 enabled = enabled,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -252,7 +248,7 @@ internal fun CloudFilterEditor(
         CloudTextField(
             filter.extensions,
             { change(filter.copy(extensions = it)) },
-            Modifier.fillMaxWidth().padding(top = 8.dp),
+            Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
             label = { Text("自定义扩展名") },
             supportingText = { Text(message("extensions", "逗号分隔；与已选类型合并，例如 mkv, srt")) },
@@ -260,11 +256,10 @@ internal fun CloudFilterEditor(
             maxLines = 2,
         )
     }
-    FilledTonalButton(
+    ActionButton(
         onClick = save,
         enabled = enabled && (!filter.enabled || errors.isEmpty()),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = CloudSpacing.xs),
     ) {
         Text("保存过滤设置")
     }

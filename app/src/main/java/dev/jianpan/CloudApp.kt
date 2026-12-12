@@ -26,7 +26,7 @@ class CloudApp : Application() {
         get() = profile.provider == CloudProvider.CLOUD115
 
     private val sessions = mutableMapOf<String, SessionStore>()
-    private val connections = mutableMapOf<String, Pair<OkHttpClient, CloudApi>>()
+    private val connections = java.util.concurrent.ConcurrentHashMap<String, Pair<OkHttpClient, CloudApi>>()
     val mediaAuths = MediaAuthRegistry()
     internal var browsePlaybackQueue: dev.jianpan.playback.BrowsePlaybackQueue? = null
     val playbackHints = PlaybackHints()
@@ -84,7 +84,7 @@ class CloudApp : Application() {
             .diskCache(null)
             .memoryCache { MemoryCache.Builder(this).maxSizePercent(.12).build() }
             .components { add(CachedImageFactory(http, cache, profile.provider)) }
-            .crossfade(false)
+            .crossfade(Motion.image)
             .build()
 
     fun setCacheLimit(mb: Int) {
@@ -168,22 +168,37 @@ class CloudApp : Application() {
     private fun connectProfile() {
         val selected = profile
         session = storedSession(selected)
-        val boundSession = session
-        connections[selected.id]?.let { (client, adapter) ->
-            http = client
-            api = adapter
-            return
-        }
-        http =
+        val connection = connections[selected.id] ?: makeConnection(selected)
+        http = connection.first
+        api = connection.second
+    }
+
+    internal fun linkedDrive(selected: AccountProfile): LinkedDrive? {
+        val bound = storedSession(selected)
+        val owner = bound.accountId()
+        if (!bound.loggedIn() || owner.isBlank()) return null
+        val (client, adapter) = if (selected.id == profile.id && bound === session) http to api
+            else makeConnection(selected, owner)
+        return LinkedDrive(selected, owner, bound, client, adapter)
+    }
+
+    private fun makeConnection(selected: AccountProfile, linkedOwner: String? = null): Pair<OkHttpClient, CloudApi> {
+        val boundSession = storedSession(selected)
+        val client =
             OkHttpClient.Builder()
                 .cookieJar(boundSession)
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
                 .apply {
-                    if (is115)
+                    if (linkedOwner != null) addNetworkInterceptor { chain ->
+                        if (!boundSession.loggedIn() || boundSession.accountId() != linkedOwner)
+                            throw java.io.IOException("账号已变化，请重新选择")
+                        chain.proceed(chain.request())
+                    }
+                    if (selected.provider == CloudProvider.CLOUD115)
                         addNetworkInterceptor(
                             Scoped115MediaInterceptor {
-                                if (profiles.activeId == selected.id)
+                                if (linkedOwner != null || profiles.activeId == selected.id)
                                     boundSession.header("proapi.115.com")
                                 else ""
                             }
@@ -198,7 +213,9 @@ class CloudApp : Application() {
                         }
                 }
                 .build()
-        api = if (is115) Pan115Api(http) else PanApi(http)
+        val adapter = connections[selected.id]?.second?.withClient(client)
+            ?: if (selected.provider == CloudProvider.CLOUD115) Pan115Api(client) else PanApi(client)
+        return client to adapter
     }
 
     fun activateProfile(id: String) {
@@ -223,6 +240,7 @@ class CloudApp : Application() {
         val owner = removedSession.accountId()
         val sameActiveOwner = !wasActive && profile.provider == removed.provider && session.accountId() == owner
         val next = if (wasActive) profiles.entries.firstOrNull { it.id != id && storedSession(it).loggedIn() } else null
+        if (owner.isNotBlank()) getSharedPreferences(removed.settingsStorage, 0).edit().remove("recent:$owner").apply()
         removedSession.retire()
         if (wasActive) {
             browsePlaybackQueue = null
