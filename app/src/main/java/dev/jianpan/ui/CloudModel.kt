@@ -14,6 +14,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.jianpan.CloudApp
+import dev.jianpan.CloudNotice
+import dev.jianpan.DownloadNotice
 import dev.jianpan.core.*
 import dev.jianpan.playback.HdrMode
 import dev.jianpan.playback.PlaybackService
@@ -126,7 +128,11 @@ constructor(
     internal var fileOperationLabel by mutableStateOf<String?>(null)
         private set
     var error by mutableStateOf("")
-    var message by mutableStateOf("")
+    internal var notice by mutableStateOf<CloudNotice?>(null)
+
+    internal fun showMessage(text: String) {
+        if (text.isNotBlank()) notice = CloudNotice(text)
+    }
     var selected by mutableStateOf<Set<String>>(emptySet())
     var history by mutableStateOf(loadHistory())
     var searching by mutableStateOf(restoredBrowse?.getBoolean("searching") ?: false)
@@ -199,7 +205,7 @@ constructor(
         PlaybackService.endPlayback(app)
         hdrMode = value
         app.getSharedPreferences("settings", 0).edit().putString("hdrMode", value.name).apply()
-        message = "已设置${value.label}，请重新打开视频"
+        showMessage("已设置${value.label}，请重新打开视频")
     }
 
     var autoBackground by mutableStateOf(prefs.getBoolean("autoBackground", false))
@@ -379,7 +385,7 @@ constructor(
         closeShare()
         shareInput = ""
         error = ""
-        message = ""
+        notice = null
         listingLoading = false
         filter = 0
         verifiedOwner = owner
@@ -783,7 +789,7 @@ constructor(
                 }
             }
             selected = emptySet()
-            message = results.joinToString("；")
+            showMessage(results.joinToString("；"))
             refresh()
         }
     }
@@ -855,7 +861,7 @@ constructor(
                 throw failure
             }
             selected = emptySet()
-            if (op == "delete" && target.size > 1) message = "已删除 ${target.size} 个项目"
+            if (op == "delete" && target.size > 1) showMessage("已删除 ${target.size} 个项目")
         }
 
     private suspend fun reload() {
@@ -936,7 +942,7 @@ constructor(
         }
         closeShare()
         shareInput = ""
-        message = "分享资源已保存到 $destination"
+        showMessage("分享资源已保存到 $destination")
         if (account != null) reload()
     }
 
@@ -1033,7 +1039,7 @@ constructor(
                     TransferWorker.enqueue(app, app.transfers, task.id)
                 }
             }
-            message = "已加入 ${entries.size} 个下载任务"
+            notice = DownloadNotice(entries.size)
             selected = emptySet()
         }
     }
@@ -1108,7 +1114,7 @@ constructor(
                     }
                 }
             }
-            message = "已加入 ${uris.size} 个上传任务"
+            showMessage("已加入 ${uris.size} 个上传任务")
         }
     }
 
@@ -1177,7 +1183,7 @@ constructor(
                 requireNotNull(source) { "本地文件已不存在" }.use { it.copyTo(out) }
             } ?: error("无法写入所选位置")
         }
-        message = "文件已导出"
+        showMessage("文件已导出")
     }
 
     fun logout() {

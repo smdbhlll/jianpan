@@ -8,6 +8,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +42,37 @@ private val sections = listOf(Destination(HOME, "首页", "home"), Destination(F
     Destination(TRANSFER, "传输", "transfer"), Destination(SETTINGS, "设置", "settings"))
 internal val LocalClearance = compositionLocalOf { CloudSpacing.clearance }
 internal val LocalWide = compositionLocalOf { false }
+
+internal open class CloudNotice(override val message: String) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+internal class DownloadNotice(count: Int) : CloudNotice("已加入 $count 个下载任务")
+
+@Composable
+private fun DownloadFeedback(notice: DownloadNotice, besideFab: Boolean) {
+    val type = MaterialTheme.typography
+    BasicText(
+        notice.message,
+        modifier = Modifier.layout { measurable, constraints ->
+            val margin = CloudSpacing.lg.roundToPx()
+            val end = if (besideFab) (CloudSpacing.inset + CloudSpacing.fab + CloudSpacing.sm).roundToPx() else margin
+            val available = (constraints.maxWidth - margin - end).coerceAtLeast(0)
+            val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = available))
+            val height = if (besideFab) maxOf(child.height, CloudSpacing.fab.roundToPx()) else child.height
+            layout(constraints.maxWidth, height) {
+                val centered = (constraints.maxWidth - child.width) / 2
+                child.placeRelative(minOf(centered, margin + available - child.width), (height - child.height) / 2)
+            }
+        }.background(CloudColors.toast, CloudShape.md).padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
+        style = type.bodyMedium.copy(color = FixedColor.white),
+        autoSize = TextAutoSize.StepBased(minFontSize = type.labelSmall.fontSize, maxFontSize = type.bodyMedium.fontSize),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
 
 @Composable
 private fun Modifier.flowingSelection(page: Int, vertical: Boolean = false): Modifier {
@@ -163,10 +197,13 @@ internal fun CloudShell(model: CloudModel, snackbar: SnackbarHostState, manageme
                                 }
                             }
                         }
-                        val aboveFab = page == FILES && !selecting && !model.searching && !management
-                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding()
-                            .padding(horizontal = CloudSpacing.lg).padding(bottom = space + if (aboveFab) CloudSpacing.row else CloudSpacing.none)) {
-                            Snackbar(it, shape = CloudShape.md, containerColor = CloudColors.toast, contentColor = FixedColor.white)
+                        val hasFab = page == FILES && !selecting && !model.searching && !management
+                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = space)) { data ->
+                            val notice = data.visuals
+                            if (notice is DownloadNotice) DownloadFeedback(notice, hasFab)
+                            else Snackbar(data, modifier = Modifier.padding(horizontal = CloudSpacing.lg)
+                                .padding(bottom = if (hasFab) CloudSpacing.row else CloudSpacing.none),
+                                shape = CloudShape.md, containerColor = CloudColors.toast, contentColor = FixedColor.white)
                         }
                     }
                 }

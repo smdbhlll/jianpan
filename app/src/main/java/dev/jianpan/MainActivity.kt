@@ -259,10 +259,10 @@ private fun CloudScreenContent(
     fun action(name: String, nodes: List<Node>, origin: Offset? = null) {
         if (nodes.isEmpty()) return
         if (nodes.mixed && name !in setOf("download", "delete")) {
-            model.message = "暂不支持跨网盘同时执行此操作"
+            model.showMessage("暂不支持跨网盘同时执行此操作")
             return
         }
-        if (name == "rename" && nodes.size != 1) { model.message = "一次只能重命名一个项目"; return }
+        if (name == "rename" && nodes.size != 1) { model.showMessage("一次只能重命名一个项目"); return }
         if (nodes.first().provider != model.app.profile.provider.id && name !in setOf("download", "delete", "info")) {
             val drive = model.fusion.peer
             if (drive == null || !drive.valid() || drive.profile.provider.id != nodes.first().provider) {
@@ -330,11 +330,11 @@ private fun CloudScreenContent(
         }
     }
     LaunchedEffect(Unit) {
-        snapshotFlow { model.message }
-            .collect { text ->
-                if (text.isNotBlank()) {
-                    model.message = ""
-                    snackbar.showSnackbar(text)
+        snapshotFlow { model.notice }
+            .collect { notice ->
+                if (notice != null) {
+                    model.notice = null
+                    snackbar.showSnackbar(notice)
                 }
             }
     }

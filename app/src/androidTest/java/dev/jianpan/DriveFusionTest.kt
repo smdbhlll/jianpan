@@ -72,6 +72,27 @@ class DriveFusionTest {
         ?: error("找不到：$description")
 
     @Test
+    fun downloadNoticeStaysBesideAddButton() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: CloudModel
+            scenario.onActivity {
+                model = ViewModelProvider(it)[CloudModel::class.java]
+                model.openPage(FILES)
+            }
+            val button = action("更多操作").visibleBounds
+            val notice = DownloadNotice(12345)
+            scenario.onActivity { model.notice = notice }
+            val feedback = await(notice.message)
+            device.waitForIdle(700)
+            val bounds = feedback.visibleBounds
+            device.takeScreenshot(File(app.getExternalFilesDir(null), "download-notice.png"))
+            assertTrue("$bounds / $button", bounds.right < button.left)
+            assertTrue("$bounds / $button", kotlin.math.abs(bounds.centerY() - button.centerY()) <= 2)
+            assertTrue(bounds.height() < button.height())
+        }
+    }
+
+    @Test
     fun compactHeaderAndIndependentRecentViews() {
         val original = app.profile.id
         val primary = app.profiles.add(CloudProvider.BAIDU)

@@ -83,7 +83,7 @@ fun MagnetSaveDialog(model: CloudModel, magnet: String, close: () -> Unit) {
                                     filterSnapshot = filter.takeIf { it.enabled },
                                 ),
                             )
-                            model.message = task.enqueueConfirmation
+                            model.showMessage(task.enqueueConfirmation)
                             close()
                         } catch (e: CancellationException) {
                             throw e
