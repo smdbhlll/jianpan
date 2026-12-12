@@ -22,8 +22,8 @@ android {
         manifestPlaceholders["legacyShareHost"] = "yun.baidu.com"
         minSdk = 29
         targetSdk = 36
-        versionCode = 54
-        versionName = "0.9.4"
+        versionCode = 57
+        versionName = "0.9.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
