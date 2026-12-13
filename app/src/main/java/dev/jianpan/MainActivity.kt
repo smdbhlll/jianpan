@@ -97,7 +97,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Route(val profile: String, val owner: String, val operation: String, val nodes: List<Node>, val origin: Offset?)
+private data class Route(val profile: String, val owner: String, val operation: String, val nodes: List<Node>,
+    val origin: Offset?, val musicFiles: List<Node>?)
 private data class LoginRequest(val origin: Offset? = null)
 
 @Composable
@@ -240,8 +241,10 @@ private fun CloudScreenContent(
     }
     fun activate(target: AccountProfile, operation: String, nodes: List<Node> = emptyList(), origin: Offset? = null) {
         val owner = model.app.storedSession(target).accountId()
+        val musicFiles = nodes.singleOrNull()?.takeIf { it.audio && !it.video && operation in setOf("open", "play") }
+            ?.let { model.musicFiles() }
         if (target.id != model.app.profile.id) model.switchProfile(target.id)
-        setRoute(Route(target.id, owner, operation, nodes, origin))
+        setRoute(Route(target.id, owner, operation, nodes, origin, musicFiles))
     }
     fun create(operation: String, provider: CloudProvider, origin: Offset? = null) {
         if (operation == "share") { shareOrigin = origin; openLink = ""; return }
@@ -250,11 +253,12 @@ private fun CloudScreenContent(
         else activate(target, operation, origin = origin)
     }
     fun play(node: Node, compatible: Boolean = false) {
+        val files = if (node.audio && !node.video) route?.musicFiles ?: model.musicFiles() else model.sortedFiles()
         model.fusion.visit(node)
         val origin = model.fusion.mediaOrigin
         val animation = if (reduced) null else android.app.ActivityOptions.makeScaleUpAnimation(host,
             (host.width * origin.pivotFractionX).toInt(), (host.height * origin.pivotFractionY).toInt(), 1, 1).toBundle()
-        model.play(node, compatible, animation)
+        model.play(node, compatible, animation, files)
     }
     fun action(name: String, nodes: List<Node>, origin: Offset? = null) {
         if (nodes.isEmpty()) return

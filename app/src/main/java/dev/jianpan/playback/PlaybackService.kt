@@ -1,5 +1,6 @@
 package dev.jianpan.playback
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -8,7 +9,9 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -54,6 +57,48 @@ class PlaybackService : MediaSessionService() {
         if (delayMs > 0) diagnosticsHandler.postDelayed(pauseAtDeadline, delayMs)
     }
 
+    private fun configurePlayback(player: ExoPlayer) {
+        fun audioType(type: Int) {
+            player.setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(type).build(), true
+            )
+        }
+        audioType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        player.addListener(object : Player.Listener {
+            private var music = false
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val nextMusic = mediaItem.musicTrack != null
+                if (music == nextMusic) return
+                music = nextMusic
+                setSleep(0)
+                audioType(if (music) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+                if (music) {
+                    val intent = Intent(this@PlaybackService, MusicActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    session?.setSessionActivity(PendingIntent.getActivity(
+                        this@PlaybackService, 0, intent, PendingIntent.FLAG_IMMUTABLE
+                    ))
+                } else {
+                    session?.setSessionActivity(null)
+                    player.repeatMode = Player.REPEAT_MODE_OFF
+                    player.shuffleModeEnabled = false
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val item = player.currentMediaItem ?: return
+                if (item.musicTrack == null) return
+                val tags = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                    .flatMap { group -> (0 until group.length).mapNotNull { group.getTrackFormat(it).metadata } }
+                val title = MediaMetadata.Builder().populateFromMetadata(tags).build().title
+                if (title.isNullOrBlank() || title == item.mediaMetadata.title) return
+                val metadata = item.mediaMetadata.buildUpon().setTitle(title).build()
+                player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(metadata).build())
+            }
+        })
+    }
+
     override fun onCreate() {
         super.onCreate()
         activeService = this
@@ -87,6 +132,7 @@ class PlaybackService : MediaSessionService() {
         val factory =
             object : MediaSource.Factory by delegate {
                 override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                    mediaItem.musicTrack?.let { return it.source(app, mediaItem) }
                     val ua =
                         mediaItem.requestMetadata.extras?.getString("userAgent")
                             ?: PanApi.NETDISK_UA
@@ -137,13 +183,7 @@ class PlaybackService : MediaSessionService() {
                         .build()
                 )
                 .build()
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            true,
-        )
+        configurePlayback(player)
         if (app.is115) {
             var counters: DecoderCounters? = null
             var droppedBaseline = 0
@@ -282,6 +322,8 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         @Volatile private var activeService: PlaybackService? = null
+
+        internal fun musicPlayer() = activeService?.session?.player
 
         internal fun sleepRemainingMs() =
             ((activeService?.sleepAt ?: 0L) - android.os.SystemClock.elapsedRealtime())

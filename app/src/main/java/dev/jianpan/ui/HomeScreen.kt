@@ -48,7 +48,8 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
     share: (Offset) -> Unit, open: (Node, Offset) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val app = model.app
     val fusion = model.fusion
-    val recent = remember(fusion.recentVersion, app.profile.id, fusion.peer, model.hasSession) {
+    val hidden = model.recentHidden
+    val recent = if (hidden) emptyList() else remember(fusion.recentVersion, app.profile.id, fusion.peer, model.hasSession) {
         fusion.recents()
     }
     val grid = model.recentGrid
@@ -123,9 +124,11 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
             Row(Modifier.fillMaxWidth().padding(start = CloudSpacing.inset, end = CloudSpacing.lg),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("最近访问", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                IconAction(if (hidden) "hidden" else "visible", if (hidden) "显示最近访问" else "隐藏最近访问", model::toggleRecentVisibility)
                 IconAction(if (grid) "list" else "grid", if (grid) "最近访问切换为列表" else "最近访问切换为网格", model::toggleRecentGrid)
             }
         }
+        if (hidden) return@LazyColumn
         if (recent.isEmpty()) {
             item("recent-empty", "empty") {
                 CloudCard(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {

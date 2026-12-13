@@ -150,6 +150,15 @@ internal fun PlayerPanel(
     }
 }
 
+@Composable
+internal fun SleepTimerOptions(left: Long, select: (Long) -> Unit) {
+    CloudMenuNote(if (left > 0) "将在 ${playbackClock(left + 999)} 后暂停" else "定时结束后暂停播放")
+    if (left > 0) CloudMenuLink("取消定时") { select(0) }
+    for (minutes in listOf(5, 15, 30, 45, 60, 90)) {
+        CloudMenuLink("$minutes 分钟") { select(minutes * 60_000L) }
+    }
+}
+
 internal fun playbackClock(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     val locale = java.util.Locale.ROOT

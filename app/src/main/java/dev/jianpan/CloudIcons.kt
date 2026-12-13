@@ -37,6 +37,8 @@ fun CloudIcon(
         "torrent" -> R.drawable.sym_hub
         "grid" -> R.drawable.sym_grid_view
         "list" -> R.drawable.sym_view_list
+        "visible" -> R.drawable.sym_visibility
+        "hidden" -> R.drawable.sym_visibility_off
         "link" -> R.drawable.sym_link
         "newfolder" -> R.drawable.sym_create_new_folder
         "offline" -> R.drawable.sym_cloud_download

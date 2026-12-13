@@ -22,7 +22,7 @@ internal data class BrowsePlaybackQueue(
                     .filter {
                         !it.directory &&
                             it.provider == current.provider &&
-                            (if (current.video) it.video else it.audio)
+                            (if (current.video) it.video else it.audio && !it.video)
                     }
                     .distinctBy { it.path }
             return BrowsePlaybackQueue(

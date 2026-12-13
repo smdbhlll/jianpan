@@ -1258,14 +1258,8 @@ class PlayerActivity : ComponentActivity() {
                         delay(1000)
                     }
                 }
-                CloudMenuNote(if (left > 0) "将在 ${playbackClock(left + 999)} 后暂停" else "定时结束后暂停播放")
-                if (left > 0)
-                    CloudMenuLink("取消定时") {
-                        PlaybackService.setSleepTimer(0)
-                        closePanel()
-                    }
-                for (n in listOf(5, 15, 30, 45, 60, 90)) CloudMenuLink("${n} 分钟") {
-                    PlaybackService.setSleepTimer(n * 60_000L)
+                SleepTimerOptions(left) { delayMs ->
+                    PlaybackService.setSleepTimer(delayMs)
                     closePanel()
                 }
             }

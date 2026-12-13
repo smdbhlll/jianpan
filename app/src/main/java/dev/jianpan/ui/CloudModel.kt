@@ -18,6 +18,7 @@ import dev.jianpan.CloudNotice
 import dev.jianpan.DownloadNotice
 import dev.jianpan.core.*
 import dev.jianpan.playback.HdrMode
+import dev.jianpan.playback.MusicActivity
 import dev.jianpan.playback.PlaybackService
 import dev.jianpan.playback.PlayerActivity
 import dev.jianpan.transfer.*
@@ -43,6 +44,8 @@ constructor(
         private set
     var recentGrid by mutableStateOf(appSettings.getBoolean("recentGridView", false))
         private set
+    var recentHidden by mutableStateOf(appSettings.getBoolean("recentHidden", false))
+        private set
 
     fun toggleGrid() {
         grid = !grid
@@ -52,6 +55,11 @@ constructor(
     fun toggleRecentGrid() {
         recentGrid = !recentGrid
         appSettings.edit().putBoolean("recentGridView", recentGrid).apply()
+    }
+
+    fun toggleRecentVisibility() {
+        recentHidden = !recentHidden
+        appSettings.edit().putBoolean("recentHidden", recentHidden).apply()
     }
 
     var listingFailure by mutableStateOf("")
@@ -946,12 +954,15 @@ constructor(
         if (account != null) reload()
     }
 
-    fun play(node: Node, transcode: Boolean = false, animation: Bundle? = null) {
+    internal fun musicFiles() = if (page == dev.jianpan.HOME && !searching) fusion.recents() else sortedFiles()
+
+    fun play(node: Node, transcode: Boolean = false, animation: Bundle? = null, visible: List<Node> = sortedFiles()) {
         saveBrowseState()
-        val queue = dev.jianpan.playback.BrowsePlaybackQueue.capture(app.session.accountId(), app.profile.id, sortedFiles(), node)
+        val queue = dev.jianpan.playback.BrowsePlaybackQueue.capture(app.session.accountId(), app.profile.id, visible, node)
         app.browsePlaybackQueue = queue
+        val activity = if (node.audio && !node.video) MusicActivity::class.java else PlayerActivity::class.java
         app.startActivity(
-            Intent(app, PlayerActivity::class.java)
+            Intent(app, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("node", node.json().toString())
                 .putExtra("owner", app.session.accountId())

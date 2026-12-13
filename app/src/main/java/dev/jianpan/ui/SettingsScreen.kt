@@ -209,7 +209,7 @@ internal fun SettingsScreen(
             SettingsCard("播放与高级设置") {
                 SettingToggle(
                     title = "默认后台播放",
-                    subtitle = "切到后台时继续播放；纯音频模式会自动开启",
+                    subtitle = "视频切到后台时继续播放；音乐和仅音频模式自动开启",
                     checked = model.autoBackground,
                     onCheckedChange = model::updateAutoBackground,
                 )

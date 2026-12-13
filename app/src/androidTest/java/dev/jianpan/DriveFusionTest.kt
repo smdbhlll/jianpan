@@ -93,6 +93,43 @@ class DriveFusionTest {
     }
 
     @Test
+    fun hiddenRecentsSurviveReopeningAndKeepNewVisits() {
+        val original = app.profile.id
+        val profile = app.profiles.add(CloudProvider.BAIDU)
+        val previous = settings.getBoolean("recentHidden", false)
+        settings.edit().putBoolean("recentHidden", false).apply()
+        try {
+            fixture(profile)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(41, "/41", "上次访问.pdf", false))
+                }
+                await("上次访问.pdf")
+                action("隐藏最近访问").click()
+                action("显示最近访问")
+                assertFalse(device.hasObject(By.text("上次访问.pdf")))
+                assertFalse(device.hasObject(By.text("还没有访问记录")))
+                scenario.onActivity {
+                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(42, "/42", "新访问.pdf", false))
+                }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val show = action("显示最近访问")
+                assertFalse(device.hasObject(By.text("新访问.pdf")))
+                show.click()
+                await("新访问.pdf")
+                await("上次访问.pdf")
+            }
+        } finally {
+            settings.edit().putBoolean("recentHidden", previous).apply()
+            instrumentation.runOnMainSync {
+                app.activateProfile(original)
+                app.removeAccount(profile.id)
+            }
+        }
+    }
+
+    @Test
     fun compactHeaderAndIndependentRecentViews() {
         val original = app.profile.id
         val primary = app.profiles.add(CloudProvider.BAIDU)

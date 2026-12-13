@@ -23,7 +23,8 @@ class PlaybackRecorder(private val player: Player, private val history: Playback
     }
 
     private fun session(item: androidx.media3.common.MediaItem?) =
-        history.get(item?.requestMetadata?.extras?.getString("historyId"))
+        item.musicTrack?.let { history.open(it.owner, it.node) }
+            ?: history.get(item?.requestMetadata?.extras?.getString("historyId"))
 
     private fun capture(force: Boolean) {
         if (player.playbackState == Player.STATE_IDLE || player.duration <= 0) return
