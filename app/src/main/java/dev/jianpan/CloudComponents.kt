@@ -215,7 +215,7 @@ fun ActionButton(
         contentPadding = PaddingValues(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)) {
         Box(contentAlignment = Alignment.Center) {
             Row(Modifier.alpha(opacity), verticalAlignment = Alignment.CenterVertically, content = content)
-            if (busy) CloudInlineLoadingDots(color = foreground)
+            if (busy) PulseDots(color = foreground)
         }
     }
 }

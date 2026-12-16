@@ -58,6 +58,10 @@ class DriveFusionTest {
             override fun listProgressive(path: String, progress: (List<Node>) -> Unit) = list(path).also(progress)
             override fun list(path: String) = if (path == "/") entries else entries.drop(1)
             override fun search(keyword: String) = entries.filter { it.name.contains(keyword) }
+            override fun openShare(link: ShareLink, password: String): ShareListing {
+                check(link.provider.id == provider && password == "xy12")
+                return ShareListing(link, "fixture", identity, entries)
+            }
             override fun manage(operation: String, files: List<Node>, destination: String, newName: String) {
                 check(operation == "delete" && files.all { it.provider == provider })
                 deleted.add(provider)
@@ -93,6 +97,136 @@ class DriveFusionTest {
     }
 
     @Test
+    fun homeShareDetectsProviderAndRoutesToItsAccount() {
+        val original = app.profile.id
+        val primary = app.profiles.add(CloudProvider.BAIDU)
+        val secondary = app.profiles.add(CloudProvider.CLOUD115)
+        try {
+            fixture(primary)
+            fixture(secondary)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("打开分享").click()
+                await("打开并读取")
+                val input = device.findObjects(By.clazz("android.widget.EditText")).first()
+                input.text = "https://115cdn.com/s/fixture?password=aa22"
+                await("打开 115 分享")
+                input.text = "https://pan.baidu.com/s/1fixture 提取码：xy12"
+                await("打开百度网盘分享")
+                await("打开并读取").click()
+                await("分享内容")
+                assertEquals(primary.id, app.profile.id)
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                app.activateProfile(original)
+                app.removeAccount(primary.id)
+                app.removeAccount(secondary.id)
+            }
+        }
+    }
+
+    @Test
+    fun favoritesPersistAndRecentRemovalLeavesFilesIntact() {
+        val original = app.profile.id
+        val profile = app.profiles.add(CloudProvider.BAIDU)
+        try {
+            fixture(profile)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("最近访问")
+                assertFalse(device.hasObject(By.desc("切换网盘")))
+                assertFalse(device.hasObject(By.text("视频")))
+                await("文件").click()
+                action("收藏 照片归档").click()
+                action("取消收藏 照片归档")
+                action("收藏 海边日落.mp4").click()
+                action("取消收藏 海边日落.mp4")
+                scenario.onActivity {
+                    val fusion = ViewModelProvider(it)[CloudModel::class.java].fusion
+                    fusion.visit(Node(21, "/21", "文件夹.mp4", true))
+                    fusion.visit(Node(22, "/22", "压缩包.zip", false))
+                    fusion.visit(Node(23, "/23", "笔记.txt", false))
+                    assertEquals(listOf("笔记.txt"), fusion.recents().map { node -> node.name })
+                    fusion.visit(Node(24, "/24", "照片.jpg", false))
+                }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("笔记.txt")
+                assertFalse(device.hasObject(By.desc("删除选中的访问记录")))
+                await("笔记.txt").longClick()
+                await("已选 1 项")
+                device.pressBack()
+                await("最近访问")
+                assertFalse(device.hasObject(By.desc("删除选中的访问记录")))
+                action("最近访问切换为网格").click()
+                action("最近访问切换为列表")
+                await("照片.jpg").longClick()
+                await("已选 1 项")
+                await("笔记.txt").click()
+                await("已选 2 项")
+                val delete = action("删除选中的访问记录")
+                assertTrue(delete.visibleCenter.x < action("隐藏最近访问").visibleCenter.x)
+                device.takeScreenshot(File(app.getExternalFilesDir(null), "recent-selected.png"))
+                delete.click()
+                await("还没有访问记录")
+                action("最近访问切换为列表").click()
+                await("收藏").click()
+                action("返回首页")
+                action("取消收藏 海边日落.mp4").click()
+                assertTrue(device.wait(Until.gone(By.text("海边日落.mp4")), 3000))
+                await("照片归档").click()
+                await("根目录")
+                scenario.onActivity {
+                    val model = ViewModelProvider(it)[CloudModel::class.java]
+                    assertEquals("/1", model.path)
+                    assertTrue(model.fusion.recents().isEmpty())
+                    assertTrue(model.fusion.favorites().single().directory)
+                    assertTrue(deleted.isEmpty())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                app.activateProfile(original)
+                app.removeAccount(profile.id)
+            }
+        }
+    }
+
+    @Test
+    fun fileMenuUsesLongPressAndProgressSpansRow() {
+        val original = app.profile.id
+        val profile = app.profiles.add(CloudProvider.BAIDU)
+        try {
+            fixture(profile)
+            val video = app.api.list("/").first { it.video }
+            val history = requireNotNull(app.playbackHistory.open(app.session.accountId(), video))
+            instrumentation.runOnMainSync { history.record(4000, 10000, completed = false) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("文件").click()
+                await("根目录")
+                device.waitForIdle(1500)
+                assertFalse(device.hasObject(By.descStartsWith("文件操作 ")))
+                val track = action("播放进度").visibleBounds
+                assertTrue(track.left < action("文件类型 ${video.name}").visibleCenter.x)
+                assertTrue(track.right > action("收藏 ${video.name}").visibleCenter.x)
+                device.takeScreenshot(File(app.getExternalFilesDir(null), "compact-files.png"))
+                await(video.name).longClick()
+                await("详细信息")
+                await("多选").click()
+                await("已选 1 项")
+                await("照片归档").click()
+                await("已选 2 项")
+                device.pressBack()
+                action("收藏 照片归档")
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                app.activateProfile(original)
+                app.removeAccount(profile.id)
+            }
+        }
+    }
+
+    @Test
     fun hiddenRecentsSurviveReopeningAndKeepNewVisits() {
         val original = app.profile.id
         val profile = app.profiles.add(CloudProvider.BAIDU)
@@ -102,23 +236,23 @@ class DriveFusionTest {
             fixture(profile)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity {
-                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(41, "/41", "上次访问.pdf", false))
+                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(41, "/41", "上次访问.txt", false))
                 }
-                await("上次访问.pdf")
+                await("上次访问.txt")
                 action("隐藏最近访问").click()
                 action("显示最近访问")
-                assertFalse(device.hasObject(By.text("上次访问.pdf")))
+                assertFalse(device.hasObject(By.text("上次访问.txt")))
                 assertFalse(device.hasObject(By.text("还没有访问记录")))
                 scenario.onActivity {
-                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(42, "/42", "新访问.pdf", false))
+                    ViewModelProvider(it)[CloudModel::class.java].fusion.visit(Node(42, "/42", "新访问.txt", false))
                 }
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 val show = action("显示最近访问")
-                assertFalse(device.hasObject(By.text("新访问.pdf")))
+                assertFalse(device.hasObject(By.text("新访问.txt")))
                 show.click()
-                await("新访问.pdf")
-                await("上次访问.pdf")
+                await("新访问.txt")
+                await("上次访问.txt")
             }
         } finally {
             settings.edit().putBoolean("recentHidden", previous).apply()
@@ -143,12 +277,12 @@ class DriveFusionTest {
                 lateinit var model: CloudModel
                 scenario.onActivity {
                     model = ViewModelProvider(it)[CloudModel::class.java]
-                    listOf("照片归档", "旅行照片.jpg", "读书笔记.pdf").forEachIndexed { index, name ->
-                        model.fusion.visit(Node(index + 1L, "/${index + 1}", name, index == 0, 2420520))
+                    listOf("短片.mp4", "旅行照片.jpg", "读书笔记.txt").forEachIndexed { index, name ->
+                        model.fusion.visit(Node(index + 1L, "/${index + 1}", name, false, 2420520))
                     }
                 }
                 val filesGrid = model.grid
-                await("读书笔记.pdf")
+                await("读书笔记.txt")
                 await("115 网盘").click()
                 await("根目录")
                 scenario.onActivity {
@@ -157,7 +291,7 @@ class DriveFusionTest {
                     assertTrue(requireNotNull(model.pageOrigin).x > device.displayWidth / 2)
                 }
                 await("首页").click()
-                await("读书笔记.pdf")
+                await("读书笔记.txt")
                 device.waitForIdle(1500)
                 device.takeScreenshot(File(app.getExternalFilesDir(null), "recent-list.png"))
                 action("最近访问切换为网格").click()
@@ -169,13 +303,14 @@ class DriveFusionTest {
                 }
                 device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 3, 25)
                 device.waitForIdle(1500)
-                assertTrue(kotlin.math.abs(await("照片归档").visibleCenter.x - device.displayWidth / 2) < device.displayWidth / 20)
+                assertTrue(kotlin.math.abs(await("短片.mp4").visibleCenter.x - device.displayWidth / 2) < device.displayWidth / 20)
                 device.takeScreenshot(File(app.getExternalFilesDir(null), "recent-grid.png"))
                 action("最近访问切换为列表").click()
                 action("最近访问切换为网格")
                 await("文件").click()
-                val avatar = action("账号设置")
+                await("根目录")
                 device.waitForIdle(1500)
+                val avatar = action("账号设置")
                 assertFalse(device.hasObject(By.desc("切换网盘")))
                 val search = action("搜索文件")
                 val title = device.findObjects(By.text("文件")).minBy { it.visibleBounds.top }

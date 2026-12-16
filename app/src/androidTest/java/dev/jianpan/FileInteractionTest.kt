@@ -419,11 +419,12 @@ class FileInteractionTest {
     }
 
     @Test
-    fun longPressSelectsAndBatchDeleteUsesBottomBarAndActuallyRemovesItems() {
+    fun longPressMenuSelectsAndBatchDeleteUsesBottomBarAndActuallyRemovesItems() {
         Fixture().use { f ->
             f.launch().use { scenario ->
                 val model = f.model(scenario)
                 text("视频目录").longClick()
+                text("多选").click()
                 text("已选 1 项")
                 assertFalse(device.hasObject(By.text("首页")))
                 assertFalse(device.hasObject(By.text("设置")))
@@ -473,6 +474,7 @@ class FileInteractionTest {
                 }
                 try {
                     text("待删除.txt").longClick()
+                    text("多选").click()
                     desc("已选文件删除").click()
                     text("删除 1 个项目？")
                     device.findObjects(By.text("删除")).minByOrNull { it.visibleBounds.centerY() }!!.click()
@@ -504,6 +506,7 @@ class FileInteractionTest {
                 desc("关闭搜索")
                 val originalBounds = text("视频目录").visibleBounds
                 text("视频目录").longClick()
+                text("多选").click()
                 text("已选 1 项")
                 assertFalse(device.hasObject(By.desc("关闭搜索")))
                 assertEquals(originalBounds, text("视频目录").visibleBounds)
@@ -534,6 +537,7 @@ class FileInteractionTest {
             f.launch().use { scenario ->
                 val model = f.model(scenario)
                 text("待删除.txt").longClick()
+                text("多选").click()
                 desc("已选文件删除").click()
                 text("删除").click()
                 eventually("未删除不能显示成功") { !model.busy && model.error.contains("仍有 1 个项目") }
@@ -583,6 +587,7 @@ class FileInteractionTest {
                 eventually("重复搜索缓存") { !model.searchLoading && model.searchResults.isNotEmpty() }
                 assertEquals(1, f.searches.get())
                 text("视频目录").longClick()
+                text("多选").click()
                 desc("已选文件更多").click()
                 text("复制")
                 device.pressBack()

@@ -170,7 +170,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
     val context = LocalContext.current
     with(state) {
         val visible = visibleResults
-        Column(Modifier.fillMaxSize().imePadding().cloudLoadingEdge(busy)) {
+        Column(Modifier.fillMaxSize().imePadding().loadingPulse(busy)) {
             LazyColumn(
                 Modifier.weight(1f),
                 contentPadding =

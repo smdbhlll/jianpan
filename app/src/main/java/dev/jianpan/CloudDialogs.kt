@@ -227,7 +227,7 @@ fun DestinationDialog(
         },
         text = {
             Column(
-                Modifier.cloudLoadingEdge(loading).verticalScroll(rememberScrollState()),
+                Modifier.loadingPulse(loading).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
             ) {
                 CloudTextField(
@@ -327,7 +327,7 @@ fun DestinationDialog(
                                     Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 CloudIcon("chevron", CloudMuted, CloudSpacing.lg)

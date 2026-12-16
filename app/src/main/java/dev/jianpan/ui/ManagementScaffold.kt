@@ -71,7 +71,7 @@ fun ManagementScaffold(
         bottomBar = bottomBar,
     ) { padding ->
         Box(
-            Modifier.fillMaxSize().padding(padding).cloudLoadingEdge(refreshing),
+            Modifier.fillMaxSize().padding(padding).loadingPulse(refreshing && !embedded),
             contentAlignment = Alignment.TopCenter,
         ) {
             if (embedded) CloudRefresh(refreshing, refresh, content = content)

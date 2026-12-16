@@ -159,7 +159,6 @@ private fun CloudScreenContent(
     var destination by remember(managementOwner) { mutableStateOf<Pair<String, List<Node>>?>(null) }
     var sharing by remember(managementOwner) { mutableStateOf<List<Node>?>(null) }
     var openLink by rememberSaveable { mutableStateOf<String?>(null) }
-    var shareOrigin by remember { mutableStateOf<Offset?>(null) }
     var previewOrigin by remember { mutableStateOf<Offset?>(null) }
     var switchResource by rememberSaveable { mutableStateOf<String?>(null) }
     val login =
@@ -247,7 +246,7 @@ private fun CloudScreenContent(
         setRoute(Route(target.id, owner, operation, nodes, origin, musicFiles))
     }
     fun create(operation: String, provider: CloudProvider, origin: Offset? = null) {
-        if (operation == "share") { shareOrigin = origin; openLink = ""; return }
+        if (operation == "share") { openLink = ""; return }
         val target = model.app.preferred(provider)
         if (target == null || !model.app.storedSession(target).loggedIn()) bind(provider, origin)
         else activate(target, operation, origin = origin)
@@ -279,12 +278,11 @@ private fun CloudScreenContent(
         if (name == "open" || name == "info" || name == "preview") previewOrigin = origin
         when (name) {
             "open" -> nodes.singleOrNull()?.let { node ->
-                if (!node.video && !node.audio) model.fusion.visit(node)
                 when {
                     node.directory -> { model.openPage(FILES, origin); model.browse(node.path) }
                     node.video || node.audio -> play(node)
-                    node.image -> picture = node
-                    node.text -> textPreview = node
+                    node.image -> { model.fusion.visit(node); picture = node }
+                    node.text -> { model.fusion.visit(node); textPreview = node }
                     else -> details = node
                 }
             }
@@ -296,7 +294,7 @@ private fun CloudScreenContent(
             "download" -> {
                 model.download(nodes)
             }
-            "preview" -> textPreview = nodes.singleOrNull()
+            "preview" -> textPreview = nodes.singleOrNull()?.also(model.fusion::visit)
             "info" -> details = nodes.singleOrNull()
             "compatible" -> nodes.singleOrNull()?.let { play(it, true) }
             "play" -> nodes.singleOrNull()?.let { play(it) }
@@ -327,7 +325,6 @@ private fun CloudScreenContent(
             else {
                 consumeResource()
                 model.closeShare()
-                shareOrigin = null
                 openLink = incoming
             }
             consume()
@@ -347,12 +344,12 @@ private fun CloudScreenContent(
             model.selected.isNotEmpty() ||
                 model.searching ||
                 model.path != "/" && model.page == FILES ||
-                model.page == RESOURCES
+                model.page == RESOURCES || model.page == FAVORITES
     ) {
         when {
             model.selected.isNotEmpty() -> model.selected = emptySet()
             model.searching -> model.closeSearch()
-            model.page == RESOURCES -> model.openPage(HOME)
+            model.page == RESOURCES || model.page == FAVORITES -> model.openPage(HOME)
             else -> model.browse(parentPath(model.path))
         }
     }
@@ -378,8 +375,7 @@ private fun CloudScreenContent(
                                 Row(Modifier.fillMaxWidth().padding(end = CloudSpacing.md), verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (page == HOME) "首页" else "文件", style = MaterialTheme.typography.headlineMedium)
                                     SearchCapsule(Modifier.weight(1f).padding(start = CloudSpacing.lg, end = CloudSpacing.sm), onIconPosition, model::beginSearch)
-                                    if (page == HOME) AccountSwitcher(model)
-                                    else AccountSettingsButton(model) {
+                                    AccountSettingsButton(model) {
                                         settingsList.requestScrollToItem(0)
                                         model.openPage(SETTINGS)
                                     }
@@ -392,10 +388,11 @@ private fun CloudScreenContent(
                         )
                         else Row(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).heightIn(min = CloudSpacing.row),
                             verticalAlignment = Alignment.CenterVertically) {
-                            if (page == RESOURCES) IconAction("back", "返回首页") { model.openPage(HOME) }
+                            if (page == RESOURCES || page == FAVORITES) IconAction("back", "返回首页") { model.openPage(HOME) }
                             Text(when (page) {
                                 TRANSFER -> "传输"
                                 RESOURCES -> "资源搜索"
+                                FAVORITES -> "收藏"
                                 else -> "设置"
                             }, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                             if (page == SETTINGS) AccountSwitcher(model)
@@ -404,10 +401,9 @@ private fun CloudScreenContent(
                         if (page == RESOURCES) ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                         Box(Modifier.weight(1f)) {
                             when (page) {
-                                HOME -> HomeScreen(model, homeList, ::bind,
-                                    { create("tasks", CloudProvider.CLOUD115, it) },
-                                    { create("share", model.app.profile.provider, it) },
+                                HOME -> HomeScreen(model, homeList, ::bind, { openLink = "" },
                                     { node, origin -> action("open", listOf(node), origin) })
+                                FAVORITES -> FavoritesScreen(model) { node, origin -> action("open", listOf(node), origin) }
                                 FILES -> FilesScreen(model, ::bind, open, ::action, ::create)
                                 TRANSFER -> TransfersScreen(model, { create("tasks", CloudProvider.CLOUD115) }) { task ->
                                     exportTaskId = task.id
@@ -452,7 +448,7 @@ private fun CloudScreenContent(
         if (resourceLink != null && !model.hasSession && cookieDialog == null)
             CloudDialog(onDismissRequest = consumeResource, title = { Text("登录${model.app.profile.provider.label}") },
                 text = { Column {
-                    Text("搜索无需登录。请先登录目标账号，再打开或保存这条资源。")
+                    Text("请先登录目标网盘，再打开或保存这条资源。")
                     if (!resourceLink.startsWith("magnet:")) TextButton(onClick = { officialShare(resourceLink) }) { Text("先在官方分享页查看") }
                 } },
                 confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { doLogin() }) { Text("登录") } },
@@ -515,12 +511,14 @@ private fun CloudScreenContent(
         sharing?.let { list -> CreateShareDialog(model, list) { sharing = null } }
         val searchedShare = resourceLink?.takeIf { model.hasSession && !it.startsWith("magnet:") }
         (searchedShare ?: openLink)?.let { initial ->
-            CompositionLocalProvider(LocalRevealOrigin provides shareOrigin.takeIf { searchedShare == null }) {
-                key(initial) {
-                    OpenShareDialog(model, initial, searchedShare != null,
-                        { if (searchedShare != null) consumeResource() else openLink = null },
-                        { url, code -> officialShare(url, code, verifyBaidu = !model.is115) })
-                }
+            key(initial) {
+                OpenShareDialog(model, initial, searchedShare != null,
+                    { if (searchedShare != null) consumeResource() else openLink = null },
+                    { link ->
+                        val target = model.app.preferred(link.provider) ?: model.app.profiles.add(link.provider)
+                        routeResource(target.id, link.url + if (link.password.isBlank()) "" else " 提取码：${link.password}")
+                    },
+                    { url, code -> officialShare(url, code, verifyBaidu = !model.is115) })
             }
         }
         model.shareListing?.let { listing -> ShareBrowserDialog(model) { officialShare(listing.link.url, listing.link.password) } }

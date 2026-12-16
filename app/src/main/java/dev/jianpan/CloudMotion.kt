@@ -17,10 +17,10 @@ import kotlin.math.hypot
 
 internal val LocalRevealOrigin = compositionLocalOf<Offset?> { null }
 
-internal fun Modifier.launchFromCenter(open: (Offset) -> Unit): Modifier = composed {
+internal fun Modifier.launchFromCenter(longClick: (() -> Unit)? = null, open: (Offset) -> Unit): Modifier = composed {
     var center by remember { mutableStateOf(Offset.Zero) }
     onGloballyPositioned { center = it.localToScreen(it.size.toSize().center) }
-        .pressable { open(center) }
+        .pressable(longClick = longClick) { open(center) }
 }
 
 internal fun Modifier.circularReveal(anchor: Offset?, progress: State<Float>): Modifier = composed {

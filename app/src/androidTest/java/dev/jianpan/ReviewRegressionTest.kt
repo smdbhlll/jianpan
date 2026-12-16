@@ -357,7 +357,7 @@ class ReviewRegressionTest {
                 await("分享链接")
                 shot("${mode.name.lowercase()}-share")
                 device.pressBack()
-                description("文件操作 文档").click()
+                await("文档").longClick()
                 await("分享").click()
                 await("生成分享")
                 assertTrue(device.hasObject(By.text("永久")))

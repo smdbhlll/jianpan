@@ -35,7 +35,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
     val clipboard = LocalClipboardManager.current
     val busy = feeds.any { state.status(it).busy }
     key(state.tab, state.submitted) {
-        Box(Modifier.fillMaxSize().imePadding().cloudLoadingEdge(busy)) {
+        Box(Modifier.fillMaxSize().imePadding().loadingPulse(busy)) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding =

@@ -116,7 +116,7 @@ fun CloudDownloadDialog(
         text = {
             Column(
                 Modifier.fillMaxWidth()
-                    .cloudLoadingEdge(metadataLoading || loadingTasks)
+                    .loadingPulse(metadataLoading || loadingTasks)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text("任务由 115 服务器执行。", style = MaterialTheme.typography.bodyMedium)

@@ -15,13 +15,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
+import kotlin.math.cos
 
 enum class LoadingEdge { Top, Bottom }
 
@@ -48,11 +49,11 @@ fun Modifier.cloudLoadingEdge(active: Boolean, edge: LoadingEdge = LoadingEdge.T
 }
 
 @Composable
-fun CloudFileLoadingStatus(label: String, modifier: Modifier = Modifier) {
+fun CloudFileLoadingStatus(label: String, modifier: Modifier = Modifier, indicator: @Composable () -> Unit = { CloudInlineLoadingDots() }) {
     Row(modifier.background(CloudColors.sheet, CloudShape.pill).padding(CloudSpacing.md)
         .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-        CloudInlineLoadingDots()
+        indicator()
         Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -75,39 +76,44 @@ fun SmoothProgress(value: Float, modifier: Modifier = Modifier, color: Color = C
 }
 
 @Composable
-fun FileSkeleton(home: Boolean = false) {
-    val progress = sweep()
-    val tint = CloudColors.shimmer
-    val surface = CloudColors.cardSurfaceMuted
-    val placeholder = Modifier.clip(CloudShape.sm).background(surface)
-    Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).clip(CloudShape.lg)
-        .semantics { contentDescription = "正在加载" }.drawWithContent {
-            drawContent()
-            if (progress.value >= -.5f && size.width > 0) {
-                val offset = size.width * progress.value
-                drawRect(Brush.linearGradient(listOf(Color.Transparent, tint, Color.Transparent),
-                    Offset(offset, 0f), Offset(offset + size.width * .4f, size.width * .146f)))
-            }
-        }, verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-        if (home) {
-            Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-                repeat(2) { Box(Modifier.weight(1f).height(CloudSpacing.skeleton).background(surface, CloudShape.lg)) }
-            }
-            Box(Modifier.fillMaxWidth().height(CloudSpacing.clearance).background(surface, CloudShape.lg))
-        } else {
-            Column(Modifier.background(CloudColors.cardSurface).padding(horizontal = CloudSpacing.lg)) {
-                repeat(9) { index ->
-                    Row(Modifier.height(CloudSpacing.row), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-                        Box(Modifier.size(CloudSpacing.preview).then(placeholder))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-                            Box(Modifier.fillMaxWidth(.55f + index % 3 * .14f).height(CloudSpacing.lg).then(placeholder))
-                            Box(Modifier.fillMaxWidth(.4f).height(CloudSpacing.md).then(placeholder))
-                        }
-                    }
-                }
-            }
-        }
+private fun pulsePhase(): State<Float> {
+    if (LocalReduceMotion.current) return remember { mutableFloatStateOf(-1f) }
+    return rememberInfiniteTransition(label = "loading").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(Motion.sweep, easing = LinearEasing)), label = "pulse")
+}
+
+private fun DrawScope.drawPulse(color: Color, phase: Float, diameter: Float, centerY: Float) {
+    repeat(3) { index ->
+        val intensity = if (phase < 0f) .8f else .5f + .5f * cos((phase - index * .18f) * 2f * Math.PI).toFloat()
+        drawCircle(color, diameter * (.32f + .18f * intensity),
+            Offset(center.x + (index - 1) * diameter * 1.7f, centerY), alpha = .32f + .68f * intensity)
+    }
+}
+
+internal fun Modifier.loadingPulse(active: Boolean, onDark: Boolean = false): Modifier = composed {
+    if (!active) return@composed this
+    val phase = pulsePhase()
+    val color = if (onDark) FixedColor.white else CloudBlue
+    drawWithContent {
+        drawContent()
+        val diameter = CloudSpacing.xs.toPx()
+        drawPulse(color, phase.value, diameter, diameter / 2f)
+    }
+}
+
+@Composable
+internal fun PulseDots(color: Color = CloudBlue, diameter: Dp = CloudSpacing.compact) {
+    val phase = pulsePhase()
+    Canvas(Modifier.size(diameter * 5, diameter * 3).progressSemantics()) {
+        drawPulse(color, phase.value, diameter.toPx(), center.y)
+    }
+}
+
+@Composable
+internal fun PageLoading(home: Boolean = false) {
+    val bounds = if (home) Modifier.fillMaxWidth().height(CloudSpacing.skeleton) else Modifier.fillMaxSize()
+    Box(bounds.semantics { contentDescription = "正在加载" }, contentAlignment = Alignment.Center) {
+        PulseDots(diameter = CloudSpacing.sm)
     }
 }
 
@@ -133,7 +139,7 @@ fun CloudRefresh(refreshing: Boolean, refresh: () -> Unit, inset: Dp = CloudSpac
             alpha = state.distanceFraction.coerceIn(0f, 1f)
         }.shadow(CloudSpacing.tiny, CloudShape.pill).background(CloudColors.cardSurface, CloudShape.pill)
             .padding(horizontal = CloudSpacing.inset, vertical = CloudSpacing.md)) {
-            if (refreshing) CloudInlineLoadingDots()
+            if (refreshing) PulseDots()
             else CircularProgressIndicator({ state.distanceFraction.coerceIn(0f, 1f) }, Modifier.size(CloudSpacing.smallIcon), strokeWidth = CloudSpacing.stroke)
         }
     }, content = content)
@@ -145,7 +151,7 @@ fun PageFooter(loading: Boolean, failed: Boolean, retry: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.CenterHorizontally)) {
         if (failed) TextButton(onClick = retry) { Text("加载失败，点击重试") }
         else {
-            if (loading) CloudInlineLoadingDots()
+            if (loading) PulseDots()
             Text(if (loading) "正在加载更多…" else "已显示全部文件", color = CloudMuted, style = MaterialTheme.typography.bodySmall)
         }
     }

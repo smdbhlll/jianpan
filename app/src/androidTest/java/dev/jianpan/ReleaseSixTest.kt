@@ -177,6 +177,7 @@ class ReleaseSixTest {
                         }
                     }
                     await("资料").longClick()
+                    await("多选").click()
                     await("已选 1 项")
                     assertFalse(device.hasObject(By.text("首页")))
                     await("移动")
@@ -226,7 +227,7 @@ class ReleaseSixTest {
                     await("搜索").click()
                     await("报告.txt")
                     device.executeShellCommand("screencap -p /data/local/tmp/v06-search.png")
-                    desc("文件操作 报告.txt").click()
+                    await("报告.txt").longClick()
                     await("多选").click()
                     await("已选 1 项")
                     await("下载")

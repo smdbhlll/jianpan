@@ -267,7 +267,8 @@ class CloudApp : Application() {
             val edit = settings.edit()
             val keys = setOf("accountSnapshot", "history", "downloadTree", "downloadFolderName",
                 "sort", "sortDescending", "foldersFirst", "autoBackground")
-            settings.all.keys.filter { it in keys || it.startsWith("folderSort:") || it.startsWith("folderSortChildren:") }
+            settings.all.keys.filter { it in keys || it.startsWith("folderSort:") || it.startsWith("folderSortChildren:") ||
+                it.startsWith("favorites:") || it.startsWith("recent:") }
                 .forEach { edit.remove(it) }
             edit.apply()
         } else deleteSharedPreferences(removed.settingsStorage)

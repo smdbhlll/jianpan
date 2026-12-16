@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import coil.compose.AsyncImage
 import dev.jianpan.CloudDialog
-import dev.jianpan.cloudLoadingEdge
 import dev.jianpan.core.*
 import kotlinx.coroutines.CancellationException
 
@@ -37,7 +36,7 @@ fun ShareFilePreviewDialog(model: CloudModel, share: ShareListing, node: Node, o
     val loading = failure.isEmpty() && source != null && text == null && image == null
     CloudDialog(sheet = true, onDismissRequest = close, title = { Text("文件预览") }, text = {
         Column(
-            Modifier.cloudLoadingEdge(loading).verticalScroll(rememberScrollState()),
+            Modifier.loadingPulse(loading).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             Text(node.name, style = MaterialTheme.typography.titleMedium)

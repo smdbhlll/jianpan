@@ -248,13 +248,13 @@ fun PictureDialog(model: CloudModel, node: Node, close: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(::dismiss, Modifier.semantics { contentDescription = "返回" }) { CloudIcon("back", FixedColor.white) }
                 Text(node.name, Modifier.weight(1f), color = FixedColor.white, style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 IconButton({ model.download(listOf(node)); close() }, Modifier.semantics { contentDescription = "下载" }) {
                     CloudIcon("download", FixedColor.white)
                 }
             }
             Box(
-                Modifier.fillMaxWidth().weight(1f).cloudLoadingEdge(loading, onDark = true),
+                Modifier.fillMaxWidth().weight(1f).loadingPulse(loading, onDark = true),
                 contentAlignment = Alignment.Center,
             ) {
                 source?.let { prepared ->

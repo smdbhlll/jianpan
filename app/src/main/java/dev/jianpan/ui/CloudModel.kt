@@ -116,7 +116,7 @@ constructor(
         page = destination
     }
     internal var transferTab by mutableIntStateOf(0)
-    var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, 4) ?: dev.jianpan.HOME)
+    var page by mutableIntStateOf(restoredBrowse?.getInt("page")?.coerceIn(0, dev.jianpan.FAVORITES) ?: dev.jianpan.HOME)
     var path by
         mutableStateOf(
             runCatching { cloudPath(restoredBrowse?.getString("path") ?: "/") }.getOrDefault("/")
@@ -784,6 +784,7 @@ constructor(
                         check(drive.valid()) { "登录状态已变化" }
                         drive.api.manage("delete", nodes)
                     }
+                    if (drive.valid()) fusion.filesChanged("delete", nodes)
                     results += "$label 已删除 ${nodes.size} 项"
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -853,7 +854,10 @@ constructor(
                         app.searchCache.invalidate()
                     }
                 }
-            if (failure == null) committed()
+            if (failure == null) {
+                if (operationApi === api && owner == app.session.accountId()) fusion.filesChanged(op, target, destination, newName)
+                committed()
+            }
             try {
                 reload()
             } catch (e: CancellationException) {
@@ -954,7 +958,12 @@ constructor(
         if (account != null) reload()
     }
 
-    internal fun musicFiles() = if (page == dev.jianpan.HOME && !searching) fusion.recents() else sortedFiles()
+    internal fun musicFiles() = when {
+        searching -> sortedFiles()
+        page == dev.jianpan.HOME -> fusion.recents()
+        page == dev.jianpan.FAVORITES -> fusion.favorites()
+        else -> sortedFiles()
+    }
 
     fun play(node: Node, transcode: Boolean = false, animation: Bundle? = null, visible: List<Node> = sortedFiles()) {
         saveBrowseState()

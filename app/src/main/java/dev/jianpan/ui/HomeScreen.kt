@@ -1,5 +1,6 @@
 package dev.jianpan.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import dev.jianpan.*
@@ -44,31 +46,38 @@ internal fun SearchCapsule(modifier: Modifier, onIconPosition: (Offset) -> Unit,
 }
 
 @Composable
-internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (CloudProvider, Offset) -> Unit, offline: (Offset) -> Unit,
-    share: (Offset) -> Unit, open: (Node, Offset) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (CloudProvider, Offset) -> Unit,
+    share: () -> Unit, open: (Node, Offset) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val app = model.app
     val fusion = model.fusion
     val hidden = model.recentHidden
-    val recent = if (hidden) emptyList() else remember(fusion.recentVersion, app.profile.id, fusion.peer, model.hasSession) {
+    val recent = if (hidden) emptyList() else remember(fusion.recentVersion, app.profile.id, app.session.accountId(), fusion.peer, model.hasSession) {
         fusion.recents()
     }
     val grid = model.recentGrid
+    var selection by remember(recent, model.searching) { mutableStateOf(emptySet<String>()) }
+    val selecting = selection.isNotEmpty()
+    fun toggle(node: Node) {
+        val key = node.savedKey
+        selection = if (key in selection) selection - key else selection + key
+    }
+    BackHandler(enabled = selecting && model.page == HOME) { selection = emptySet() }
     val width = maxWidth - CloudSpacing.lg * 2
     val gap = CloudSpacing.md
     val columns = if (grid) ((width + gap) / (CloudSpacing.recent + gap)).toInt().coerceIn(2, 4) else 1
     val cellWidth = (width - gap * (columns - 1)) / columns
     val rows = remember(recent, columns) { recent.chunked(columns) }
-    fun browse(origin: Offset, provider: CloudProvider? = null, filter: Int = 0) {
+    fun browse(origin: Offset, provider: CloudProvider? = null) {
         if (model.path != "/") model.browse("/")
         if (provider != null) fusion.chooseSource(provider)
-        model.filter = filter
+        model.filter = 0
         model.openPage(FILES, origin)
     }
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = LocalClearance.current),
         verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
         item("overview", "overview") {
             Crossfade(model.restoringSession && model.account == null, animationSpec = Motion.standard(Motion.reveal), label = "overview") { loading ->
-                if (loading) FileSkeleton(home = true)
+                if (loading) PageLoading(home = true)
                 else Column(Modifier.padding(horizontal = CloudSpacing.lg), verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
                         CloudProvider.entries.forEach { provider ->
@@ -80,50 +89,43 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
                             }
                         }
                     }
-                    CloudCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = CloudSpacing.xs, vertical = CloudSpacing.lg)) {
-                            val colors = CloudColors
-                            val shortcuts = listOf(
-                                Triple("video", "视频", colors.video to colors.videoContainer),
-                                Triple("image", "图片", colors.image to colors.imageContainer),
-                                Triple("document", "文档", colors.document to colors.documentContainer),
-                                Triple("audio", "音频", colors.audio to colors.audioContainer),
-                                Triple("offline", "离线", colors.pan115 to colors.pan115Container),
-                            )
-                            shortcuts.forEachIndexed { index, (icon, title, tint) ->
-                                Column(Modifier.weight(1f).clip(CloudShape.md).launchFromCenter { origin ->
-                                    if (index == 4) offline(origin) else browse(origin, filter = listOf(1, 3, 5, 2)[index])
-                                }, horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-                                    CloudIconBadge(icon, tint.first, tint.second, shape = CloudShape.md, iconSize = CloudSpacing.xl)
-                                    Text(title, style = MaterialTheme.typography.bodySmall, color = colors.primary)
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
         item("tools", "tools") {
             CloudCard(Modifier.padding(horizontal = CloudSpacing.lg).fillMaxWidth()) {
                 Row(Modifier.padding(CloudSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("资源搜索" to "web", "打开分享" to "link").forEachIndexed { index, (title, icon) ->
-                        Row(Modifier.weight(1f).heightIn(min = CloudSpacing.touch).clip(CloudShape.md).launchFromCenter { origin ->
-                            if (index == 0) model.openPage(RESOURCES, origin) else share(origin)
-                        }, verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.CenterHorizontally)) {
-                            CloudIcon(icon, if (index == 0) CloudBlue else CloudColors.archive, CloudSpacing.icon)
-                            Text(title, style = MaterialTheme.typography.titleSmall)
+                    listOf(Triple("资源搜索", "web", CloudBlue), Triple("收藏", "star", CloudColors.warning),
+                        Triple("打开分享", "link", CloudColors.archive)).forEachIndexed { index, (title, icon, tint) ->
+                        Column(Modifier.weight(1f).clip(CloudShape.md).launchFromCenter { origin ->
+                            when (icon) {
+                                "web" -> model.openPage(RESOURCES, origin)
+                                "star" -> model.openPage(FAVORITES, origin)
+                                else -> share()
+                            }
+                        }.padding(vertical = CloudSpacing.md), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
+                            CloudIcon(icon, tint, CloudSpacing.xl, filled = true)
+                            Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
                         }
-                        if (index == 0) VerticalDivider(Modifier.height(CloudSpacing.xl), thickness = CloudSpacing.hairline, color = CloudColors.divider)
+                        if (index < 2) VerticalDivider(Modifier.height(CloudSpacing.xxl), thickness = CloudSpacing.hairline, color = CloudColors.divider)
                     }
                 }
             }
         }
-        item("recent-header", "heading") {
-            Row(Modifier.fillMaxWidth().padding(start = CloudSpacing.inset, end = CloudSpacing.lg),
+        stickyHeader("recent-header", "heading") {
+            Row(Modifier.fillMaxWidth().background(CloudBg).padding(start = CloudSpacing.inset, end = CloudSpacing.lg),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("最近访问", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(if (selecting) "已选 ${selection.size} 项" else "最近访问", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (selecting) {
+                    IconAction("close", "取消选择访问记录") { selection = emptySet() }
+                    IconButton({
+                        fusion.forgetRecents(selection)
+                        selection = emptySet()
+                    }, Modifier.semantics { contentDescription = "删除选中的访问记录" }) {
+                        CloudIcon("delete", CloudRed, CloudSpacing.icon)
+                    }
+                }
                 IconAction(if (hidden) "hidden" else "visible", if (hidden) "显示最近访问" else "隐藏最近访问", model::toggleRecentVisibility)
                 IconAction(if (grid) "list" else "grid", if (grid) "最近访问切换为列表" else "最近访问切换为网格", model::toggleRecentGrid)
             }
@@ -142,7 +144,7 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
                             }
                         }
                         Text("还没有访问记录", style = MaterialTheme.typography.titleSmall)
-                        Text("打开的文件和续播进度会显示在这里", color = CloudMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                        Text("打开的视频、音频、图片和文本会显示在这里", color = CloudMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                         Row(Modifier.heightIn(min = CloudSpacing.touch).clip(CloudShape.pill).launchFromCenter { browse(it) }
                             .padding(horizontal = CloudSpacing.md), verticalAlignment = Alignment.CenterVertically) {
                             Text("浏览文件", color = CloudBlue, style = MaterialTheme.typography.labelLarge)
@@ -157,7 +159,11 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
                 horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)) {
                 row.forEach { node ->
                     key(node.identity) {
-                        RecentFile(model, node, grid, Modifier.width(cellWidth).fillMaxHeight(), open)
+                        val checked = node.savedKey in selection
+                        val cell = Modifier.width(cellWidth).fillMaxHeight().semantics { if (selecting) selected = checked }
+                        SavedFile(model, node, grid, cell, open = { file, origin ->
+                            if (selecting) toggle(file) else open(file, origin)
+                        }, selected = checked, longClick = { toggle(node) })
                     }
                 }
             }
@@ -166,11 +172,25 @@ internal fun HomeScreen(model: CloudModel, listState: LazyListState, bind: (Clou
 }
 
 @Composable
-private fun RecentFile(model: CloudModel, node: Node, grid: Boolean, modifier: Modifier, open: (Node, Offset) -> Unit) {
+internal fun FavoritesScreen(model: CloudModel, open: (Node, Offset) -> Unit) {
+    val favorites = rememberFavorites(model)
+    if (favorites.isEmpty()) {
+        EmptyContent("还没有收藏", "点击文件或文件夹右侧的星标，收藏到本机。", "浏览文件") { model.openPage(FILES) }
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CloudSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+        items(favorites, key = { it.savedKey }) { node ->
+            SavedFile(model, node, false, Modifier.fillMaxWidth(), open) { FavoriteButton(model, node, true) }
+        }
+    }
+}
+
+@Composable
+private fun SavedFile(model: CloudModel, node: Node, grid: Boolean, modifier: Modifier, open: (Node, Offset) -> Unit,
+    selected: Boolean = false, longClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val app = model.app
     val owner = if (node.provider == app.profile.provider.id) app.session.accountId() else model.fusion.peer?.owner.orEmpty()
     val progress = remember(owner, node, model.fusion.recentVersion) {
-        if (node.video && owner.isNotBlank()) app.playbackHistory.read(owner, node) else null
+        if (!node.directory && node.video && owner.isNotBlank()) app.playbackHistory.read(owner, node) else null
     }
     val caption = when {
         progress?.completed == true -> "已看完"
@@ -181,29 +201,35 @@ private fun RecentFile(model: CloudModel, node: Node, grid: Boolean, modifier: M
     val (icon, tint, background) = CloudColors.fileBadge(node)
     val provider = CloudProvider.from(node.provider)
     val host = LocalView.current
-    CloudCard(modifier.clip(CloudShape.lg).launchFromCenter { origin ->
+    CloudCard(modifier.clip(CloudShape.lg).launchFromCenter(longClick) { origin ->
         val location = IntArray(2)
         host.getLocationOnScreen(location)
         model.fusion.mediaOrigin = TransformOrigin((origin.x - location[0]) / host.width.coerceAtLeast(1),
             (origin.y - location[1]) / host.height.coerceAtLeast(1))
         open(node, origin)
-    }) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md, vertical = if (grid) CloudSpacing.lg else CloudSpacing.insetSmall),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-            if (!grid) CloudIconBadge(icon, tint, background)
-            Column(Modifier.weight(1f), horizontalAlignment = if (grid) Alignment.CenterHorizontally else Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(if (grid) CloudSpacing.sm else CloudSpacing.xs)) {
-                if (grid) CloudIconBadge(icon, tint, background)
-                Text(node.name, maxLines = if (grid) 2 else 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = if (grid) TextAlign.Center else TextAlign.Start, style = MaterialTheme.typography.titleSmall)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
-                    ProviderBadge(provider)
-                    Text(caption, style = MaterialTheme.typography.bodySmall, color = if (progress == null) CloudMuted else CloudBlue,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }, selected = selected) {
+        FileFrame(Modifier.fillMaxWidth(), progress) {
+            Row(Modifier.fillMaxWidth().padding(start = CloudSpacing.md, end = if (trailing == null) CloudSpacing.md else CloudSpacing.sm)
+                .padding(vertical = if (grid) CloudSpacing.lg else CloudSpacing.md),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+                if (!grid) CloudIconBadge(icon, tint, background)
+                Column(Modifier.weight(1f), horizontalAlignment = if (grid) Alignment.CenterHorizontally else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(if (grid) CloudSpacing.sm else CloudSpacing.xs)) {
+                    if (grid) CloudIconBadge(icon, tint, background)
+                    Text(node.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = if (grid) TextAlign.Center else TextAlign.Start, style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact)) {
+                        ProviderBadge(provider)
+                        Text(caption, style = MaterialTheme.typography.bodySmall, color = if (progress == null) CloudMuted else CloudBlue,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                if (progress != null) SmoothProgress(progress.watchedFraction)
+                trailing?.invoke()
+                if (selected && !grid) CloudIcon("select", CloudBlue, CloudSpacing.icon, true)
             }
-            if (!grid) CloudIcon("chevron", CloudColors.tertiary, CloudSpacing.smallIcon)
+            if (selected && grid) Box(Modifier.align(Alignment.TopEnd).padding(CloudSpacing.sm)) {
+                CloudIcon("select", CloudBlue, CloudSpacing.icon, true)
+            }
         }
     }
 }
@@ -213,7 +239,7 @@ private fun Capacity(provider: CloudProvider, account: Account?, connected: Bool
     val color = if (provider == CloudProvider.BAIDU) CloudColors.baidu else CloudColors.pan115
     val tint = if (provider == CloudProvider.BAIDU) CloudColors.baiduContainer else CloudColors.pan115Container
     val compact = LocalDensity.current.fontScale > 1.15f
-    CloudCard(modifier.clip(CloudShape.lg).launchFromCenter(click)) {
+    CloudCard(modifier.clip(CloudShape.lg).launchFromCenter(open = click)) {
         Column(Modifier.padding(if (compact) CloudSpacing.md else CloudSpacing.lg), verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                 ProviderIcon(provider, CloudSpacing.xl, null)

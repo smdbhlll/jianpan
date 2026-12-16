@@ -32,10 +32,13 @@ internal fun OpenShareDialog(
     initial: String,
     autoRead: Boolean,
     close: () -> Unit,
+    route: (ShareLink) -> Unit,
     official: (String, String) -> Unit,
 ) {
-    val parsed = remember(initial) { runCatching { ShareLink.parse(initial) }.getOrNull() }
+    fun parse(input: String) = if (input.isBlank()) null else runCatching { ShareLink.parse(input) }.getOrNull()
+    val parsed = remember(initial) { parse(initial) }
     var value by rememberSaveable(initial) { mutableStateOf(parsed?.url ?: initial) }
+    val detected = remember(value) { parse(value) }
     var pwd by rememberSaveable(initial) { mutableStateOf(parsed?.password.orEmpty()) }
     var reading by rememberSaveable { mutableStateOf(autoRead) }
     var failure by rememberSaveable { mutableStateOf("") }
@@ -55,23 +58,24 @@ internal fun OpenShareDialog(
     CloudDialog(
         sheet = true,
         onDismissRequest = close,
-        title = { Text(if (model.is115) "打开 115 分享" else "打开百度网盘分享") },
+        title = { Text(when (detected?.provider) {
+            CloudProvider.CLOUD115 -> "打开 115 分享"
+            CloudProvider.BAIDU -> "打开百度网盘分享"
+            null -> "打开分享"
+        }) },
         text = {
             Column(
-                Modifier.cloudLoadingEdge(reading).verticalScroll(rememberScrollState()),
+                Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 CloudTextField(
                     value = value,
                     enabled = !reading,
                     onValueChange = { input ->
-                        val pasted = runCatching { ShareLink.parse(input) }.getOrNull()
-                        if (
-                            pasted != null &&
-                                (pasted.password.isNotEmpty() ||
-                                    pasted.url != runCatching { ShareLink.parse(value).url }.getOrNull())
-                        )
-                            pwd = pasted.password
+                        val pasted = parse(input)
+                        if (pasted?.url != detected?.url || pasted?.password != detected?.password)
+                            pwd = pasted?.password.orEmpty()
+                        failure = ""
                         value = input
                     },
                     label = { Text("分享链接") },
@@ -81,13 +85,15 @@ internal fun OpenShareDialog(
                 CloudTextField(
                     value = pwd,
                     enabled = !reading,
-                    onValueChange = { pwd = it.trim().take(4) },
+                    onValueChange = { pwd = it.trim().take(4); failure = "" },
                     label = { Text("提取码（可留空）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
                     if (reading) "正在读取分享文件，不会自动保存…"
+                    else if (detected == null) "粘贴百度网盘或 115 网盘的分享内容，自动识别网盘和提取码。"
+                    else if (detected.provider != model.app.profile.provider) "打开时将切换至${detected.provider.label}，暂停当前传输，不会自动保存。"
                     else "先查看分享，再勾选需要保存的项目。需要验证时可打开官方页面。",
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
@@ -105,7 +111,7 @@ internal fun OpenShareDialog(
                             modifier = Modifier.padding(CloudSpacing.insetSmall),
                         )
                     }
-                TextButton(onClick = { official(value, pwd) }, enabled = value.isNotBlank()) {
+                TextButton(onClick = { official(value, pwd) }, enabled = detected != null && !reading) {
                     Text("官方页面")
                 }
             }
@@ -115,7 +121,10 @@ internal fun OpenShareDialog(
                 enabled = value.isNotBlank() && !reading,
                 onClick = {
                     failure = ""
-                    reading = true
+                    if (detected != null && (detected.provider != model.app.profile.provider || !model.hasSession)) {
+                        close()
+                        route(detected.copy(password = pwd.ifBlank { detected.password }))
+                    } else reading = true
                 },
             ) {
                 Text("打开并读取")
@@ -217,7 +226,7 @@ internal fun ShareBrowserDialog(model: CloudModel, official: () -> Unit) {
         },
         text = {
             Column(
-                Modifier.cloudLoadingEdge(model.busy).verticalScroll(rememberScrollState()),
+                Modifier.loadingPulse(model.busy).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
             ) {
                 Text(

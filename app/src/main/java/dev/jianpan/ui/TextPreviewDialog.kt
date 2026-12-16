@@ -18,7 +18,7 @@ import dev.jianpan.CloudCard
 import dev.jianpan.CloudColors
 import dev.jianpan.CloudMuted
 import dev.jianpan.CloudSpacing
-import dev.jianpan.cloudLoadingEdge
+import dev.jianpan.loadingPulse
 import dev.jianpan.core.*
 import kotlinx.coroutines.CancellationException
 
@@ -58,7 +58,7 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     if (document != null)
@@ -70,7 +70,7 @@ fun TextPreviewDialog(model: CloudModel, node: Node, close: () -> Unit) {
                             Text("复制全文")
                         }
                 }
-                Spacer(Modifier.fillMaxWidth().height(CloudSpacing.xs).cloudLoadingEdge(loading))
+                Spacer(Modifier.fillMaxWidth().height(CloudSpacing.xs).loadingPulse(loading))
                 Text(
                     "${bytes(node.size)} · ${document?.encoding ?: "文本预览"}",
                     Modifier.padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),

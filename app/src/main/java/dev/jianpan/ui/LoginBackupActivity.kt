@@ -265,7 +265,7 @@ class LoginBackupActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     Box(
-                        Modifier.fillMaxSize().padding(padding).cloudLoadingEdge(model.busy),
+                        Modifier.fillMaxSize().padding(padding).loadingPulse(model.busy),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Column(

@@ -37,6 +37,7 @@ internal const val FILES = 0
 internal const val TRANSFER = 1
 internal const val SETTINGS = 2
 internal const val RESOURCES = 3
+internal const val FAVORITES = 5
 private data class Destination(val page: Int, val label: String, val icon: String)
 private val sections = listOf(Destination(HOME, "首页", "home"), Destination(FILES, "文件", "folder"),
     Destination(TRANSFER, "传输", "transfer"), Destination(SETTINGS, "设置", "settings"))
@@ -145,7 +146,7 @@ internal fun CloudShell(model: CloudModel, snackbar: SnackbarHostState, manageme
     val selecting = model.selected.isNotEmpty()
     val reduce = LocalReduceMotion.current
     val reveal = model.pageOrigin.takeUnless { reduce }
-    val primary = !management && !model.searching && page != RESOURCES
+    val primary = !management && !model.searching && page != RESOURCES && page != FAVORITES
     val displacement = with(LocalDensity.current) { if (reduce) 0 else CloudSpacing.sm.roundToPx() }
     BoxWithConstraints(Modifier.fillMaxSize().background(CloudBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val wide = maxWidth >= CloudSpacing.wide

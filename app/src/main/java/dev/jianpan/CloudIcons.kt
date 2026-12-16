@@ -40,6 +40,7 @@ fun CloudIcon(
         "visible" -> R.drawable.sym_visibility
         "hidden" -> R.drawable.sym_visibility_off
         "link" -> R.drawable.sym_link
+        "star" -> if (filled) R.drawable.sym_star_fill else R.drawable.sym_star
         "newfolder" -> R.drawable.sym_create_new_folder
         "offline" -> R.drawable.sym_cloud_download
         "resume" -> R.drawable.sym_history

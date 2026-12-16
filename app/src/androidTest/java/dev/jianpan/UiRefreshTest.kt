@@ -166,6 +166,7 @@ class UiRefreshTest {
             )
             shot("files-light")
             text("工作资料").longClick()
+            text("多选").click()
             text("已选 1 项")
             assertFalse(device.hasObject(By.text("首页")))
             assertNotNull(device.findObject(By.desc("已选文件删除")))
@@ -211,6 +212,7 @@ class UiRefreshTest {
             val originalBounds = text("工作资料").visibleBounds
             val titleBounds = text("我的网盘").visibleBounds
             text("工作资料").longClick()
+            text("多选").click()
             val countBounds = text("已选 1 项").visibleBounds
             assertTrue(countBounds.top < titleBounds.bottom)
             assertEquals(originalBounds, text("工作资料").visibleBounds)
@@ -236,6 +238,7 @@ class UiRefreshTest {
             text("筛选文件类型").click()
             text("其他").click()
             text("项目笔记.pdf").longClick()
+            text("多选").click()
             text("全选").click()
             assertSelection(setOf("/6"))
             text("反选").click()

@@ -42,6 +42,23 @@ internal fun IconAction(icon: String, label: String, click: () -> Unit) {
 }
 
 @Composable
+internal fun FavoriteButton(model: CloudModel, node: Node, favorite: Boolean) {
+    val label = if (favorite) "取消收藏" else "收藏"
+    IconButton({ model.fusion.toggleFavorite(node) }, Modifier.size(CloudSpacing.handle).semantics { contentDescription = "$label ${node.name}" }) {
+        CloudIcon("star", if (favorite) CloudColors.warning else CloudMuted, CloudSpacing.icon, favorite)
+    }
+}
+
+@Composable
+internal fun FileFrame(modifier: Modifier, progress: PlaybackProgress?, content: @Composable BoxScope.() -> Unit) {
+    Box(modifier) {
+        content()
+        if (progress != null) SmoothProgress(progress.watchedFraction,
+            Modifier.align(Alignment.BottomCenter).semantics { contentDescription = "播放进度" })
+    }
+}
+
+@Composable
 internal fun Breadcrumb(path: String, display: String, navigate: (String) -> Unit) {
     val scroll = rememberScrollState()
     val parts = path.split('/').filter { it.isNotBlank() }
@@ -237,6 +254,8 @@ internal fun BrowserContent(model: CloudModel, search: Boolean, bind: (CloudProv
         ?: fusion.failure.takeIf { peerVisible }.orEmpty()
     val path = if (search) "search" else model.path
     val entries = model.sortedFiles(search)
+    val favorites = rememberFavorites(model)
+    val starred = remember(favorites) { favorites.mapTo(hashSetOf()) { it.savedKey } }
     val listState = model.listState(search)
     val frame = remember(path, entries, loading, listState) { DirectoryFrame(path, entries, loading, listState) }
     Box(Modifier.fillMaxSize().imePadding()) {
@@ -246,8 +265,8 @@ internal fun BrowserContent(model: CloudModel, search: Boolean, bind: (CloudProv
                 (slideOutHorizontally(Motion.standard(Motion.directory)) { -direction * distance } + fadeOut(Motion.standard(Motion.directory)))
         }, label = "directory") { current ->
             val files = current.files
-            Crossfade(current.loading && files.isEmpty(), animationSpec = Motion.standard(Motion.reveal), label = "skeleton") { skeleton ->
-                if (skeleton) Box(Modifier.padding(top = inset + CloudSpacing.sm)) { FileSkeleton() }
+            Crossfade(current.loading && files.isEmpty(), animationSpec = Motion.standard(Motion.reveal), label = "loading") { waiting ->
+                if (waiting) Box(Modifier.padding(top = inset, bottom = LocalClearance.current)) { PageLoading() }
                 else if (files.isEmpty()) Box(Modifier.fillMaxSize().padding(top = inset, bottom = LocalClearance.current)
                     .verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                     when {
@@ -264,13 +283,13 @@ internal fun BrowserContent(model: CloudModel, search: Boolean, bind: (CloudProv
                             LazyVerticalGrid(columns, Modifier.fillMaxSize(), contentPadding = padding,
                                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md), verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
                                 items(files, key = { it.identity }, contentType = { "cover" }) { node ->
-                                    FileItem(model, node, true, false, false, open, action)
+                                    FileItem(model, node, true, false, false, node.savedKey in starred, open, action)
                                 }
                                 item(key = "footer", contentType = "footer", span = { GridItemSpan(maxLineSpan) }) { PageFooter(current.loading, failure.isNotEmpty(), model::refresh) }
                             }
                         } else LazyColumn(Modifier.fillMaxSize(), state = current.list, contentPadding = padding) {
                             itemsIndexed(files, key = { _, node -> node.identity }, contentType = { _, node -> if (node.directory) "folder" else "file" }) { index, node ->
-                                FileItem(model, node, false, index == 0, index == files.lastIndex, open, action)
+                                FileItem(model, node, false, index == 0, index == files.lastIndex, node.savedKey in starred, open, action)
                             }
                             item(key = "footer", contentType = "footer") { PageFooter(current.loading, failure.isNotEmpty(), model::refresh) }
                         }
@@ -278,12 +297,12 @@ internal fun BrowserContent(model: CloudModel, search: Boolean, bind: (CloudProv
                 }
             }
         }
-        model.fileOperationLabel?.let { CloudFileLoadingStatus(it, Modifier.align(Alignment.TopCenter).padding(top = inset)) }
+        model.fileOperationLabel?.let { CloudFileLoadingStatus(it, Modifier.align(Alignment.TopCenter).padding(top = inset)) { PulseDots() } }
     }
 }
 
 @Composable
-private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolean, last: Boolean,
+private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolean, last: Boolean, favorite: Boolean,
     open: (Node) -> Unit, action: (String, List<Node>) -> Unit) {
     val selected = model.selectionKey(node) in model.selected
     val selecting = model.selected.isNotEmpty()
@@ -308,27 +327,18 @@ private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolea
             }
         }
     }
-    val operation: @Composable () -> Unit = {
-        Box(Modifier.size(CloudSpacing.touch), contentAlignment = Alignment.Center) {
-            AnimatedContent(selecting, transitionSpec = {
-                (scaleIn(Motion.snappy()) + fadeIn(Motion.standard(Motion.fast))) togetherWith fadeOut(Motion.standard(Motion.fast))
-            }, label = "select") { check ->
-                if (check) CloudIcon(if (selected) "select" else "selectoff", if (selected) CloudBlue else CloudColors.tertiary,
-                    CloudSpacing.icon, selected)
-                else {
-                    val angle by animateFloatAsState(if (selecting) 90f else 0f, Motion.standard(Motion.fast), label = "more")
-                    IconButton({ menu = true }, Modifier.rotate(angle).semantics { contentDescription = "文件操作 ${node.name}" }) {
-                        CloudIcon("more", CloudMuted)
-                    }
-                }
-            }
+    val trailing: @Composable () -> Unit = {
+        if (!selecting) FavoriteButton(model, node, favorite)
+        else Box(Modifier.size(CloudSpacing.handle), contentAlignment = Alignment.Center) {
+            CloudIcon(if (selected) "select" else "selectoff", if (selected) CloudBlue else CloudColors.tertiary,
+                CloudSpacing.icon, selected)
         }
     }
     val provider = CloudProvider.from(node.provider)
     val foreign = provider != model.app.profile.provider
     val owner = if (foreign) model.fusion.peer?.owner.orEmpty() else model.app.session.accountId()
     val progress = remember(model.fusion.recentVersion, owner, node) {
-        if (node.video && owner.isNotBlank()) model.app.playbackHistory.read(owner, node) else null
+        if (!node.directory && node.video && owner.isNotBlank()) model.app.playbackHistory.read(owner, node) else null
     }
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         val (icon, tint, background) = palette.fileBadge(node)
@@ -343,7 +353,12 @@ private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolea
                 }
                 AsyncImage(request, null, loader, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-            if (grid) ProviderBadge(provider, Modifier.align(Alignment.TopEnd).padding(CloudSpacing.xs))
+            if (grid) {
+                ProviderBadge(provider, Modifier.align(Alignment.TopStart).padding(CloudSpacing.xs))
+                Box(Modifier.align(Alignment.TopEnd).padding(CloudSpacing.xs).background(palette.cardSurface.copy(.92f), CloudShape.pill)) {
+                    trailing()
+                }
+            }
             if (progress != null && progress.durationMs > 0) {
                 val seconds = progress.durationMs / 1000
                 CloudPillTag("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", FixedColor.white, FixedColor.black.copy(.66f),
@@ -358,29 +373,30 @@ private fun FileItem(model: CloudModel, node: Node, grid: Boolean, first: Boolea
         anchor[0] = TransformOrigin(center.x / view.width.coerceAtLeast(1), center.y / view.height.coerceAtLeast(1))
     }.fillMaxWidth().clip(shape).background(if (selected) palette.selectedSurface else palette.cardSurface)
         .semantics { if (selecting) { role = Role.Checkbox; this.selected = selected } }
-        .pressable(longClick = { model.toggle(node) }) { if (selecting) model.toggle(node) else { model.fusion.mediaOrigin = anchor[0]; open(node) } }
-    if (grid) Column(press) {
-        preview(Modifier.fillMaxWidth().aspectRatio(if (model.filter == 3) 1f else 1.6f))
-        Text(title, Modifier.padding(horizontal = CloudSpacing.sm).padding(top = CloudSpacing.sm), style = MaterialTheme.typography.titleSmall,
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.padding(start = CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (node.directory) "文件夹" else bytes(node.size), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall, color = CloudMuted)
-            operation()
-        }
-    } else Row(press.heightIn(min = CloudSpacing.row).padding(start = CloudSpacing.lg, end = CloudSpacing.xs, top = CloudSpacing.sm, bottom = CloudSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically) {
-        preview(Modifier.size(CloudSpacing.preview))
-        Column(Modifier.weight(1f).padding(start = CloudSpacing.md), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                ProviderBadge(provider)
-                val meta = remember(node) { listOfNotNull(date(node.modified).ifBlank { null }, if (node.directory) null else bytes(node.size)).joinToString(" · ") }
-                Text(meta, color = CloudMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        .pressable(longClick = {
+            if (selecting) model.toggle(node) else { model.fusion.mediaOrigin = anchor[0]; menu = true }
+        }) { if (selecting) model.toggle(node) else { model.fusion.mediaOrigin = anchor[0]; open(node) } }
+    FileFrame(press, progress) {
+        if (grid) Column(Modifier.fillMaxWidth().padding(bottom = CloudSpacing.md)) {
+            preview(Modifier.fillMaxWidth().aspectRatio(if (model.filter == 3) 1f else 1.6f))
+            Text(title, Modifier.padding(horizontal = CloudSpacing.sm).padding(top = CloudSpacing.sm), style = MaterialTheme.typography.titleSmall,
+                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (node.directory) "文件夹" else bytes(node.size), Modifier.padding(horizontal = CloudSpacing.sm),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+        } else Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.row + CloudSpacing.sm)
+            .padding(start = CloudSpacing.lg, end = CloudSpacing.sm, top = CloudSpacing.md, bottom = CloudSpacing.md),
+            verticalAlignment = Alignment.CenterVertically) {
+            preview(Modifier.size(CloudSpacing.preview))
+            Column(Modifier.weight(1f).padding(start = CloudSpacing.md, end = CloudSpacing.xs), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                    ProviderBadge(provider)
+                    val meta = remember(node) { listOfNotNull(date(node.modified).ifBlank { null }, if (node.directory) null else bytes(node.size)).joinToString(" · ") }
+                    Text(meta, color = CloudMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
             }
-            if (progress != null) SmoothProgress(progress.watchedFraction, Modifier.semantics { contentDescription = "播放进度" })
+            trailing()
         }
-        operation()
     }
     if (menu) FileActionsMenu(listOf(node), true, { menu = false }, { name -> menu = false; action(name, listOf(node)) },
         select = { menu = false; model.toggle(node) })
