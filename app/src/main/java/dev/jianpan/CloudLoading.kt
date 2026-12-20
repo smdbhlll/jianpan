@@ -69,10 +69,22 @@ fun CloudAuroraTrack(modifier: Modifier, trackColor: Color) {
 }
 
 @Composable
-fun SmoothProgress(value: Float, modifier: Modifier = Modifier, color: Color = CloudBlue) {
+fun SmoothProgress(
+    value: Float,
+    modifier: Modifier = Modifier,
+    color: Color = CloudBlue,
+    height: Dp = CloudSpacing.track,
+    trackColor: Color = CloudColors.cardSurfaceMuted,
+) {
     val animated = animateFloatAsState(value.coerceIn(0f, 1f), Motion.standard(), label = "progress")
-    LinearProgressIndicator(progress = { animated.value }, modifier = modifier.fillMaxWidth().height(CloudSpacing.track).clip(CloudShape.xs),
-        color = color, trackColor = CloudColors.cardSurfaceMuted, gapSize = CloudSpacing.none, drawStopIndicator = {})
+    LinearProgressIndicator(
+        progress = { animated.value },
+        modifier = modifier.fillMaxWidth().height(height).clip(CloudShape.pill),
+        color = color,
+        trackColor = trackColor,
+        gapSize = CloudSpacing.none,
+        drawStopIndicator = {},
+    )
 }
 
 @Composable

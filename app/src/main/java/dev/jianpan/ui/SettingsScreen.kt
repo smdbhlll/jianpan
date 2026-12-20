@@ -38,6 +38,8 @@ internal fun SettingsScreen(
     val context = LocalContext.current
     val owner = model.app.session.accountId()
     var logout by remember { mutableStateOf(false) }
+    var confirmClearCache by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     var manageAccounts by rememberSaveable { mutableStateOf(false) }
     var cloudFolder by remember { mutableStateOf(false) }
     var submissionHistory by remember(owner) { mutableStateOf(false) }
@@ -60,17 +62,27 @@ internal fun SettingsScreen(
     ) {
         item(key = "account", contentType = "settings") { AccountCard(model, addAccount) }
         item(key = "appearance", contentType = "settings") {
-            SettingsCard("外观与交互") {
-                SettingChoice(
-                    "主题模式",
-                    "切换浅色、深色或跟随系统外观",
-                    model.app.themeMode.label,
-                    ThemeMode.entries,
-                    model.app.themeMode,
-                    { it.label },
+            SettingsCard("外观与交互", "appearance", CloudBlue, CloudColors.selectedSurface) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                 ) {
-                    model.app.setTheme(it)
+                    Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.tiny)) {
+                        Text(
+                            "主题模式",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text("切换浅色、深色或跟随系统外观", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                    }
+                    CloudSegmentedControl(
+                        options = ThemeMode.entries,
+                        selected = model.app.themeMode,
+                        label = { it.label },
+                        onSelect = { model.app.setTheme(it) },
+                    )
                 }
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingChoice(
                     "默认资源搜索",
                     "进入资源搜索页时默认打开的分类",
@@ -80,6 +92,7 @@ internal fun SettingsScreen(
                     { it.label },
                     choose = model::updateDefaultResourceTab,
                 )
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingAction(
                     "外部分享链接跳转",
                     "在系统「默认打开」中允许接管 115 与百度分享链接",
@@ -101,18 +114,20 @@ internal fun SettingsScreen(
         }
         item(key = "identity", contentType = "settings") {
             val accountCount = model.app.profiles.entries.size
-            SettingsCard("账号管理") {
+            SettingsCard("账号管理", "account", CloudColors.document, CloudColors.documentContainer) {
                 SettingAction(
                     "管理网盘账号",
                     "查看或移除本机保存的百度与 115 账号",
                     value = if (accountCount > 0) "${accountCount} 个" else "未添加",
                     onClick = { manageAccounts = true },
                 )
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingAction(
                     "登录信息备份",
                     "使用密码加密导入或导出本机账号会话",
                     onClick = { context.startActivity(Intent(context, LoginBackupActivity::class.java)) },
                 )
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 if (model.is115) {
                     SettingAction(
                         "CK 登录 / 更换账号",
@@ -125,6 +140,7 @@ internal fun SettingsScreen(
                         "通过百度官方页面完成密码与安全验证",
                         onClick = login,
                     )
+                    CloudInsetDivider(startIndent = CloudSpacing.lg)
                     SettingAction(
                         "CK / Cookie 登录",
                         "手动粘贴百度 Cookie 作为备用登录方式",
@@ -132,6 +148,7 @@ internal fun SettingsScreen(
                     )
                 }
                 if (model.hasSession) {
+                    CloudInsetDivider(startIndent = CloudSpacing.lg)
                     SettingAction(
                         "刷新账号信息",
                         "重新同步当前账号的会员状态与空间容量",
@@ -145,6 +162,9 @@ internal fun SettingsScreen(
                 val hasCloudDownload = model.is115 && owner.isNotBlank()
                 SettingsCard(
                     if (hasCloudDownload) "网盘与云下载" else "网盘管理",
+                    "offline",
+                    if (model.is115) CloudColors.pan115 else CloudColors.baidu,
+                    if (model.is115) CloudColors.pan115Container else CloudColors.baiduContainer,
                 ) {
                     SettingAction(
                         "回收站管理",
@@ -154,22 +174,26 @@ internal fun SettingsScreen(
                     if (hasCloudDownload) {
                         val default = model.app.cloudDownloadDefaults.get(owner)
                         val filter = model.app.cloudDownloadDefaults.filter(owner)
+                        CloudInsetDivider(startIndent = CloudSpacing.lg)
                         SettingAction(
                             "离线任务列表",
                             "查看 115 云端离线任务进度与状态",
                             onClick = { openManagement(ManagementPage.OFFLINE) },
                         )
+                        CloudInsetDivider(startIndent = CloudSpacing.lg)
                         SettingAction(
                             "默认云下载目录",
                             "新提交的 115 云下载默认保存到此目录",
                             value = default?.label ?: "根目录",
                             onClick = { cloudFolder = true },
                         )
+                        CloudInsetDivider(startIndent = CloudSpacing.lg)
                         SettingAction(
                             "提交记录",
                             "查看本机云下载提交结果并对失败项重试",
                             onClick = { submissionHistory = true },
                         )
+                        CloudInsetDivider(startIndent = CloudSpacing.lg)
                         SettingAction(
                             "磁力文件过滤",
                             if (filterExpanded) "点击收起过滤规则编辑器"
@@ -206,7 +230,7 @@ internal fun SettingsScreen(
                 }
             }
         item(key = "playback", contentType = "settings") {
-            SettingsCard("播放与高级设置") {
+            SettingsCard("播放与高级设置", "video", CloudColors.video, CloudColors.videoContainer) {
                 SettingToggle(
                     title = "默认后台播放",
                     subtitle = "视频切到后台时继续播放；音乐和仅音频模式自动开启",
@@ -214,6 +238,7 @@ internal fun SettingsScreen(
                     onCheckedChange = model::updateAutoBackground,
                 )
                 if (model.is115) {
+                    CloudInsetDivider(startIndent = CloudSpacing.lg)
                     SettingToggle(
                         title = "与 115 同步播放进度",
                         subtitle = "同一账号多端续播；同步失败时保留本机记录",
@@ -222,6 +247,7 @@ internal fun SettingsScreen(
                     )
                 }
                 if (model.is115) {
+                    CloudInsetDivider(startIndent = CloudSpacing.lg)
                     SettingChoice(
                         "HDR / 杜比视界",
                         "选择原片 HDR 输出或系统 SDR 色彩映射策略",
@@ -237,13 +263,14 @@ internal fun SettingsScreen(
             }
         }
         item(key = "storage", contentType = "settings") {
-            SettingsCard("传输与存储") {
+            SettingsCard("传输与存储", "download", CloudColors.image, CloudColors.imageContainer) {
                 SettingAction(
                     "下载位置",
                     "文件下载到本地设备的保存目录",
                     value = model.downloadFolderName,
                     onClick = chooseDownloadFolder,
                 )
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingChoice(
                     "缓存大小上限",
                     "超出上限后自动清理较早的缩略图与目录缓存",
@@ -254,17 +281,25 @@ internal fun SettingsScreen(
                 ) {
                     model.changeCacheLimit(it)
                 }
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingAction(
                     "清理缓存",
                     "清除头像、缩略图、目录列表与文本预览缓存",
                     value = bytes(model.cacheBytes),
-                    onClick = { model.clearCache() },
+                    onClick = {
+                        if (model.cacheBytes > 0) confirmClearCache = true
+                        else model.showMessage("当前没有可清理的缓存")
+                    },
                 )
+                CloudInsetDivider(startIndent = CloudSpacing.lg)
                 SettingAction(
                     "搜索历史",
                     "清空当前账号的全部盘内搜索记录",
                     value = "${model.history.size} 条",
-                    onClick = { model.removeHistory(model.history.toSet()) },
+                    onClick = {
+                        if (model.history.isNotEmpty()) confirmClearHistory = true
+                        else model.showMessage("当前没有搜索历史")
+                    },
                 )
             }
         }
@@ -312,6 +347,32 @@ internal fun SettingsScreen(
             cloudFolder = false
         }
     }
+    if (confirmClearCache)
+        CloudDialog(
+            onDismissRequest = { confirmClearCache = false },
+            title = { Text("清理本地缓存？") },
+            text = { Text("将清除约 ${bytes(model.cacheBytes)} 的头像、缩略图、目录与文本预览缓存，不影响网盘文件与已下载内容。") },
+            confirmButton = {
+                ActionButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    confirmClearCache = false
+                    model.clearCache()
+                }) { Text("清理") }
+            },
+            dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { confirmClearCache = false }) { Text("取消") } },
+        )
+    if (confirmClearHistory)
+        CloudDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("清空搜索历史？") },
+            text = { Text("将清除当前账号保存的 ${model.history.size} 条盘内搜索记录。") },
+            confirmButton = {
+                ActionButton(modifier = Modifier.fillMaxWidth(), danger = true, onClick = {
+                    confirmClearHistory = false
+                    model.removeHistory(model.history.toSet())
+                }) { Text("清空", color = CloudRed) }
+            },
+            dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { confirmClearHistory = false }) { Text("取消") } },
+        )
     if (logout)
         CloudDialog(
             onDismissRequest = { logout = false },
@@ -335,9 +396,16 @@ internal fun SettingsScreen(
 private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) {
     val account = model.account
     val palette = CloudColors
+    val active = model.app.profile
+    val start = if (model.is115) palette.hero115Start else palette.heroBaiduStart
     var adding by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     CloudCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(CloudSpacing.lg)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.linearGradient(listOf(start, palette.cardSurface)))
+                .padding(CloudSpacing.lg),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
@@ -362,24 +430,69 @@ private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) 
                         color = CloudMuted,
                     )
                 }
+            }
+            Spacer(Modifier.height(CloudSpacing.md))
+            Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                if (model.app.profiles.entries.size > 1) {
+                    Box {
+                        Surface(
+                            onClick = { switching = true },
+                            shape = CircleShape,
+                            color = palette.cardSurfaceMuted,
+                            border = BorderStroke(CloudSpacing.hairline, palette.cardBorder),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                            ) {
+                                Text(
+                                    "切换账号",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.primary,
+                                )
+                                CloudIcon("down", CloudMuted, CloudSpacing.lg)
+                            }
+                        }
+                        CloudDropdownMenu(switching, { switching = false }) {
+                            CloudMenuNote("切换当前账号")
+                            model.app.profiles.entries.forEach { profile ->
+                                val current = active.id == profile.id
+                                CloudMenuChoice(profile.name, current, profile.provider.label + if (current) " · 当前" else "") {
+                                    switching = false
+                                    if (!current) model.switchProfile(profile.id)
+                                    model.fusion.chooseSource(profile.provider)
+                                }
+                            }
+                        }
+                    }
+                }
                 Box {
                     Surface(
                         onClick = { adding = true },
                         shape = CircleShape,
                         color = palette.selectedSurface,
                     ) {
-                        Text(
-                            "添加网盘",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CloudBlue,
-                            modifier = Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
-                        )
+                        Row(
+                            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                        ) {
+                            CloudIcon("add", CloudBlue, CloudSpacing.lg)
+                            Text(
+                                "添加网盘",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CloudBlue,
+                            )
+                        }
                     }
                     CloudDropdownMenu(adding, { adding = false }) {
                         CloudProvider.entries.forEach { provider ->
                             DropdownMenuItem(
                                 text = { Text("添加${provider.label}账号") },
+                                leadingIcon = { ProviderIcon(provider, CloudSpacing.inset, null) },
                                 onClick = { adding = false; addAccount(provider) },
                             )
                         }
@@ -387,7 +500,7 @@ private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) 
                 }
             }
             if (account != null) {
-                Spacer(Modifier.height(CloudSpacing.lg))
+                Spacer(Modifier.height(CloudSpacing.md))
                 val ratio =
                     if (account.total > 0) (account.used.toFloat() / account.total).coerceIn(0f, 1f)
                     else null
@@ -406,23 +519,30 @@ private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) 
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
+                            val remainText = if (account.total > 0) {
+                                val remain = (account.total - account.used).coerceAtLeast(0L)
+                                "已用 ${bytes(account.used)} / ${bytes(account.total)} · 可用 ${bytes(remain)}"
+                            } else "已用 ${bytes(account.used)} · 总容量未知"
                             Text(
-                                if (account.total > 0) "已用 ${bytes(account.used)} / ${bytes(account.total)}"
-                                else "已用 ${bytes(account.used)} · 总容量未知",
+                                remainText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             if (ratio != null) {
                                 Text(
                                     "${(ratio * 100).toInt()}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = CloudBlue,
+                                    color = if (model.is115) palette.pan115 else palette.baidu,
+                                    modifier = Modifier.padding(start = CloudSpacing.sm),
                                 )
                             }
                         }
                         if (ratio != null) {
-                            SmoothProgress(ratio, color = if (model.is115) palette.pan115 else palette.baidu)
+                            SmoothProgress(ratio, color = if (ratio >= .9f) palette.warning else if (model.is115) palette.pan115 else palette.baidu)
                         }
                     }
                 }
@@ -434,10 +554,27 @@ private fun AccountCard(model: CloudModel, addAccount: (CloudProvider) -> Unit) 
 @Composable
 private fun SettingsCard(
     title: String,
+    icon: String,
+    iconTint: Color,
+    iconBg: Color,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-        Text(title, Modifier.padding(start = CloudSpacing.xs), style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.padding(start = CloudSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+        ) {
+            CloudIconBadge(
+                icon = icon,
+                tint = iconTint,
+                containerColor = iconBg,
+                boxSize = CloudSpacing.emphasis,
+                iconSize = CloudSpacing.lg,
+                shape = CloudShape.xs,
+            )
+            Text(title, style = MaterialTheme.typography.titleMedium)
+        }
         CloudCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(vertical = CloudSpacing.xs), content = content)
         }

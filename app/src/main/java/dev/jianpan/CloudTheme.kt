@@ -132,17 +132,17 @@ private fun reducedMotion(): Boolean {
 @Immutable
 class CloudPalette(val isDark: Boolean) {
     private fun tone(light: Long, dark: Long) = Color(if (isDark) dark else light)
-    val canvas = tone(0xFFF5F6F8, 0xFF000000)
-    val cardSurface = tone(0xFFFFFFFF, 0xFF1A1B1E)
-    val cardSurfaceMuted = tone(0xFFF0F2F5, 0xFF24262B)
-    val cardBorder = tone(0x0A000000, 0x12FFFFFF)
+    val canvas = tone(0xFFF4F6FA, 0xFF000000)
+    val cardSurface = tone(0xFFFFFFFF, 0xFF17181C)
+    val cardSurfaceMuted = tone(0xFFEEF1F6, 0xFF22242A)
+    val cardBorder = tone(0x14000000, 0x18FFFFFF)
     val selectedSurface = tone(0xFFEBF2FF, 0xFF1B2B4B)
     val selectedBorder = tone(0xFF2563EB, 0xFF4B83FF)
-    val navSurface = tone(0xEBFFFFFF, 0xE616171A)
+    val navSurface = tone(0xECFFFFFF, 0xE614161A)
     val navIndicator = tone(0xFFE1EBFF, 0xFF1E345A)
-    val sheet = tone(0xFFFFFFFF, 0xFF1E2024)
+    val sheet = tone(0xFFFFFFFF, 0xFF1B1D22)
     val scrim = tone(0x52000000, 0x73000000)
-    val divider = tone(0xFFEBEFF5, 0xFF26282E)
+    val divider = tone(0xFFE7ECF3, 0xFF272A32)
     val primary = tone(0xFF111827, 0xFFF3F4F6)
     val secondary = tone(0xFF6B7280, 0xFF9CA3AF)
     val tertiary = tone(0xFF9CA3AF, 0xFF6B7280)
@@ -152,6 +152,10 @@ class CloudPalette(val isDark: Boolean) {
     val pan115Container = tone(0xFFFFF3EB, 0xFF3A2012)
     val heroStart = baiduContainer
     val heroEnd = cardSurface
+    val heroBaiduStart = tone(0xFFF2F7FF, 0xFF162033)
+    val hero115Start = tone(0xFFFFF6F0, 0xFF2B1C13)
+    val musicGlowStart = tone(0xFFFCE7F3, 0xFF2A1424)
+    val musicGlowEnd = tone(0xFFEEF2FF, 0xFF111629)
     val folder = tone(0xFFF59E0B, 0xFFFBBF24)
     val folderContainer = tone(0xFFFFF7E6, 0xFF332611)
     val video = tone(0xFF6366F1, 0xFF818CF8)
@@ -205,17 +209,23 @@ private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
 
 val CloudBadgeStyle = type(10, 14, FontWeight.Medium)
 private val CloudTypography = Typography(
-    headlineLarge = type(24, 32, FontWeight.Bold), headlineMedium = type(24, 32, FontWeight.Bold),
-    headlineSmall = type(18, 24, FontWeight.SemiBold), titleLarge = type(18, 24, FontWeight.SemiBold),
-    titleMedium = type(16, 22, FontWeight.SemiBold), titleSmall = type(15, 20, FontWeight.Medium),
-    bodyLarge = type(15, 20, FontWeight.Medium), bodyMedium = type(14, 20), bodySmall = type(12, 16),
-    labelLarge = type(15, 20, FontWeight.Medium), labelMedium = type(12, 16, FontWeight.Medium),
+    headlineLarge = type(26, 34, FontWeight.Bold),
+    headlineMedium = type(22, 30, FontWeight.Bold),
+    headlineSmall = type(19, 26, FontWeight.SemiBold),
+    titleLarge = type(17, 24, FontWeight.SemiBold),
+    titleMedium = type(16, 22, FontWeight.SemiBold),
+    titleSmall = type(15, 20, FontWeight.Medium),
+    bodyLarge = type(15, 22, FontWeight.Normal),
+    bodyMedium = type(14, 20, FontWeight.Normal),
+    bodySmall = type(12, 17, FontWeight.Normal),
+    labelLarge = type(14, 20, FontWeight.SemiBold),
+    labelMedium = type(12, 16, FontWeight.Medium),
     labelSmall = type(11, 14, FontWeight.Medium),
 )
 
 enum class ThemeMode(val label: String) {
-    LIGHT("白"),
-    DARK("暗"),
+    LIGHT("浅色"),
+    DARK("深色"),
     SYSTEM("跟随系统");
 
     fun dark(systemDark: Boolean) = this == DARK || this == SYSTEM && systemDark

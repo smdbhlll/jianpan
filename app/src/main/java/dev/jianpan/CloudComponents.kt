@@ -73,7 +73,7 @@ fun CloudCard(
         modifier = modifier,
         shape = shape,
         color = bg,
-        border = if (selected || CloudColors.isDark) BorderStroke(if (selected) CloudSpacing.outline else CloudSpacing.hairline, border) else null,
+        border = BorderStroke(if (selected) CloudSpacing.outline else CloudSpacing.hairline, border),
         content = content,
     )
 }
@@ -119,9 +119,9 @@ fun CloudPillTag(
 
 /** Hairline section divider for stacked rows inside cards. */
 @Composable
-fun CloudInsetDivider(modifier: Modifier = Modifier) {
+fun CloudInsetDivider(modifier: Modifier = Modifier, startIndent: Dp = CloudSpacing.row) {
     HorizontalDivider(
-        modifier = modifier.padding(start = CloudSpacing.row, end = CloudSpacing.lg),
+        modifier = modifier.padding(start = startIndent, end = CloudSpacing.lg),
         thickness = CloudSpacing.hairline,
         color = CloudColors.divider,
     )
@@ -204,15 +204,18 @@ fun ActionButton(
     busy: Boolean = false,
     danger: Boolean = false,
     secondary: Boolean = false,
+    compact: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val background = if (danger) CloudColors.dangerContainer else if (secondary) CloudColors.cardSurfaceMuted else CloudBlue
     val foreground = if (danger) CloudRed else if (secondary) CloudColors.primary else FixedColor.white
     val opacity by animateFloatAsState(if (busy) 0f else 1f, Motion.standard(Motion.instant), label = "button")
-    Button(onClick, modifier.heightIn(min = CloudSpacing.touch).alpha(if (enabled || busy) 1f else .38f),
-        enabled = enabled && !busy, shape = CloudShape.md,
+    Button(onClick, modifier.heightIn(min = if (compact) CloudSpacing.handle else CloudSpacing.touch)
+        .alpha(if (enabled || busy) 1f else .38f),
+        enabled = enabled && !busy, shape = if (compact) CloudShape.pill else CloudShape.md,
         colors = ButtonDefaults.buttonColors(background, foreground, background, foreground),
-        contentPadding = PaddingValues(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)) {
+        contentPadding = if (compact) PaddingValues(horizontal = CloudSpacing.md, vertical = CloudSpacing.compact)
+            else PaddingValues(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm)) {
         Box(contentAlignment = Alignment.Center) {
             Row(Modifier.alpha(opacity), verticalAlignment = Alignment.CenterVertically, content = content)
             if (busy) PulseDots(color = foreground)
@@ -286,15 +289,99 @@ fun Modifier.pressable(enabled: Boolean = true, longClick: (() -> Unit)? = null,
 }
 
 @Composable
-fun CloudChip(label: String, selected: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
-    val background by animateColorAsState(if (selected) CloudColors.selectedSurface else CloudColors.cardSurface,
-        Motion.standard(Motion.fast), label = "chip")
+fun CloudChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    leadingIcon: String? = null,
+    trailingIcon: String? = null,
+    count: Int? = null,
+    click: () -> Unit,
+) {
+    val background by animateColorAsState(
+        if (selected) CloudColors.selectedSurface else CloudColors.cardSurface,
+        Motion.standard(Motion.fast), label = "chip",
+    )
+    val border by animateColorAsState(
+        if (selected) CloudBlue.copy(alpha = 0.28f) else CloudColors.cardBorder,
+        Motion.standard(Motion.fast), label = "chipBorder",
+    )
     val color by animateColorAsState(if (selected) CloudBlue else CloudMuted, Motion.standard(Motion.fast), label = "label")
     Box(modifier.sizeIn(minWidth = CloudSpacing.touch, minHeight = CloudSpacing.touch).semantics { this.selected = selected }
         .clip(CloudShape.pill).pressable(click = click), contentAlignment = Alignment.Center) {
-        Box(Modifier.heightIn(min = CloudSpacing.xxl).background(background, CloudShape.pill)
-            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.heightIn(min = CloudSpacing.xxl)
+                .background(background, CloudShape.pill)
+                .border(if (selected) CloudSpacing.thin else CloudSpacing.hairline, border, CloudShape.pill)
+                .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+        ) {
+            if (leadingIcon != null) CloudIcon(leadingIcon, color, CloudSpacing.lg)
+            Text(label, style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (count != null && count > 0) {
+                Text(
+                    count.toString(),
+                    style = CloudBadgeStyle,
+                    color = if (selected) CloudBlue else CloudMuted,
+                    modifier = Modifier.background(
+                        if (selected) CloudBlue.copy(alpha = 0.14f) else CloudColors.cardSurfaceMuted,
+                        CircleShape,
+                    ).padding(horizontal = CloudSpacing.compact, vertical = CloudSpacing.thin),
+                )
+            }
+            if (trailingIcon != null) CloudIcon(trailingIcon, color, CloudSpacing.lg)
+        }
+    }
+}
+
+@Composable
+fun <T> CloudSegmentedControl(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+    onSelect: (T) -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth()
+            .background(CloudColors.cardSurfaceMuted, CloudShape.md)
+            .border(CloudSpacing.hairline, CloudColors.cardBorder, CloudShape.md)
+            .padding(CloudSpacing.tiny),
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.tiny),
+    ) {
+        options.forEach { option ->
+            val active = option == selected
+            val bg by animateColorAsState(
+                if (active) CloudColors.cardSurface else Color.Transparent,
+                Motion.standard(Motion.fast), label = "segBg",
+            )
+            val fg by animateColorAsState(
+                if (active) CloudColors.primary else CloudMuted,
+                Motion.standard(Motion.fast), label = "segFg",
+            )
+            Box(
+                Modifier.weight(1f)
+                    .heightIn(min = CloudSpacing.handle)
+                    .clip(CloudShape.sm)
+                    .background(bg, CloudShape.sm)
+                    .then(if (active) Modifier.border(CloudSpacing.hairline, CloudColors.cardBorder, CloudShape.sm) else Modifier)
+                    .clickable { onSelect(option) }
+                    .semantics { this.selected = active }
+                    .padding(horizontal = CloudSpacing.sm, vertical = CloudSpacing.xs),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label(option),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

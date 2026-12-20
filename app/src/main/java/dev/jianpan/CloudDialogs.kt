@@ -1,6 +1,7 @@
 package dev.jianpan
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -156,6 +157,7 @@ fun DestinationDialog(
     var handledRetry by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf(false) }
     var writing by remember { mutableStateOf(false) }
+    var manualPath by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (creating) InputDialog("新建文件夹", "名称", "", { if (!writing) creating = false }, busy = writing) { name ->
         val parent = path
@@ -216,10 +218,11 @@ fun DestinationDialog(
         sheet = true, sheetHeight = .75f,
         onDismissRequest = close,
         title = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                     ProviderBadge(model.app.profile.provider)
                     Text(title, Modifier.weight(1f))
+                    IconAction("rename", if (manualPath) "收起路径输入" else "手动输入路径") { manualPath = !manualPath }
                     IconAction("newfolder", "新建文件夹") { creating = true }
                 }
                 Breadcrumb(path, model.api.displayPath(path)) { path = it; input = it }
@@ -227,51 +230,49 @@ fun DestinationDialog(
         },
         text = {
             Column(
-                Modifier.loadingPulse(loading).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
+                Modifier.fillMaxSize().loadingPulse(loading),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                CloudTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    label = { Text(if (model.is115) "115 目录 ID 路径" else "网盘目录") },
-                    supportingText =
-                        if (input.trim() != path) ({ Text("点击“前往”加载输入的目录") }) else null,
-                    modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = {
-                        TextButton(
-                            onClick = {
-                                runCatching { cloudPath(input) }
-                                    .onSuccess {
-                                        input = it
-                                        if (path == it) retry++ else path = it
-                                    }
-                                    .onFailure { error = it.message.orEmpty() }
+                if (manualPath) {
+                    CloudTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        label = { Text(if (model.is115) "115 目录 ID 路径" else "网盘目录") },
+                        supportingText =
+                            if (input.trim() != path) ({ Text("点击“前往”加载输入的目录") }) else null,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            TextButton(
+                                onClick = {
+                                    runCatching { cloudPath(input) }
+                                        .onSuccess {
+                                            input = it
+                                            if (path == it) retry++ else path = it
+                                        }
+                                        .onFailure { error = it.message.orEmpty() }
+                                }
+                            ) {
+                                Text("前往")
                             }
-                        ) {
-                            Text("前往")
-                        }
-                    },
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                    TextButton(
-                        onClick = {
-                            path = "/"
+                        },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                    CloudChip("根目录", path == "/") {
+                        path = "/"
+                        input = path
+                    }
+                    if (path != "/") {
+                        CloudChip("上级", false, leadingIcon = "back") {
+                            path = parentPath(path)
                             input = path
                         }
-                    ) {
-                        Text("根目录")
                     }
-                    if (path != "/")
-                        TextButton(
-                            onClick = {
-                                path = parentPath(path)
-                                input = path
-                            }
-                        ) {
-                            Text("上级目录")
-                        }
-                    TextButton(onClick = { retry++ }, enabled = !loading) { Text("刷新") }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { retry++ }, enabled = !loading, modifier = Modifier.semantics { contentDescription = "刷新目录" }) {
+                        CloudIcon("refresh", CloudMuted, CloudSpacing.inset)
+                    }
                 }
                 if (error.isNotBlank()) {
                     Surface(
@@ -279,23 +280,25 @@ fun DestinationDialog(
                         shape = CloudShape.sm,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(Modifier.padding(CloudSpacing.insetSmall)) {
-                            Text(error, color = CloudColors.danger, style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { retry++ }, enabled = !loading) {
-                                Text("重试加载目录")
-                            }
+                        Row(
+                            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(error, color = CloudColors.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { retry++ }, enabled = !loading) { Text("重试") }
                         }
                     }
                 }
                 if (!loading && error.isBlank() && folders.isEmpty())
-                    Text(
-                        "此目录没有子文件夹，可直接选择。",
-                        color = CloudMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = CloudSpacing.insetSmall),
-                    )
-                LazyColumn(
-                    Modifier.heightIn(max = CloudSpacing.picker),
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "此目录没有子文件夹，可直接选择。",
+                            color = CloudMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                else LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                 ) {
                     items(folders, key = { it.identity }, contentType = { "folder" }) { n ->
@@ -336,10 +339,11 @@ fun DestinationDialog(
                     }
                 }
                 Text(
-                    "选择后保存到：${model.api.displayPath(path)}",
+                    "目标路径：${model.api.displayPath(path)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
-                    modifier = Modifier.padding(top = CloudSpacing.xs),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         },
@@ -500,14 +504,6 @@ internal fun FileSelectionTopBar(
                 CloudIcon("close")
             }
         },
-        actions = {
-            TextButton(onClick = { model.selectDisplayedFiles() }) {
-                Text("全选", maxLines = 1)
-            }
-            TextButton(onClick = { model.selectDisplayedFiles(invert = true) }) {
-                Text("反选", maxLines = 1)
-            }
-        },
         expandedHeight = expandedHeight,
         windowInsets = windowInsets,
         modifier = Modifier.testTag("compactTopBar"),
@@ -532,21 +528,27 @@ internal fun SelectionActionBar(
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.navigation).padding(horizontal = CloudSpacing.compact)) {
                 listOf(
-                        Triple("download", "download", "下载"),
-                        Triple("share", "share", "分享"),
+                        Triple("copy", "copy", "复制"),
                         Triple("move", "move", "移动"),
-                        Triple("delete", "delete", "删除"),
+                        Triple("selectAll", "select", "全选"),
+                        Triple("invert", "transfer", "反选"),
                         Triple("more", "more", "更多"),
                     )
                     .forEach { (id, icon, label) ->
                         Box(Modifier.weight(1f)) {
-                            val tint = if (id == "delete") CloudRed else CloudBlue
+                            val blocked = nodes.mixed && id in setOf("copy", "move")
+                            val tint = CloudBlue
                             Column(
                                 Modifier.fillMaxWidth()
-                                    .alpha(if (nodes.mixed && id in setOf("move", "share")) .38f else 1f)
+                                    .alpha(if (blocked) .38f else 1f)
                                     .clip(CloudShape.md)
                                     .clickable(enabled = !model.busy && nodes.isNotEmpty()) {
-                                        if (id == "more") more = true else action(id, nodes)
+                                        when (id) {
+                                            "selectAll" -> model.selectDisplayedFiles()
+                                            "invert" -> model.selectDisplayedFiles(invert = true)
+                                            "more" -> more = true
+                                            else -> action(id, nodes)
+                                        }
                                     }
                                     .padding(vertical = CloudSpacing.sm)
                                     .semantics { contentDescription = "已选文件$label" },
@@ -592,50 +594,127 @@ internal fun FileActionsMenu(
 ) {
     if (!expanded || nodes.isEmpty()) return
     val single = nodes.singleOrNull()
+    val palette = CloudColors
     CloudSheet(close) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(CloudSpacing.lg)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = CloudSpacing.inset).padding(bottom = CloudSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
                 if (single != null) {
-                    val (icon, tint, background) = CloudColors.fileBadge(single)
+                    val (icon, tint, background) = palette.fileBadge(single)
                     CloudIconBadge(icon, tint, background)
+                } else {
+                    CloudIconBadge("select", CloudBlue, palette.selectedSurface)
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(single?.name ?: "已选 ${nodes.size} 项", style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (single != null) Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                        ProviderBadge(CloudProvider.from(single.provider))
-                        Text(if (single.directory) "文件夹" else "${bytes(single.size)} · ${date(single.modified)}", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                    Text(single?.name ?: "已选 ${nodes.size} 项", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (single != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            ProviderBadge(CloudProvider.from(single.provider))
+                            Text(if (single.directory) "文件夹" else "${bytes(single.size)} · ${date(single.modified)}", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                        }
+                    } else {
+                        val totalBytes = remember(nodes) { nodes.filterNot { it.directory }.sumOf { it.size } }
+                        val summary = if (nodes.mixed) "跨网盘 · 共 ${nodes.size} 个项目"
+                            else "${CloudProvider.from(nodes.first().provider).label} · 共 ${nodes.size} 个项目"
+                        Text(if (totalBytes > 0) "$summary · ${bytes(totalBytes)}" else summary,
+                            style = MaterialTheme.typography.bodySmall, color = CloudMuted)
                     }
                 }
             }
-            Spacer(Modifier.height(CloudSpacing.md))
-            val operations =
-                buildList<Triple<String, String, String>> {
-                    add(Triple("download", "download", "下载"))
-                    add(Triple("share", "share", "分享"))
-                    if (single != null && (single.video || single.audio))
-                        add(Triple("play", "video", "播放"))
-                    if (single?.text == true) add(Triple("preview", "file", "预览文本"))
-                    if (single?.video == true) add(Triple("compatible", "video", "兼容播放"))
-                    add(Triple("rename", "rename", "重命名"))
-                    add(Triple("move", "move", "移动"))
-                    add(Triple("copy", "copy", "复制"))
-                    if (single != null) add(Triple("info", "info", "详细信息"))
-                    add(Triple("select", "check", "多选"))
-                    add(Triple("delete", "delete", "删除"))
+            val quickActions = buildList {
+                add(Triple("download", "download" to "下载", CloudBlue to palette.selectedSurface))
+                add(Triple("share", "share" to "分享", palette.archive to palette.archiveContainer))
+                if (overflowOnly) {
+                    if (single != null) {
+                        add(Triple("rename", "rename" to "重命名", palette.image to palette.imageContainer))
+                        add(Triple("info", "info" to "详细信息", palette.document to palette.documentContainer))
+                    }
+                } else {
+                    add(Triple("move", "move" to "移动", palette.folder to palette.folderContainer))
+                    add(Triple("copy", "copy" to "复制", palette.document to palette.documentContainer))
                 }
-            operations.filterNot { overflowOnly && it.first in setOf("download", "share", "move", "delete", "select") }
-                .groupBy { it.first == "delete" }.forEach { (danger, entries) ->
-                    Column(Modifier.fillMaxWidth().background(if (danger) CloudColors.dangerContainer else CloudColors.cardSurfaceMuted, CloudShape.lg)) {
-                        entries.forEach { (id, icon, label) ->
-                            val blocked = nodes.mixed && id in setOf("move", "copy", "share") || id == "rename" && single == null
-                            DropdownMenuItem(text = { Text(label, color = if (danger) CloudRed else CloudColors.primary) },
-                                modifier = Modifier.alpha(if (blocked) .38f else 1f),
-                                leadingIcon = { CloudIcon(icon, if (danger) CloudRed else CloudMuted, CloudSpacing.icon) },
-                                onClick = { if (id == "select") select() else action(id) })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                quickActions.forEach { (id, iconLabel, colors) ->
+                    val (icon, label) = iconLabel
+                    val blocked = nodes.mixed && id in setOf("move", "copy", "share") || id == "rename" && single == null
+                    Surface(
+                        shape = CloudShape.md,
+                        color = palette.cardSurfaceMuted,
+                        border = BorderStroke(CloudSpacing.hairline, palette.cardBorder),
+                        modifier = Modifier.weight(1f).alpha(if (blocked) .38f else 1f)
+                            .clip(CloudShape.md).pressable { action(id) },
+                    ) {
+                        Column(
+                            Modifier.padding(vertical = CloudSpacing.md, horizontal = CloudSpacing.xs),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
+                        ) {
+                            CloudIconBadge(icon, colors.first, colors.second, boxSize = CloudSpacing.handle, iconSize = CloudSpacing.smallIcon, shape = CloudShape.sm)
+                            Text(label, style = MaterialTheme.typography.labelMedium, color = palette.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Spacer(Modifier.height(CloudSpacing.md))
                 }
+            }
+            val operations = buildList {
+                if (single != null && (single.video || single.audio))
+                    add(Triple("play", "video" to "播放", palette.video to palette.videoContainer))
+                if (single?.video == true)
+                    add(Triple("compatible", "video" to "兼容播放", palette.warning to palette.warningContainer))
+                if (single?.text == true)
+                    add(Triple("preview", "document" to "预览文本", palette.document to palette.documentContainer))
+                if (!overflowOnly) {
+                    add(Triple("rename", "rename" to "重命名", palette.image to palette.imageContainer))
+                    if (single != null)
+                        add(Triple("info", "info" to "详细信息", palette.document to palette.documentContainer))
+                    add(Triple("select", "select" to "多选", CloudBlue to palette.selectedSurface))
+                }
+            }
+            if (operations.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(CloudShape.lg)
+                        .background(palette.cardSurfaceMuted, CloudShape.lg)
+                        .border(CloudSpacing.hairline, palette.cardBorder, CloudShape.lg),
+                ) {
+                    operations.forEachIndexed { index, (id, iconLabel, colors) ->
+                        val (icon, label) = iconLabel
+                        val blocked = nodes.mixed && id == "copy" || id == "rename" && single == null
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = CloudSpacing.toolbar)
+                                .alpha(if (blocked) .38f else 1f)
+                                .pressable { if (id == "select") select() else action(id) }
+                                .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+                        ) {
+                            CloudIconBadge(icon, colors.first, colors.second, boxSize = CloudSpacing.xxl, iconSize = CloudSpacing.smallIcon, shape = CloudShape.sm)
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = palette.primary)
+                            CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
+                        }
+                        if (index < operations.lastIndex) CloudInsetDivider(startIndent = CloudSpacing.toolbar + CloudSpacing.xs)
+                    }
+                }
+            }
+            Surface(
+                shape = CloudShape.lg,
+                color = palette.dangerContainer,
+                border = BorderStroke(CloudSpacing.hairline, palette.danger.copy(alpha = 0.22f)),
+                modifier = Modifier.fillMaxWidth().clip(CloudShape.lg).pressable { action("delete") },
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.control),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.CenterHorizontally),
+                ) {
+                    CloudIcon("delete", CloudRed, CloudSpacing.inset)
+                    Text("删除", color = CloudRed, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

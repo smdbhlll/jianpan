@@ -1,5 +1,7 @@
 package dev.jianpan.playback
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -12,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -84,7 +88,10 @@ internal fun MusicScreen(player: Player?, failed: Boolean, close: () -> Unit) {
         }
     }
     val current = state
-    Box(Modifier.fillMaxSize().background(CloudBg).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+    val backdrop = Brush.verticalGradient(
+        listOf(CloudColors.musicGlowStart, CloudColors.musicGlowEnd.copy(alpha = 0.45f), CloudBg)
+    )
+    Box(Modifier.fillMaxSize().background(CloudBg).background(backdrop).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize()) {
             Box(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.touch).padding(horizontal = CloudSpacing.sm)) {
                 IconAction("down", "收起播放器", close)
@@ -172,7 +179,7 @@ private fun MusicBody(player: Player, state: MusicState, open: (MusicPanel) -> U
             val cover = minOf(maxWidth * .42f, maxHeight - CloudSpacing.lg).coerceAtLeast(CloudSpacing.none)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xl),
                 verticalAlignment = Alignment.CenterVertically) {
-                MusicCover(metadata, Modifier.size(cover))
+                MusicCover(metadata, state.playing, Modifier.size(cover))
                 Box(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = CloudSpacing.md)) { controls() }
             }
         } else {
@@ -180,7 +187,7 @@ private fun MusicBody(player: Player, state: MusicState, open: (MusicPanel) -> U
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
                 .padding(vertical = CloudSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceEvenly) {
-                MusicCover(metadata, Modifier.size(cover))
+                MusicCover(metadata, state.playing, Modifier.size(cover))
                 Box(Modifier.padding(top = CloudSpacing.xl)) { controls() }
             }
         }
@@ -188,11 +195,28 @@ private fun MusicBody(player: Player, state: MusicState, open: (MusicPanel) -> U
 }
 
 @Composable
-private fun MusicCover(metadata: MediaMetadata, modifier: Modifier) {
+private fun MusicCover(metadata: MediaMetadata, playing: Boolean, modifier: Modifier) {
     val colors = CloudColors
     val app = LocalContext.current.applicationContext as CloudApp
-    Box(modifier.clip(CloudShape.xl).background(Brush.linearGradient(listOf(colors.videoContainer, colors.audioContainer))),
-        contentAlignment = Alignment.Center) {
+    val reduced = LocalReduceMotion.current
+    val coverScale by animateFloatAsState(
+        targetValue = if (playing || reduced) 1f else 0.94f,
+        animationSpec = if (reduced) snap() else Motion.gentle(),
+        label = "cover-scale",
+    )
+    Box(
+        modifier.scale(coverScale)
+            .shadow(
+                elevation = if (playing) CloudSpacing.xl else CloudSpacing.md,
+                shape = CloudShape.xl,
+                ambientColor = colors.audio.copy(alpha = 0.18f),
+                spotColor = FixedColor.black.copy(alpha = 0.18f),
+            )
+            .clip(CloudShape.xl)
+            .border(CloudSpacing.hairline, colors.cardBorder, CloudShape.xl)
+            .background(Brush.linearGradient(listOf(colors.videoContainer, colors.audioContainer))),
+        contentAlignment = Alignment.Center,
+    ) {
         for (fraction in listOf(.84f, .76f, .68f)) {
             Box(Modifier.fillMaxSize(fraction).border(CloudSpacing.thin, colors.audio.copy(alpha = .16f), CloudShape.pill))
         }
@@ -290,6 +314,7 @@ private fun MusicQueue(player: Player, state: MusicState, close: () -> Unit) {
                 if (index != state.index) playAt(player, index)
                 close()
             }
+            if (index < state.count - 1) CloudInsetDivider(startIndent = CloudSpacing.lg)
         }
     }
 }

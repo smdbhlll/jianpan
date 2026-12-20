@@ -30,6 +30,9 @@ import dev.jianpan.CloudApp
 import dev.jianpan.core.MediaCallFactory
 import dev.jianpan.core.Pan115Api
 import dev.jianpan.core.PanApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -120,6 +123,7 @@ class PlaybackService : MediaSessionService() {
             MediaSession.Builder(this, player)
                 .setBitmapLoader(CacheBitmapLoader(artworkLoader))
                 .build()
+        playerFlow.value = player
         diagnosticsHandler.post(diagnosticsTick)
     }
 
@@ -316,12 +320,17 @@ class PlaybackService : MediaSessionService() {
             it.release()
         }
         session = null
-        if (activeService === this) activeService = null
+        if (activeService === this) {
+            activeService = null
+            playerFlow.value = null
+        }
         super.onDestroy()
     }
 
     companion object {
         @Volatile private var activeService: PlaybackService? = null
+        private val playerFlow = MutableStateFlow<Player?>(null)
+        internal val activePlayer: StateFlow<Player?> = playerFlow.asStateFlow()
 
         internal fun musicPlayer() = activeService?.session?.player
 
@@ -350,6 +359,7 @@ class PlaybackService : MediaSessionService() {
                         player.release()
                         service.session = null
                     }
+                    playerFlow.value = null
                     service.stopForeground(STOP_FOREGROUND_REMOVE)
                 }
                 appContext.stopService(Intent(appContext, PlaybackService::class.java))
