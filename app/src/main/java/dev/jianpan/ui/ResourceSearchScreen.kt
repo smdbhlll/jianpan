@@ -98,7 +98,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                                 overflow = TextOverflow.Ellipsis,
                             )
                             TextButton(onClick = { clipboard.setText(AnnotatedString(item.text)) }) { Text("复制") }
-                            ActionButton(secondary = true, onClick = { open(item) }) {
+                            ActionButton(secondary = true, compact = true, onClick = { open(item) }) {
                                 Text("预览分享", style = MaterialTheme.typography.labelMedium)
                             }
                         }

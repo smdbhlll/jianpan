@@ -1,5 +1,6 @@
 package dev.jianpan.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -138,12 +139,20 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
         refreshing = loading,
     ) {
         Column(Modifier.fillMaxSize()) {
+            val filterCounts = remember(tasks) {
+                mapOf(
+                    "全部" to tasks.size,
+                    "进行中" to tasks.count { it.status in 0..1 },
+                    "已完成" to tasks.count { it.status == 2 },
+                    "失败" to tasks.count { it.status == -1 },
+                )
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 items(listOf("全部", "进行中", "已完成", "失败"), key = { it }, contentType = { "filter" }) { option ->
-                    CloudChip(option, filter == option) { filter = option }
+                    CloudChip(option, filter == option, count = filterCounts[option]) { filter = option }
                 }
             }
             LaunchedEffect(filter) { listState.scrollToItem(0) }
@@ -225,7 +234,7 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                             ) {
-                                CloudPillTag(task.statusLabel, pillColor, pillBg)
+                                Box(Modifier.size(CloudSpacing.sm).clip(CircleShape).background(pillColor))
                                 Text(
                                     "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}",
                                     style = MaterialTheme.typography.bodySmall,

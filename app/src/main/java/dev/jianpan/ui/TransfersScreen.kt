@@ -42,6 +42,9 @@ internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Tr
     val shown = all.filter {
         if (tab == 3) it.status == DONE else it.status != DONE && it.upload == (tab == 1)
     }.asReversed()
+    val downloadCount = remember(all) { all.count { it.status != DONE && !it.upload } }
+    val uploadCount = remember(all) { all.count { it.status != DONE && it.upload } }
+    val doneCount = remember(all) { all.count { it.status == DONE } }
     val active = shown.filter { it.status == RUNNING || it.status == QUEUED }
     val stopped = shown.filter { it.status == PAUSED || it.status == ERROR }
     val visible = if (failures) shown.filter { it.status == ERROR } else shown
@@ -51,8 +54,15 @@ internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Tr
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-            listOf("下载中", "上传中", "离线任务", "已完成").forEachIndexed { index, label ->
-                CloudChip(label, tab == index) { if (index == 2) offline() else { model.transferTab = index; failures = false } }
+            listOf(
+                "下载中" to downloadCount,
+                "上传中" to uploadCount,
+                "离线任务" to null,
+                "已完成" to doneCount,
+            ).forEachIndexed { index, (label, count) ->
+                CloudChip(label, tab == index, count = count) {
+                    if (index == 2) offline() else { model.transferTab = index; failures = false }
+                }
             }
         }
         if (tab == 2) {
@@ -62,22 +72,29 @@ internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Tr
             }
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = CloudSpacing.lg, end = CloudSpacing.lg,
             top = CloudSpacing.sm, bottom = LocalClearance.current), verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-            if (tab != 3) item("summary:$tab", "summary") {
+            if (tab != 3 && shown.isNotEmpty()) item("summary:$tab", "summary") {
                 CloudCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(CloudSpacing.lg)) {
+                    Column(Modifier.padding(CloudSpacing.lg), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.thin)) {
                                 val speed = active.sumOf { task -> key(task.id) { recentWriteSpeed(task) ?: 0L } }
                                 Text(if (tab == 0) "总下载速度" else "总上传速度", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
                                 Text("${bytes(speed)}/s", style = MaterialTheme.typography.headlineMedium)
                             }
-                            ActionButton(enabled = active.isNotEmpty() || stopped.isNotEmpty(), secondary = true, onClick = {
-                                if (active.isNotEmpty()) active.forEach { model.transferAction(it, "pause") }
-                                else stopped.forEach { model.transferAction(it, "resume") }
-                            }) { Text(if (active.isEmpty()) "全部开始" else "全部暂停") }
+                            ActionButton(
+                                enabled = active.isNotEmpty() || stopped.isNotEmpty(),
+                                secondary = true,
+                                compact = true,
+                                onClick = {
+                                    if (active.isNotEmpty()) active.forEach { model.transferAction(it, "pause") }
+                                    else stopped.forEach { model.transferAction(it, "resume") }
+                                },
+                            ) { Text(if (active.isEmpty()) "全部开始" else "全部暂停") }
                         }
                         val count = shown.count { it.status == ERROR }
-                        if (count != 0) TextButton({ failures = !failures }) { Text(if (failures) "查看全部任务" else "错误 ($count)", color = CloudRed) }
+                        if (count != 0) Row {
+                            CloudChip(if (failures) "查看全部任务" else "错误 ($count)", failures) { failures = !failures }
+                        }
                     }
                 }
             }
@@ -149,7 +166,7 @@ private fun TransferCard(
         shape = CloudShape.task,
     ) {
         Column(
-            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
+            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.md),
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -161,28 +178,50 @@ private fun TransferCard(
                     iconSize = CloudSpacing.inset,
                     shape = CloudShape.md,
                 )
-                Column(Modifier.weight(1f).padding(horizontal = CloudSpacing.md)) {
+                Column(Modifier.weight(1f).padding(horizontal = CloudSpacing.md), verticalArrangement = Arrangement.spacedBy(CloudSpacing.thin)) {
                     Text(
                         task.node.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = scheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                    ProviderBadge(CloudProvider.from(task.node.provider))
-                    val direction = if (task.upload) "上传" else "下载"
-                    Text(
-                        if (task.status == RUNNING) recentWriteSpeed(task)?.let { "$direction · ${bytes(it)}/s" } ?: direction else direction,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CloudMuted,
-                    )
+                        ProviderBadge(CloudProvider.from(task.node.provider))
+                        val direction = if (task.upload) "上传" else "下载"
+                        Text(
+                            if (task.status == RUNNING) recentWriteSpeed(task)?.let { "$direction · ${bytes(it)}/s" } ?: direction else direction,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CloudMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
+                if (active) {
+                    IconButton(
+                        onClick = { action("pause") },
+                        modifier = Modifier.size(CloudSpacing.handle).clip(CircleShape)
+                            .background(scheme.primaryContainer)
+                            .semantics { contentDescription = "暂停 ${task.node.name}" },
+                    ) {
+                        CloudIcon("pause", CloudBlue, CloudSpacing.inset)
+                    }
+                } else if (task.status == PAUSED || task.status == ERROR) {
+                    val isErr = task.status == ERROR
+                    IconButton(
+                        onClick = { action("resume") },
+                        modifier = Modifier.size(CloudSpacing.handle).clip(CircleShape)
+                            .background(if (isErr) palette.dangerContainer else scheme.primaryContainer)
+                            .semantics { contentDescription = (if (isErr) "重试 " else "继续 ") + task.node.name },
+                    ) {
+                        CloudIcon(if (isErr) "refresh" else "start", if (isErr) palette.danger else CloudBlue, CloudSpacing.inset, !isErr)
+                    }
+                }
+                Spacer(Modifier.width(CloudSpacing.xs))
                 IconButton(
                     onClick = remove,
-                    modifier = Modifier.semantics { contentDescription = "移除 ${task.node.name}" },
+                    modifier = Modifier.size(CloudSpacing.handle).semantics { contentDescription = "移除 ${task.node.name}" },
                 ) {
                     CloudIcon("close", CloudMuted, CloudSpacing.smallIcon)
                 }
@@ -239,20 +278,20 @@ private fun TransferCard(
                     "已保存到 $savedPath",
                     style = MaterialTheme.typography.bodySmall,
                     color = CloudMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            } else {
+            } else if (task.status == DONE && !task.upload) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (active) TextButton(onClick = { action("pause") }) { Text("暂停") }
-                    if (task.status == PAUSED || task.status == ERROR)
-                        TextButton(onClick = { action("resume") }) {
-                            Text(if (task.status == ERROR) "重试" else "继续")
-                        }
-                    if (task.status == DONE && !task.upload) {
-                        TextButton(onClick = { action("open") }) { Text("打开") }
-                        if (task.treeUri.isBlank()) TextButton(onClick = export) { Text("导出到设备") }
+                    if (task.treeUri.isBlank()) ActionButton(secondary = true, compact = true, onClick = export) {
+                        Text("导出到设备", style = MaterialTheme.typography.labelMedium)
+                    }
+                    ActionButton(compact = true, onClick = { action("open") }) {
+                        Text("打开", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

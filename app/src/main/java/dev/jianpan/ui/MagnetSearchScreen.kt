@@ -65,25 +65,21 @@ fun ResourceSearchControls(resources: ResourceSearchState, state: MagnetSearchSt
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
                 val magnet = resources.tab == ResourceTab.MAGNET
-                FilterChip(
-                    selected = !magnet,
-                    onClick = { keyboard?.hide(); resources.tab = ResourceTab.SHARES },
-                    label = { Text(ResourceTab.SHARES.label) },
-                    shape = CircleShape,
-                )
+                CloudChip(ResourceTab.SHARES.label, !magnet) {
+                    keyboard?.hide()
+                    resources.tab = ResourceTab.SHARES
+                }
                 Box {
                     var sources by remember(magnet) { mutableStateOf(false) }
-                    FilterChip(
+                    CloudChip(
+                        label = if (magnet) "${ResourceTab.MAGNET.label} · ${source.label}" else ResourceTab.MAGNET.label,
                         selected = magnet,
-                        onClick = {
-                            keyboard?.hide()
-                            if (magnet) sources = true else resources.tab = ResourceTab.MAGNET
-                        },
-                        label = { Text(ResourceTab.MAGNET.label) },
-                        shape = CircleShape,
-                        trailingIcon = if (magnet) ({ CloudIcon("down", LocalContentColor.current, CloudSpacing.lg) }) else null,
+                        trailingIcon = if (magnet) "down" else null,
                         modifier = Modifier.semantics { if (magnet) stateDescription = "当前站点：${source.label}" },
-                    )
+                    ) {
+                        keyboard?.hide()
+                        if (magnet) sources = true else resources.tab = ResourceTab.MAGNET
+                    }
                     CloudDropdownMenu(expanded = sources, onDismissRequest = { sources = false }) {
                         MagnetSource.entries.forEach { item ->
                             CloudMenuChoice(item.label, source == item) {
@@ -108,13 +104,11 @@ private fun MagnetFilterMenu(state: MagnetSearchState, hideKeyboard: () -> Unit)
     var filterPage by remember { mutableStateOf<String?>(null) }
     with(state) {
         Box {
-            FilterChip(
-                selected = filtersActive,
-                onClick = { hideKeyboard(); filterPage = null; filters = true },
-                label = { Text("筛选") },
-                shape = CircleShape,
-                leadingIcon = { CloudIcon("filter", LocalContentColor.current, CloudSpacing.lg) },
-            )
+            CloudChip("筛选", filtersActive, leadingIcon = "filter") {
+                hideKeyboard()
+                filterPage = null
+                filters = true
+            }
             CloudDropdownMenu(
                 expanded = filters,
                 onDismissRequest = { filters = false },
@@ -300,7 +294,7 @@ fun MagnetSearchScreen(state: MagnetSearchState, save: (String) -> Unit) {
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                ActionButton(secondary = true, onClick = { save(item.magnet) }) {
+                                ActionButton(secondary = true, compact = true, onClick = { save(item.magnet) }) {
                                     Text("保存到 115", style = MaterialTheme.typography.labelMedium)
                                 }
                             }

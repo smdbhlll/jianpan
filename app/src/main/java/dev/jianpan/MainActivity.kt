@@ -401,8 +401,11 @@ private fun CloudScreenContent(
                         if (page == RESOURCES) ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                         Box(Modifier.weight(1f)) {
                             when (page) {
-                                HOME -> HomeScreen(model, homeList, ::bind, { openLink = "" },
-                                    { node, origin -> action("open", listOf(node), origin) })
+                                HOME -> HomeScreen(
+                                    model, homeList, ::bind, { openLink = "" },
+                                    { origin -> create("offline", CloudProvider.CLOUD115, origin) },
+                                    { node, origin -> action("open", listOf(node), origin) },
+                                )
                                 FAVORITES -> FavoritesScreen(model) { node, origin -> action("open", listOf(node), origin) }
                                 FILES -> FilesScreen(model, ::bind, open, ::action, ::create)
                                 TRANSFER -> TransfersScreen(model, { create("tasks", CloudProvider.CLOUD115) }) { task ->
