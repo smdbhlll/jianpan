@@ -278,4 +278,6 @@
 
 ## 许可证
 
-本项目尚未指定开源许可证。第三方组件、字体、图标与网盘品牌资源遵循各自许可，详见 [第三方声明](app/src/main/assets/third-party-notices.txt)。
+本项目采用 MITNC-1.0（MIT + NO CLAUDE）许可证，属于源码可见协议，不是 OSI 定义的开源许可证。除协议明确排除的 Anthropic 相关主体外，其他主体享有 MIT 风格的使用权限，详见 [LICENSE](LICENSE)。
+
+第三方组件、字体、图标与网盘品牌资源遵循各自许可，详见 [第三方声明](app/src/main/assets/third-party-notices.txt)。
