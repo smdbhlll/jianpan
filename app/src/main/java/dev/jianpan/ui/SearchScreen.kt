@@ -4,13 +4,29 @@ import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -21,10 +37,27 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import dev.jianpan.*
+import dev.jianpan.CloudBg
+import dev.jianpan.CloudCard
+import dev.jianpan.CloudChip
+import dev.jianpan.CloudColors
+import dev.jianpan.CloudIcon
+import dev.jianpan.CloudRadius
+import dev.jianpan.CloudRed
+import dev.jianpan.CloudSpacing
+import dev.jianpan.CloudTextButton
+import dev.jianpan.CloudTextField
+import dev.jianpan.CloudType
+import dev.jianpan.FileSelectionTopBar
+import dev.jianpan.LocalReduceMotion
+import dev.jianpan.Motion
+import dev.jianpan.circularReveal
+import dev.jianpan.cloudScrollPhysics
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.Node
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
 internal fun DriveWarnings(model: CloudModel, bind: (CloudProvider) -> Unit) {
@@ -46,28 +79,46 @@ internal fun DriveWarnings(model: CloudModel, bind: (CloudProvider) -> Unit) {
         fusion.failure.isNotEmpty() && other != null -> "${other.label} · ${fusion.failure}"
         else -> return
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs)
-        .background(CloudColors.warningContainer, CloudShape.md).clickable {
+    CloudCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+        cornerRadius = CloudRadius.md,
+        containerColor = CloudColors.warningContainer,
+        borderColor = CloudColors.warning.copy(alpha = 0.25f),
+        pressFeedback = PressFeedbackType.Sink,
+        onClick = {
             when {
                 offline -> model.refresh()
                 model.authWarning -> bind(model.app.profile.provider)
                 fusion.expired && other != null -> bind(other)
                 else -> model.refresh()
             }
-        }.padding(CloudSpacing.md), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-        CloudIcon("warning", CloudColors.warning, CloudSpacing.inset)
-        Text(message, style = MaterialTheme.typography.bodySmall, color = CloudColors.warning)
+        },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(CloudSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+        ) {
+            CloudIcon("warning", CloudColors.warning, CloudSpacing.inset)
+            Text(message, style = CloudType.bodySmall, color = CloudColors.warning)
+        }
     }
 }
 
 @Composable
-internal fun SearchReveal(model: CloudModel, bind: (CloudProvider) -> Unit, open: (Node) -> Unit,
-    action: (String, List<Node>) -> Unit, page: @Composable ((Offset) -> Unit) -> Unit) {
+internal fun SearchReveal(
+    model: CloudModel,
+    bind: (CloudProvider) -> Unit,
+    open: (Node) -> Unit,
+    action: (String, List<Node>) -> Unit,
+    page: @Composable ((Offset) -> Unit) -> Unit,
+) {
     val active = model.searching
-    val progress = animateFloatAsState(if (active) 1f else 0f,
+    val progress = animateFloatAsState(
+        if (active) 1f else 0f,
         if (LocalReduceMotion.current) snap() else Motion.standard(if (active) Motion.medium else Motion.search),
-        label = "search-reveal")
+        label = "search-reveal",
+    )
     val expanded by remember { derivedStateOf { progress.value == 1f } }
     val hidden by remember { derivedStateOf { progress.value == 0f } }
     var anchor by remember { mutableStateOf<Offset?>(null) }
@@ -84,8 +135,13 @@ internal fun SearchReveal(model: CloudModel, bind: (CloudProvider) -> Unit, open
 }
 
 @Composable
-private fun SearchScreen(model: CloudModel, bind: (CloudProvider) -> Unit, open: (Node) -> Unit,
-    action: (String, List<Node>) -> Unit, expanded: Boolean) {
+private fun SearchScreen(
+    model: CloudModel,
+    bind: (CloudProvider) -> Unit,
+    open: (Node) -> Unit,
+    action: (String, List<Node>) -> Unit,
+    expanded: Boolean,
+) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     var input by rememberSaveable { mutableStateOf(model.query) }
@@ -108,52 +164,98 @@ private fun SearchScreen(model: CloudModel, bind: (CloudProvider) -> Unit, open:
         if (model.searching && input.trim() != model.query) model.search(input)
     }
     Column(Modifier.fillMaxSize().semantics { paneTitle = "搜索文件" }) {
-        if (model.selected.isNotEmpty()) FileSelectionTopBar(model, windowInsets = WindowInsets(0))
-        else Column(Modifier.padding(horizontal = CloudSpacing.lg).padding(top = CloudSpacing.sm)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CloudTextField(input, {
-                    input = it.take(200)
-                    if (input.isBlank()) model.beginSearch()
-                }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
-                    placeholder = { Text("搜索网盘文件") },
-                    leadingIcon = { IconAction("search", "搜索", ::submit) },
-                    trailingIcon = { if (input.isNotEmpty()) IconAction("clear", "清空关键词", ::clear) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }))
-                TextButton(model::closeSearch) { Text("取消") }
+        if (model.selected.isNotEmpty()) {
+            FileSelectionTopBar(model, defaultWindowInsetsPadding = false)
+        } else {
+            Column(Modifier.padding(horizontal = CloudSpacing.lg).padding(top = CloudSpacing.sm)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                ) {
+                    CloudTextField(
+                        value = input,
+                        onValueChange = {
+                            input = it.take(200)
+                            if (input.isBlank()) model.beginSearch()
+                        },
+                        modifier = Modifier.weight(1f).focusRequester(focus),
+                        singleLine = true,
+                        placeholder = { Text("搜索网盘文件", style = CloudType.bodyMedium) },
+                        leadingIcon = { IconAction("search", "搜索", ::submit) },
+                        trailingIcon = { if (input.isNotEmpty()) IconAction("clear", "清空关键词", ::clear) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    )
+                    CloudTextButton(onClick = model::closeSearch) {
+                        Text("取消", style = CloudType.labelLarge)
+                    }
+                }
+                BrowserFilters(model, search = true)
             }
-            BrowserFilters(model, search = true)
         }
         DriveWarnings(model, bind)
-        if (model.query.isNotBlank()) BrowserContent(model, true, bind, open, action, clearSearch = ::clear)
-        else Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(CloudSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
-            CloudCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(CloudSpacing.lg)) {
-                    Text("文件类型", style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-                        listOf("视频", "图片", "文档", "音频", "其他").forEachIndexed { index, label ->
-                            val filter = listOf(1, 3, 5, 2, 4)[index]
-                            CloudChip(label, model.filter == filter) { model.filter = if (filter == model.filter) 0 else filter }
+        if (model.query.isNotBlank()) {
+            BrowserContent(model, true, bind, open, action, clearSearch = ::clear)
+        } else {
+            Column(
+                Modifier.fillMaxSize()
+                    .imePadding()
+                    .cloudScrollPhysics(hapticEnd = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(CloudSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+            ) {
+                CloudCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(CloudSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                    ) {
+                        Text("文件类型", style = CloudType.titleMedium, color = CloudColors.primary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                            listOf("视频", "图片", "文档", "音频", "其他").forEachIndexed { index, label ->
+                                val filter = listOf(1, 3, 5, 2, 4)[index]
+                                CloudChip(label, model.filter == filter) { model.filter = if (filter == model.filter) 0 else filter }
+                            }
                         }
                     }
                 }
-            }
-            if (model.history.isNotEmpty()) CloudCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(CloudSpacing.lg)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("搜索历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton({ historyMode = !historyMode; picked = emptySet() }) { Text(if (historyMode) "完成" else "管理") }
-                        IconAction("delete", "清空历史") { model.removeHistory(model.history.toSet()); historyMode = false }
-                    }
-                    if (historyMode) Row {
-                        TextButton({ picked = model.history.toSet() }) { Text("全选") }
-                        TextButton({ model.removeHistory(picked); picked = emptySet() }, enabled = picked.isNotEmpty()) { Text("删除 ${picked.size}", color = CloudRed) }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
-                        model.history.forEach { term ->
-                            CloudChip(term, term in picked) {
-                                if (historyMode) picked = if (term in picked) picked - term else picked + term
-                                else { input = term; submit() }
+                if (model.history.isNotEmpty()) {
+                    CloudCard(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.padding(CloudSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("搜索历史", Modifier.weight(1f), style = CloudType.titleMedium, color = CloudColors.primary)
+                                CloudTextButton(onClick = { historyMode = !historyMode; picked = emptySet() }) {
+                                    Text(if (historyMode) "完成" else "管理", style = CloudType.labelMedium)
+                                }
+                                IconAction("delete", "清空历史") {
+                                    model.removeHistory(model.history.toSet())
+                                    historyMode = false
+                                }
+                            }
+                            if (historyMode) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                                    CloudTextButton(onClick = { picked = model.history.toSet() }) {
+                                        Text("全选", style = CloudType.labelMedium)
+                                    }
+                                    CloudTextButton(
+                                        onClick = { model.removeHistory(picked); picked = emptySet() },
+                                        enabled = picked.isNotEmpty(),
+                                        color = CloudRed,
+                                    ) {
+                                        Text("删除 ${picked.size}", style = CloudType.labelMedium)
+                                    }
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                                model.history.forEach { term ->
+                                    CloudChip(term, term in picked) {
+                                        if (historyMode) picked = if (term in picked) picked - term else picked + term
+                                        else { input = term; submit() }
+                                    }
+                                }
                             }
                         }
                     }

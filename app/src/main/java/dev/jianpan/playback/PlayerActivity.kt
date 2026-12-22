@@ -29,7 +29,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -37,7 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import top.yukonga.miuix.kmp.basic.Text
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -640,12 +641,12 @@ class PlayerActivity : ComponentActivity() {
                         ) {
                             Text(
                                 "♫",
-                                style = MaterialTheme.typography.displayLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = CloudType.headlineLarge.copy(fontSize = 52.sp, lineHeight = 60.sp),
+                                color = CloudBlue,
                             )
                             Text(
                                 "正在听视频",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = CloudType.titleMedium,
                                 color = FixedColor.white,
                             )
                         }
@@ -699,7 +700,7 @@ class PlayerActivity : ComponentActivity() {
                                     .background(dev.jianpan.CloudColors.sheet.copy(.90f), CloudShape.task)
                             ) {
                                 val seconds = progress.resumePosition() / 1000
-                                TextButton(
+                                CloudTextButton(
                                     onClick = {
                                         historySession?.finishRestore()
                                         controller?.seekTo(progress.resumePosition())
@@ -710,7 +711,7 @@ class PlayerActivity : ComponentActivity() {
                                         "继续上次播放 ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
                                     )
                                 }
-                                TextButton(
+                                CloudTextButton(
                                     onClick = {
                                         historySession?.finishRestore()
                                         controller?.let {
@@ -722,7 +723,8 @@ class PlayerActivity : ComponentActivity() {
                                             )
                                         }
                                         pendingResume = null
-                                    }
+                                    },
+                                    color = CloudMuted,
                                 ) {
                                     Text("忽略")
                                 }
@@ -744,7 +746,7 @@ class PlayerActivity : ComponentActivity() {
                             Text(
                                 if (ready) "正在连接播放线路" else "正在加载播放器",
                                 color = FixedColor.white,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = CloudType.labelMedium,
                             )
                         }
                     panels
@@ -759,27 +761,38 @@ class PlayerActivity : ComponentActivity() {
                 if (error.isNotEmpty())
                     dev.jianpan.CloudDialog(
                         onDismissRequest = { error = "" },
-                        title = { Text("播放提示") },
+                        title = { Text("播放提示", style = CloudType.titleLarge, color = CloudColors.primary) },
                         text = {
                             Text(
                                 error,
                                 Modifier.heightIn(max = CloudSpacing.menuMax)
                                     .verticalScroll(rememberScrollState()),
+                                style = CloudType.bodyMedium,
+                                color = CloudColors.primary,
                             )
                         },
                         confirmButton = {
-                            TextButton(
+                            ActionButton(
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     error = ""
                                     routeErrors.clear()
                                     if (cloudNode != null) resolveRoute(0)
                                     else controller?.prepare()
-                                }
+                                },
                             ) {
                                 Text("刷新重试")
                             }
                         },
-                        dismissButton = { TextButton(onClick = { error = "" }) { Text("关闭") } },
+                        dismissButton = {
+                            ActionButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                secondary = true,
+                                onClick = { error = "" },
+                            ) {
+                                Text("关闭")
+                            }
+                        },
                     )
                 LaunchedEffect(hint) {
                     if (hint.isNotBlank()) {
@@ -1159,15 +1172,14 @@ class PlayerActivity : ComponentActivity() {
                         Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md),
                         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                     ) {
-                        for (value in row) FilterChip(
-                            abs(speed - value) < .01,
-                            {
-                                c?.setPlaybackSpeed(value)
-                                closePanel()
-                            },
-                            { Text(speedLabel(value)) },
+                        for (value in row) CloudChip(
+                            label = speedLabel(value),
+                            selected = abs(speed - value) < .01,
                             modifier = Modifier.weight(1f),
-                        )
+                        ) {
+                            c?.setPlaybackSpeed(value)
+                            closePanel()
+                        }
                     }
                 }
                 CloudMenuNote("长按画面临时加速，松手恢复原速")
@@ -1207,14 +1219,13 @@ class PlayerActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                     ) {
                         listOf("小" to .8f, "标准" to 1f, "大" to 1.35f).forEach { (label, size) ->
-                            FilterChip(
-                                subtitleSize == size,
-                                {
-                                    subtitleSize = size
-                                    options.edit().putFloat("subtitleSize", size).apply()
-                                },
-                                { Text(label) },
-                            )
+                            CloudChip(
+                                label = label,
+                                selected = subtitleSize == size,
+                            ) {
+                                subtitleSize = size
+                                options.edit().putFloat("subtitleSize", size).apply()
+                            }
                         }
                     }
                 }
@@ -1336,12 +1347,16 @@ class PlayerActivity : ComponentActivity() {
                             getSharedPreferences("settings", 0).getString("hdrMode", null)
                         ),
                         diagnostics,
-                    )
+                    ),
+                    style = CloudType.bodyMedium,
+                    color = FixedColor.white,
                 )
                 CloudInsetDivider()
             }
             Text(
-                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
+                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}",
+                style = CloudType.bodyMedium,
+                color = FixedColor.white,
             )
         }
     }

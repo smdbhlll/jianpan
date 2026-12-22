@@ -6,18 +6,21 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import dev.jianpan.*
 import dev.jianpan.R
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 internal enum class Panel(val title: String) {
     MENU("播放菜单"),
@@ -54,8 +57,10 @@ internal fun PlayerTiles(tiles: List<PlayerTile>) {
                 for (tile in row) {
                     Column(
                         Modifier.weight(1f)
-                            .clip(CloudShape.md)
-                            .background(if (tile.active) CloudColors.selectedSurface else CloudColors.cardSurfaceMuted)
+                            .squircleSurface(
+                                color = if (tile.active) CloudColors.selectedSurface else CloudColors.cardSurfaceMuted,
+                                cornerRadius = CloudRadius.md,
+                            )
                             .pressable(click = tile.run)
                             .padding(vertical = CloudSpacing.insetSmall),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -64,13 +69,13 @@ internal fun PlayerTiles(tiles: List<PlayerTile>) {
                             painterResource(tile.icon),
                             null,
                             Modifier.size(CloudSpacing.icon),
-                            tint =
-                                if (tile.active) MaterialTheme.colorScheme.primary else FixedColor.white,
+                            tint = if (tile.active) CloudBlue else FixedColor.white,
                         )
                         Spacer(Modifier.height(CloudSpacing.xs))
                         Text(
                             tile.label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = CloudType.labelMedium,
+                            color = if (tile.active) CloudBlue else FixedColor.white,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -119,26 +124,35 @@ internal fun PlayerPanel(
             contentColor = FixedColor.white,
         ) {
             Column(Modifier.padding(vertical = CloudSpacing.sm)) {
-                if (!side) Box(Modifier.align(Alignment.CenterHorizontally).size(CloudSpacing.handle, CloudSpacing.xs)
-                    .background(CloudColors.tertiary, CloudShape.pill))
+                if (!side) Box(
+                    Modifier.align(Alignment.CenterHorizontally)
+                        .size(CloudSpacing.handle, CloudSpacing.xs)
+                        .background(CloudColors.tertiary, CloudShape.pill)
+                )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (canGoBack)
                         IconButton(onClick = back) {
-                            Icon(painterResource(R.drawable.ic_player_back), "返回上级菜单")
+                            Icon(
+                                painterResource(R.drawable.ic_player_back),
+                                contentDescription = "返回上级菜单",
+                                tint = FixedColor.white,
+                            )
                         }
                     Text(
                         page.title,
                         Modifier.weight(1f).padding(start = CloudSpacing.insetSmall),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = CloudType.titleMedium,
+                        color = FixedColor.white,
                     )
-                    TextButton(onClick = close) { Text("完成") }
+                    CloudTextButton(onClick = close) { Text("完成") }
                 }
                 key(page) {
                     Column(
                         Modifier.fillMaxWidth()
+                            .overScrollVertical()
                             .verticalScroll(rememberScrollState())
                             .padding(bottom = CloudSpacing.sm)
                     ) {

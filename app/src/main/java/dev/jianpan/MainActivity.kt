@@ -11,23 +11,77 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.core.app.ActivityOptionsCompat
-import dev.jianpan.core.*
+import dev.jianpan.core.AccountProfile
+import dev.jianpan.core.CloudDownloadLink
+import dev.jianpan.core.CloudProvider
+import dev.jianpan.core.Node
+import dev.jianpan.core.ShareLink
+import dev.jianpan.core.parentPath
+import dev.jianpan.core.requestError
 import dev.jianpan.transfer.DocumentDownloads
-import dev.jianpan.ui.*
+import dev.jianpan.ui.BindDrives
+import dev.jianpan.ui.CloudDownloadActivity
+import dev.jianpan.ui.CloudDownloadDialog
+import dev.jianpan.ui.CloudModel
+import dev.jianpan.ui.DriveWarnings
+import dev.jianpan.ui.FavoritesScreen
+import dev.jianpan.ui.FilesScreen
+import dev.jianpan.ui.HomeScreen
+import dev.jianpan.ui.LoginActivity
+import dev.jianpan.ui.MagnetSaveDialog
+import dev.jianpan.ui.MagnetSearchScreen
+import dev.jianpan.ui.ManagementPage
+import dev.jianpan.ui.OfflineTasksScreen
+import dev.jianpan.ui.PictureDialog
+import dev.jianpan.ui.RecycleBinScreen
+import dev.jianpan.ui.ResourceAccountDialog
+import dev.jianpan.ui.ResourceSearchControls
+import dev.jianpan.ui.ResourceSearchScreen
+import dev.jianpan.ui.ResourceTab
+import dev.jianpan.ui.SearchCapsule
+import dev.jianpan.ui.SearchReveal
+import dev.jianpan.ui.SettingsScreen
+import dev.jianpan.ui.TextPreviewDialog
+import dev.jianpan.ui.TransfersScreen
+import dev.jianpan.ui.mixed
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 
 class MainActivity : ComponentActivity() {
     private val model: CloudModel by viewModels()
@@ -74,11 +128,10 @@ class MainActivity : ComponentActivity() {
         }
         val link = runCatching {
             ShareLink.parse(value)
+        }.getOrElse {
+            model.error = it.message ?: "分享链接无效"
+            return false
         }
-            .getOrElse {
-                model.error = it.message ?: "分享链接无效"
-                return false
-            }
         (application as CloudApp).ensureProvider(link.provider)
         model.syncSession()
         incoming = value
@@ -97,8 +150,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Route(val profile: String, val owner: String, val operation: String, val nodes: List<Node>,
-    val origin: Offset?, val musicFiles: List<Node>?)
+private data class Route(
+    val profile: String,
+    val owner: String,
+    val operation: String,
+    val nodes: List<Node>,
+    val origin: Offset?,
+    val musicFiles: List<Node>?,
+)
+
 private data class LoginRequest(val origin: Offset? = null)
 
 @Composable
@@ -109,8 +169,16 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
         var resourceProfile by rememberSaveable { mutableStateOf("") }
         var resourceLink by rememberSaveable { mutableStateOf<String?>(null) }
         key(model.app.profile.id) {
-            CloudScreenContent(model, incoming, consume, accountLogin, { accountLogin = it }, route, { route = it },
-                resourceLink.takeIf { model.app.profile.id == resourceProfile }, { resourceLink = null },
+            CloudScreenContent(
+                model,
+                incoming,
+                consume,
+                accountLogin,
+                { accountLogin = it },
+                route,
+                { route = it },
+                resourceLink.takeIf { model.app.profile.id == resourceProfile },
+                { resourceLink = null },
             ) { target, link ->
                 if (target != model.app.profile.id) model.switchProfile(target)
                 resourceProfile = target
@@ -120,7 +188,6 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CloudScreenContent(
     model: CloudModel,
@@ -136,10 +203,9 @@ private fun CloudScreenContent(
 ) {
     val context = LocalContext.current
     val managementOwner = model.app.session.accountId()
-    var managementPage by
-        rememberSaveable(model.app.profile.id, managementOwner) {
-            mutableStateOf<ManagementPage?>(null)
-        }
+    var managementPage by rememberSaveable(model.app.profile.id, managementOwner) {
+        mutableStateOf<ManagementPage?>(null)
+    }
     val settingsList = rememberLazyListState()
     val homeList = rememberLazyListState()
 
@@ -161,10 +227,9 @@ private fun CloudScreenContent(
     var openLink by rememberSaveable { mutableStateOf<String?>(null) }
     var previewOrigin by remember { mutableStateOf<Offset?>(null) }
     var switchResource by rememberSaveable { mutableStateOf<String?>(null) }
-    val login =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == android.app.Activity.RESULT_OK) model.verify()
-        }
+    val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) model.verify()
+    }
     fun officialShare(text: String, code: String = "", verifyBaidu: Boolean = false) {
         runCatching {
             val link = ShareLink.parse(text)
@@ -179,7 +244,10 @@ private fun CloudScreenContent(
                     selector = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/"))
                 })
             }
-        }.onFailure { model.error = if (it is android.content.ActivityNotFoundException) "没有可用的浏览器，请复制链接在官方端查看" else requestError(it, "无法打开官方分享页") }
+        }.onFailure {
+            model.error = if (it is android.content.ActivityNotFoundException) "没有可用的浏览器，请复制链接在官方端查看"
+            else requestError(it, "无法打开官方分享页")
+        }
     }
     fun requestResource(value: String, provider: CloudProvider) {
         if (provider == model.app.profile.provider) routeResource(model.app.profile.id, value)
@@ -195,25 +263,21 @@ private fun CloudScreenContent(
     var textPreview by remember { mutableStateOf<Node?>(null) }
     var picture by remember { mutableStateOf<Node?>(null) }
     var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
-    val downloadFolderPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) model.chooseDownloadTree(uri)
-        }
-    val notifications =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val upload =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { list ->
-            if (list.isNotEmpty()) model.upload(list)
-        }
-    val export =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/octet-stream")
-        ) { uri ->
-            val task = exportTaskId?.let(model.app.transfers::get)
-            if (uri != null && task != null) model.export(task, uri)
-            exportTaskId = null
-        }
-    val host = androidx.compose.ui.platform.LocalView.current
+    val downloadFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.chooseDownloadTree(uri)
+    }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { list ->
+        if (list.isNotEmpty()) model.upload(list)
+    }
+    val export = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val task = exportTaskId?.let(model.app.transfers::get)
+        if (uri != null && task != null) model.export(task, uri)
+        exportTaskId = null
+    }
+    val host = LocalView.current
     val reduced = LocalReduceMotion.current
     fun doLogin(origin: Offset? = null) {
         if (model.is115) cookieDialog = LoginRequest(origin)
@@ -255,8 +319,13 @@ private fun CloudScreenContent(
         val files = if (node.audio && !node.video) route?.musicFiles ?: model.musicFiles() else model.sortedFiles()
         model.fusion.visit(node)
         val origin = model.fusion.mediaOrigin
-        val animation = if (reduced) null else android.app.ActivityOptions.makeScaleUpAnimation(host,
-            (host.width * origin.pivotFractionX).toInt(), (host.height * origin.pivotFractionY).toInt(), 1, 1).toBundle()
+        val animation = if (reduced) null else android.app.ActivityOptions.makeScaleUpAnimation(
+            host,
+            (host.width * origin.pivotFractionX).toInt(),
+            (host.height * origin.pivotFractionY).toInt(),
+            1,
+            1,
+        ).toBundle()
         model.play(node, compatible, animation, files)
     }
     fun action(name: String, nodes: List<Node>, origin: Offset? = null) {
@@ -288,12 +357,9 @@ private fun CloudScreenContent(
             }
             "rename" -> rename = nodes.singleOrNull()
             "delete" -> deletion = nodes
-            "copy",
-            "move" -> destination = name to nodes
+            "copy", "move" -> destination = name to nodes
             "share" -> sharing = nodes
-            "download" -> {
-                model.download(nodes)
-            }
+            "download" -> model.download(nodes)
             "preview" -> textPreview = nodes.singleOrNull()?.also(model.fusion::visit)
             "info" -> details = nodes.singleOrNull()
             "compatible" -> nodes.singleOrNull()?.let { play(it, true) }
@@ -318,11 +384,11 @@ private fun CloudScreenContent(
     LaunchedEffect(incoming) {
         if (incoming != null) {
             managementPage = null
-            if (model.is115 && CloudDownloadLink.looksLikeLink(incoming))
+            if (model.is115 && CloudDownloadLink.looksLikeLink(incoming)) {
                 runCatching { CloudDownloadLink.fromText(incoming) }
                     .onSuccess { openCloudDownload(it.url) }
                     .onFailure { model.error = it.message ?: "下载链接无效" }
-            else {
+            } else {
                 consumeResource()
                 model.closeShare()
                 openLink = incoming
@@ -331,20 +397,19 @@ private fun CloudScreenContent(
         }
     }
     LaunchedEffect(Unit) {
-        snapshotFlow { model.notice }
-            .collect { notice ->
-                if (notice != null) {
-                    model.notice = null
-                    snackbar.showSnackbar(notice)
-                }
+        snapshotFlow { model.notice }.collect { notice ->
+            if (notice != null) {
+                model.notice = null
+                snackbar.showSnackbar(notice.message)
             }
+        }
     }
     BackHandler(
         enabled =
             model.selected.isNotEmpty() ||
                 model.searching ||
                 model.path != "/" && model.page == FILES ||
-                model.page == RESOURCES || model.page == FAVORITES
+                model.page == RESOURCES || model.page == FAVORITES,
     ) {
         when {
             model.selected.isNotEmpty() -> model.selected = emptySet()
@@ -355,195 +420,282 @@ private fun CloudScreenContent(
     }
     BindDrives(model)
     Box(Modifier.fillMaxSize().background(CloudBg)) {
-        CloudShell(model, snackbar, managementPage != null, ::action) { page ->
+        CloudShell(
+            model = model,
+            snackbar = snackbar,
+            management = managementPage != null,
+            action = ::action,
+            dialogs = {
+                if (model.pendingDownloads != null) {
+                    DownloadDestinationSheet(
+                        model,
+                        choose = {
+                            downloadFolderPicker.launch(DocumentDownloads.initialLocation(model.downloadTree))
+                        },
+                        start = {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            model.confirmDownload()
+                        },
+                    )
+                }
+                switchResource?.let { value ->
+                    val target = if (value.startsWith("magnet:")) CloudProvider.CLOUD115 else ShareLink.parse(value).provider
+                    ResourceAccountDialog(
+                        model,
+                        target,
+                        if (value.startsWith("magnet:")) null else ({ officialShare(value) }),
+                        { switchResource = null },
+                    ) { profile ->
+                        switchResource = null
+                        routeResource(profile, value)
+                    }
+                }
+                if (resourceLink != null && !model.hasSession && cookieDialog == null) {
+                    CloudDialog(
+                        onDismissRequest = consumeResource,
+                        title = { Text("登录${model.app.profile.provider.label}", style = CloudType.titleLarge, color = CloudColors.primary) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                                Text("请先登录目标网盘，再打开或保存这条资源。", style = CloudType.bodyMedium, color = CloudMuted)
+                                if (!resourceLink.startsWith("magnet:")) {
+                                    CloudTextButton(onClick = { officialShare(resourceLink) }) {
+                                        Text("先在官方分享页查看", style = CloudType.labelMedium)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { doLogin() }) { Text("登录") } },
+                        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = consumeResource) { Text("取消") } },
+                    )
+                }
+                searchSave?.let { value ->
+                    MagnetSaveDialog(model, value) { searchSave = null }
+                }
+                cloudDownload?.let { value ->
+                    key(cloudRequestVersion) {
+                        CloudDownloadDialog(model, value, login = { doLogin() }) {
+                            cloudDownload = null
+                        }
+                    }
+                }
+                cookieDialog?.let { request ->
+                    CompositionLocalProvider(LocalRevealOrigin provides request.origin) {
+                        CookieDialog({ cookieDialog = null }, busy = model.busy) { ck -> model.loginCookie(ck) }
+                    }
+                }
+                if (newFolder) {
+                    InputDialog("新建文件夹", "名称", "", { newFolder = false }, busy = model.busy) { name ->
+                        model.mkdir(name) { newFolder = false }
+                    }
+                }
+                rename?.let { node ->
+                    InputDialog("重命名", "名称", node.name, { rename = null }, node.directory, model.busy) { name ->
+                        model.manage("rename", listOf(node), newName = name) { rename = null }
+                    }
+                }
+                deletion?.let { list ->
+                    CloudDialog(
+                        onDismissRequest = { deletion = null },
+                        title = { Text("删除 ${list.size} 个项目？", style = CloudType.titleLarge, color = CloudColors.primary) },
+                        text = {
+                            Text(
+                                if (list.mixed) "将同时删除百度网盘 ${list.count { it.provider == "baidu" }} 项与 115 网盘 ${list.count { it.provider == "115" }} 项。"
+                                else "所选文件和文件夹将从${CloudProvider.from(list.first().provider).label}删除。请确认选择内容。",
+                                style = CloudType.bodyMedium,
+                                color = CloudMuted,
+                            )
+                        },
+                        confirmButton = {
+                            ActionButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                danger = true,
+                                onClick = {
+                                    deletion = null
+                                    model.deleteAcrossDrives(list)
+                                },
+                            ) {
+                                Text("删除", color = CloudRed)
+                            }
+                        },
+                        dismissButton = {
+                            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { deletion = null }) { Text("取消") }
+                        },
+                    )
+                }
+                destination?.let { (op, list) ->
+                    DestinationDialog(
+                        model,
+                        if (op == "move") "移动到" else "复制到",
+                        { destination = null },
+                    ) { target ->
+                        destination = null
+                        model.manage(op, list, target)
+                    }
+                }
+                sharing?.let { list -> CreateShareDialog(model, list) { sharing = null } }
+                val searchedShare = resourceLink?.takeIf { model.hasSession && !it.startsWith("magnet:") }
+                (searchedShare ?: openLink)?.let { initial ->
+                    key(initial) {
+                        OpenShareDialog(
+                            model,
+                            initial,
+                            searchedShare != null,
+                            { if (searchedShare != null) consumeResource() else openLink = null },
+                            { link ->
+                                val target = model.app.preferred(link.provider) ?: model.app.profiles.add(link.provider)
+                                routeResource(target.id, link.url + if (link.password.isBlank()) "" else " 提取码：${link.password}")
+                            },
+                            { url, code -> officialShare(url, code, verifyBaidu = !model.is115) },
+                        )
+                    }
+                }
+                model.shareListing?.let { listing ->
+                    ShareBrowserDialog(model) { officialShare(listing.link.url, listing.link.password) }
+                }
+                CompositionLocalProvider(LocalRevealOrigin provides previewOrigin) {
+                    details?.let { node ->
+                        FileInfoDialog(node, { details = null }) {
+                            details = null
+                            model.download(listOf(node))
+                        }
+                    }
+                    textPreview?.let { node -> TextPreviewDialog(model, node) { textPreview = null } }
+                }
+                picture?.let { node -> PictureDialog(model, node) { picture = null } }
+                if (model.error.isNotBlank()) {
+                    CloudDialog(
+                        onDismissRequest = { model.error = "" },
+                        title = { Text("操作提示", style = CloudType.titleLarge, color = CloudColors.primary) },
+                        text = { Text(model.error, style = CloudType.bodyMedium, color = CloudMuted) },
+                        confirmButton = {
+                            ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { model.error = "" }) { Text("知道了") }
+                        },
+                    )
+                }
+            },
+        ) { page ->
             when (managementPage) {
                 ManagementPage.RECYCLE -> RecycleBinScreen(model) { managementPage = null }
                 ManagementPage.OFFLINE -> OfflineTasksScreen(model) { managementPage = null }
                 null -> SearchReveal(model, ::bind, open, ::action) { onIconPosition ->
                     val hasSearch = page == HOME || page == FILES
-                    val scroll = if (hasSearch && model.selected.isEmpty()) key(page, model.path, model.fusion.source, model.grid) {
-                        val state = rememberTopAppBarState()
-                        TopAppBarDefaults.enterAlwaysScrollBehavior(state, canScroll = {
-                            state.heightOffset < 0f || if (page == HOME) homeList.canScrollForward || homeList.canScrollBackward
-                            else model.sortedFiles(false).isNotEmpty()
-                        }, snapAnimationSpec = if (reduced) null else Motion.standard(Motion.fast))
-                    } else null
-                    Column(Modifier.fillMaxSize().then(if (scroll == null) Modifier else Modifier.nestedScroll(scroll.nestedScrollConnection))) {
-                        if (model.selected.isNotEmpty()) FileSelectionTopBar(model, windowInsets = WindowInsets(0))
-                        else if (hasSearch) TopAppBar(
-                            title = {
-                                Row(Modifier.fillMaxWidth().padding(end = CloudSpacing.md), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (page == HOME) "首页" else "文件", style = MaterialTheme.typography.headlineMedium)
-                                    SearchCapsule(Modifier.weight(1f).padding(start = CloudSpacing.lg, end = CloudSpacing.sm), onIconPosition, model::beginSearch)
-                                    AccountSettingsButton(model) {
-                                        settingsList.requestScrollToItem(0)
-                                        model.openPage(SETTINGS)
+                    val pageTitle = when (page) {
+                        HOME -> "首页"
+                        FILES -> "文件"
+                        TRANSFER -> "传输"
+                        RESOURCES -> "资源搜索"
+                        FAVORITES -> "收藏"
+                        else -> "设置"
+                    }
+                    val expandableTitle = !LocalWide.current && (page == HOME || page == TRANSFER || page == SETTINGS)
+                    val scrollBehavior = key(page, model.path, model.fusion.source, model.grid) {
+                        MiuixScrollBehavior(rememberTopAppBarState())
+                    }
+                    val topBarBackdrop = rememberMiuixBackdrop()
+                    val surfaceColor = CloudBg
+                    val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = CloudBg,
+                        contentWindowInsets = WindowInsets(0),
+                        topBar = {
+                            if (model.selected.isNotEmpty()) {
+                                FileSelectionTopBar(model, defaultWindowInsetsPadding = false)
+                            } else {
+                                GlassTopAppBar(
+                                    title = pageTitle,
+                                    largeTitle = pageTitle,
+                                    expandable = expandableTitle,
+                                    progressiveBlur = topBarBackdrop != null,
+                                    backdrop = topBarBackdrop,
+                                    scrollBehavior = scrollBehavior,
+                                    bandBrush = bandBrush,
+                                    defaultWindowInsetsPadding = false,
+                                    navigationIcon = {
+                                        if (page == RESOURCES || page == FAVORITES) {
+                                            GlassIconButton(onClick = { model.openPage(HOME) }) {
+                                                CloudIcon("back", CloudColors.primary, CloudSpacing.icon)
+                                            }
+                                        }
+                                    },
+                                    actions = {
+                                        if (hasSearch) {
+                                            AccountSettingsButton(model) {
+                                                settingsList.requestScrollToItem(0)
+                                                model.openPage(SETTINGS)
+                                            }
+                                        } else if (page == SETTINGS) {
+                                            AccountSwitcher(model)
+                                        }
+                                    },
+                                    bottomContent = {
+                                        Column(Modifier.fillMaxWidth()) {
+                                            if (hasSearch) {
+                                                SearchCapsule(
+                                                    modifier = Modifier.fillMaxWidth()
+                                                        .padding(horizontal = CloudSpacing.lg)
+                                                        .padding(bottom = CloudSpacing.sm),
+                                                    onIconPosition = onIconPosition,
+                                                    search = model::beginSearch,
+                                                )
+                                                DriveWarnings(model, ::bind)
+                                            }
+                                            if (page == RESOURCES) {
+                                                ResourceSearchControls(model.resourceSearch, model.magnetSearch)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                    ) { innerPadding ->
+                        CompositionLocalProvider(
+                            LocalPageScrollBehavior provides scrollBehavior,
+                            LocalTopBarPadding provides innerPadding.calculateTopPadding(),
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .then(if (topBarBackdrop != null) Modifier.layerBackdrop(topBarBackdrop) else Modifier)
+                                    .background(CloudBg),
+                            ) {
+                                when (page) {
+                                    HOME -> HomeScreen(
+                                        model,
+                                        homeList,
+                                        ::bind,
+                                        { openLink = "" },
+                                        { origin -> create("offline", CloudProvider.CLOUD115, origin) },
+                                        { node, origin -> action("open", listOf(node), origin) },
+                                    )
+                                    FAVORITES -> FavoritesScreen(model) { node, origin -> action("open", listOf(node), origin) }
+                                    FILES -> FilesScreen(model, ::bind, open, ::action, ::create)
+                                    TRANSFER -> TransfersScreen(model, { create("tasks", CloudProvider.CLOUD115) }) { task ->
+                                        exportTaskId = task.id
+                                        export.launch(task.node.name)
+                                    }
+                                    SETTINGS -> SettingsScreen(
+                                        model,
+                                        ::doLogin,
+                                        { cookieDialog = LoginRequest() },
+                                        { downloadFolderPicker.launch(DocumentDownloads.initialLocation(model.downloadTree)) },
+                                        { provider -> model.addAccount(provider); requestAccountLogin(LoginRequest()) },
+                                        settingsList,
+                                        { managementPage = it },
+                                    )
+                                    RESOURCES -> if (model.resourceSearch.tab == ResourceTab.MAGNET) {
+                                        MagnetSearchScreen(model.magnetSearch) { requestResource(it, CloudProvider.CLOUD115) }
+                                    } else {
+                                        ResourceSearchScreen(model.resourceSearch) { requestResource(it.text, it.link.provider) }
                                     }
                                 }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = CloudBg, scrolledContainerColor = CloudBg),
-                            expandedHeight = CloudSpacing.row,
-                            windowInsets = WindowInsets(0),
-                            scrollBehavior = scroll,
-                        )
-                        else Row(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg).heightIn(min = CloudSpacing.row),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (page == RESOURCES || page == FAVORITES) IconAction("back", "返回首页") { model.openPage(HOME) }
-                            Text(when (page) {
-                                TRANSFER -> "传输"
-                                RESOURCES -> "资源搜索"
-                                FAVORITES -> "收藏"
-                                else -> "设置"
-                            }, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                            if (page == SETTINGS) AccountSwitcher(model)
-                        }
-                        if (hasSearch) DriveWarnings(model, ::bind)
-                        if (page == RESOURCES) ResourceSearchControls(model.resourceSearch, model.magnetSearch)
-                        Box(Modifier.weight(1f)) {
-                            when (page) {
-                                HOME -> HomeScreen(
-                                    model, homeList, ::bind, { openLink = "" },
-                                    { origin -> create("offline", CloudProvider.CLOUD115, origin) },
-                                    { node, origin -> action("open", listOf(node), origin) },
-                                )
-                                FAVORITES -> FavoritesScreen(model) { node, origin -> action("open", listOf(node), origin) }
-                                FILES -> FilesScreen(model, ::bind, open, ::action, ::create)
-                                TRANSFER -> TransfersScreen(model, { create("tasks", CloudProvider.CLOUD115) }) { task ->
-                                    exportTaskId = task.id
-                                    export.launch(task.node.name)
-                                }
-                                SETTINGS -> SettingsScreen(
-                                    model, ::doLogin, { cookieDialog = LoginRequest() },
-                                    { downloadFolderPicker.launch(DocumentDownloads.initialLocation(model.downloadTree)) },
-                                    { provider -> model.addAccount(provider); requestAccountLogin(LoginRequest()) },
-                                    settingsList, { managementPage = it },
-                                )
-                                RESOURCES -> if (model.resourceSearch.tab == ResourceTab.MAGNET) {
-                                    MagnetSearchScreen(model.magnetSearch) { requestResource(it, CloudProvider.CLOUD115) }
-                                } else ResourceSearchScreen(model.resourceSearch) { requestResource(it.text, it.link.provider) }
                             }
                         }
                     }
                 }
             }
         }
-        if (model.pendingDownloads != null)
-            DownloadDestinationSheet(
-                model,
-                choose = {
-                    downloadFolderPicker.launch(
-                        DocumentDownloads.initialLocation(model.downloadTree)
-                    )
-                },
-                start = {
-                    if (Build.VERSION.SDK_INT >= 33)
-                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    model.confirmDownload()
-                },
-            )
-        switchResource?.let { value ->
-            val target = if (value.startsWith("magnet:")) CloudProvider.CLOUD115 else ShareLink.parse(value).provider
-            ResourceAccountDialog(model, target, if (value.startsWith("magnet:")) null else ({ officialShare(value) }), { switchResource = null }) { profile ->
-                switchResource = null
-                routeResource(profile, value)
-            }
-        }
-        if (resourceLink != null && !model.hasSession && cookieDialog == null)
-            CloudDialog(onDismissRequest = consumeResource, title = { Text("登录${model.app.profile.provider.label}") },
-                text = { Column {
-                    Text("请先登录目标网盘，再打开或保存这条资源。")
-                    if (!resourceLink.startsWith("magnet:")) TextButton(onClick = { officialShare(resourceLink) }) { Text("先在官方分享页查看") }
-                } },
-                confirmButton = { ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { doLogin() }) { Text("登录") } },
-                dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = consumeResource) { Text("取消") } })
-        searchSave?.let { value ->
-            MagnetSaveDialog(model, value) { searchSave = null }
-        }
-        cloudDownload?.let { value ->
-            key(cloudRequestVersion) {
-                CloudDownloadDialog(model, value, login = { doLogin() }) {
-                    cloudDownload = null
-                }
-            }
-        }
-        cookieDialog?.let { request ->
-            CompositionLocalProvider(LocalRevealOrigin provides request.origin) {
-                CookieDialog({ cookieDialog = null }, busy = model.busy) { ck -> model.loginCookie(ck) }
-            }
-        }
-        if (newFolder)
-            InputDialog("新建文件夹", "名称", "", { newFolder = false }, busy = model.busy) { name ->
-                model.mkdir(name) { newFolder = false }
-            }
-        rename?.let { node ->
-            InputDialog("重命名", "名称", node.name, { rename = null }, node.directory, model.busy) { name ->
-                model.manage("rename", listOf(node), newName = name) { rename = null }
-            }
-        }
-        deletion?.let { list ->
-            CloudDialog(
-                onDismissRequest = { deletion = null },
-                title = { Text("删除 ${list.size} 个项目？") },
-                text = { Text(if (list.mixed) "将同时删除百度网盘 ${list.count { it.provider == "baidu" }} 项与 115 网盘 ${list.count { it.provider == "115" }} 项。"
-                    else "所选文件和文件夹将从${CloudProvider.from(list.first().provider).label}删除。请确认选择内容。") },
-                confirmButton = {
-                    ActionButton(modifier = Modifier.fillMaxWidth(), danger = true,
-                        onClick = {
-                            deletion = null
-                            model.deleteAcrossDrives(list)
-                        }
-                    ) {
-                        Text("删除", color = CloudRed)
-                    }
-                },
-                dismissButton = {
-                    ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = { deletion = null }) { Text("取消") }
-                },
-            )
-        }
-        destination?.let { (op, list) ->
-            DestinationDialog(
-                model,
-                if (op == "move") "移动到" else "复制到",
-                { destination = null },
-            ) { target ->
-                destination = null
-                model.manage(op, list, target)
-            }
-        }
-        sharing?.let { list -> CreateShareDialog(model, list) { sharing = null } }
-        val searchedShare = resourceLink?.takeIf { model.hasSession && !it.startsWith("magnet:") }
-        (searchedShare ?: openLink)?.let { initial ->
-            key(initial) {
-                OpenShareDialog(model, initial, searchedShare != null,
-                    { if (searchedShare != null) consumeResource() else openLink = null },
-                    { link ->
-                        val target = model.app.preferred(link.provider) ?: model.app.profiles.add(link.provider)
-                        routeResource(target.id, link.url + if (link.password.isBlank()) "" else " 提取码：${link.password}")
-                    },
-                    { url, code -> officialShare(url, code, verifyBaidu = !model.is115) })
-            }
-        }
-        model.shareListing?.let { listing -> ShareBrowserDialog(model) { officialShare(listing.link.url, listing.link.password) } }
-        CompositionLocalProvider(LocalRevealOrigin provides previewOrigin) {
-            details?.let { node ->
-                FileInfoDialog(node, { details = null }) {
-                    details = null
-                    model.download(listOf(node))
-                }
-            }
-            textPreview?.let { node -> TextPreviewDialog(model, node) { textPreview = null } }
-        }
-        picture?.let { node -> PictureDialog(model, node) { picture = null } }
-        if (model.error.isNotBlank())
-            CloudDialog(
-                onDismissRequest = { model.error = "" },
-                title = { Text("操作提示") },
-                text = { Text(model.error) },
-                confirmButton = {
-                    ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { model.error = "" }) { Text("知道了") }
-                },
-            )
     }
 }
 
@@ -552,12 +704,11 @@ internal fun SortSwitch(label: String, checked: Boolean, onChange: (Boolean) -> 
     Row(
         Modifier.fillMaxWidth()
             .toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+            .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
     ) {
-        Text(label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f), style = CloudType.bodyLarge, color = CloudColors.primary)
         CloudSwitch(checked)
     }
 }
-

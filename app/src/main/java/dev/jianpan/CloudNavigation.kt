@@ -1,42 +1,65 @@
 package dev.jianpan
 
 import android.content.Intent
-import android.os.Build
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import dev.jianpan.core.Node
@@ -47,6 +70,23 @@ import dev.jianpan.transfer.ERROR
 import dev.jianpan.transfer.QUEUED
 import dev.jianpan.transfer.RUNNING
 import dev.jianpan.ui.CloudModel
+import top.yukonga.miuix.kmp.basic.Badge
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.NavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailItem
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal const val HOME = 4
 internal const val FILES = 0
@@ -54,23 +94,29 @@ internal const val TRANSFER = 1
 internal const val SETTINGS = 2
 internal const val RESOURCES = 3
 internal const val FAVORITES = 5
+
 private data class Destination(val page: Int, val label: String, val icon: String)
-private val sections = listOf(Destination(HOME, "首页", "home"), Destination(FILES, "文件", "folder"),
-    Destination(TRANSFER, "传输", "transfer"), Destination(SETTINGS, "设置", "settings"))
+
+private val sections = listOf(
+    Destination(HOME, "首页", "home"),
+    Destination(FILES, "文件", "folder"),
+    Destination(TRANSFER, "传输", "transfer"),
+    Destination(SETTINGS, "设置", "settings"),
+)
+
 internal val LocalClearance = compositionLocalOf { CloudSpacing.clearance }
 internal val LocalWide = compositionLocalOf { false }
+internal val LocalPageScrollBehavior = compositionLocalOf<ScrollBehavior?> { null }
+internal val LocalTopBarPadding = compositionLocalOf { CloudSpacing.none }
 
-internal open class CloudNotice(override val message: String) : SnackbarVisuals {
-    override val actionLabel: String? = null
-    override val withDismissAction = false
-    override val duration = SnackbarDuration.Short
-}
+internal open class CloudNotice(val message: String)
 
 internal class DownloadNotice(count: Int) : CloudNotice("已加入 $count 个下载任务")
 
 @Composable
 private fun CloudToastFeedback(message: String, besideFab: Boolean) {
-    val type = MaterialTheme.typography
+    val bodyStyle = CloudType.bodyMedium
+    val minStyle = CloudType.labelSmall
     Box(
         Modifier.layout { measurable, constraints ->
             val startMargin = CloudSpacing.lg.roundToPx()
@@ -85,77 +131,18 @@ private fun CloudToastFeedback(message: String, besideFab: Boolean) {
                 child.placeRelative(x, (height - child.height) / 2)
             }
         }
-            .shadow(CloudSpacing.xs, CloudShape.md, ambientColor = FixedColor.black.copy(.14f), spotColor = FixedColor.black.copy(.14f))
-            .background(CloudColors.toast, CloudShape.md)
-            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.insetSmall),
+            .shadow(CloudSpacing.xs, CloudShape.task, ambientColor = FixedColor.black.copy(.14f), spotColor = FixedColor.black.copy(.14f))
+            .squircleSurface(color = CloudColors.toast, cornerRadius = CloudRadius.task)
+            .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.insetSmall),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
             message,
-            style = type.bodyMedium.copy(color = FixedColor.white),
-            autoSize = TextAutoSize.StepBased(minFontSize = type.labelSmall.fontSize, maxFontSize = type.bodyMedium.fontSize),
+            style = bodyStyle.copy(color = FixedColor.white),
+            autoSize = TextAutoSize.StepBased(minFontSize = minStyle.fontSize, maxFontSize = bodyStyle.fontSize),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun Modifier.flowingSelection(page: Int, vertical: Boolean = false): Modifier {
-    val index = sections.indexOfFirst { it.page == page }.coerceAtLeast(0).toFloat()
-    val reduced = LocalReduceMotion.current
-    val lead = animateFloatAsState(index, if (reduced) snap() else Motion.snappy(), label = "tab-lead")
-    val tail = animateFloatAsState(index, if (reduced) snap() else Motion.trailingEdge(), label = "tab-tail")
-    val tint = CloudColors.navIndicator
-    return drawBehind {
-        val slot = (if (vertical) size.height else size.width) / sections.size
-        val first = minOf(lead.value, tail.value).coerceAtLeast(0f) * slot
-        val last = (maxOf(lead.value, tail.value) + 1f).coerceAtMost(sections.size.toFloat()) * slot
-        val inset = CloudSpacing.compact.toPx()
-        val verticalInset = CloudSpacing.xs.toPx()
-        val left = if (vertical) 0f else if (layoutDirection == LayoutDirection.Rtl) size.width - last else first
-        val top = if (vertical) first else 0f
-        val width = (if (vertical) size.width else last - first) - inset * 2
-        val height = (if (vertical) last - first else size.height) - verticalInset * 2
-        drawRoundRect(tint, Offset(left + inset, top + verticalInset), Size(width, height), CornerRadius(minOf(width, height) / 2))
-    }
-}
-
-@Composable
-private fun TabIcon(
-    destination: Destination,
-    page: Int,
-    select: (Int) -> Unit,
-    modifier: Modifier,
-    badgeCount: Int = 0,
-    badgeDanger: Boolean = false,
-) {
-    val selected = destination.page == page
-    val tint by animateColorAsState(if (selected) CloudBlue else CloudMuted, Motion.standard(Motion.fast), label = "nav")
-    val scale by animateFloatAsState(if (selected && !LocalReduceMotion.current) 1.09f else 1f, Motion.snappy(), label = "tab")
-    Column(modifier.heightIn(min = CloudSpacing.navigation).selectable(selected, interactionSource = null,
-        indication = null, role = Role.Tab) { select(destination.page) },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(Modifier.scale(scale)) { CloudIcon(destination.icon, tint, CloudSpacing.xl, selected) }
-            if (badgeCount > 0) {
-                val badgeBg = if (badgeDanger) CloudRed else CloudBlue
-                Text(
-                    if (badgeCount > 99) "99+" else badgeCount.toString(),
-                    style = CloudBadgeStyle,
-                    color = FixedColor.white,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                        .offset(x = CloudSpacing.md, y = -CloudSpacing.xs)
-                        .background(badgeBg, CircleShape)
-                        .padding(horizontal = CloudSpacing.xs, vertical = CloudSpacing.thin),
-                )
-            }
-        }
-        Spacer(Modifier.height(CloudSpacing.xs))
-        Text(destination.label, color = tint, style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -201,30 +188,31 @@ private fun MiniPlayerBar(
     app: CloudApp,
     player: Player,
     track: MiniTrackState,
-    glass: @Composable (Modifier) -> Unit,
+    backdrop: LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Box(
-        modifier.fillMaxWidth()
-            .shadow(CloudSpacing.sm, CloudShape.lg, ambientColor = FixedColor.black.copy(.06f), spotColor = FixedColor.black.copy(.06f))
-            .clip(CloudShape.lg)
-            .border(CloudSpacing.hairline, CloudColors.cardBorder, CloudShape.lg)
-            .pressable {
-                context.startActivity(
-                    Intent(context, MusicActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                )
-            }
+    GlassFloatingToolbar(
+        modifier = modifier.fillMaxWidth(),
+        backdrop = backdrop,
+        cornerRadius = CloudRadius.lg,
+        outSidePadding = PaddingValues(0.dp),
     ) {
-        glass(Modifier.matchParentSize())
         Row(
-            Modifier.fillMaxWidth().padding(start = CloudSpacing.sm, end = CloudSpacing.xs, top = CloudSpacing.xs, bottom = CloudSpacing.xs),
+            Modifier.fillMaxWidth()
+                .pressable {
+                    context.startActivity(
+                        Intent(context, MusicActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    )
+                }
+                .padding(start = CloudSpacing.sm, end = CloudSpacing.xs, top = CloudSpacing.xs, bottom = CloudSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
         ) {
             Box(
-                Modifier.size(CloudSpacing.tileIcon).clip(CloudShape.sm).background(CloudColors.audioContainer),
+                Modifier.size(CloudSpacing.tileIcon)
+                    .squircleSurface(CloudColors.audioContainer, CloudRadius.sm),
                 contentAlignment = Alignment.Center,
             ) {
                 CloudIcon("audio", CloudColors.audio, CloudSpacing.inset)
@@ -233,8 +221,20 @@ private fun MiniPlayerBar(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.thin)) {
-                Text(track.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.subtitle, style = MaterialTheme.typography.labelSmall, color = CloudMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    track.title,
+                    style = CloudType.titleSmall,
+                    color = CloudColors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    track.subtitle,
+                    style = CloudType.labelSmall,
+                    color = CloudMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             IconButton(
                 onClick = {
@@ -273,36 +273,14 @@ private fun MiniPlayerBar(
 }
 
 @Composable
-internal fun GlassHost(modifier: Modifier, viewport: Modifier = Modifier, content: @Composable () -> Unit,
-    overlay: @Composable BoxScope.(@Composable (Modifier) -> Unit) -> Unit) {
-    val enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val layer = if (enabled) rememberGraphicsLayer() else null
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    Box(modifier) {
-        val recording = if (layer == null) Modifier else Modifier.onGloballyPositioned {
-            origin = it.positionInRoot()
-        }.drawWithContent {
-            layer.record { this@drawWithContent.drawContent() }
-            drawLayer(layer)
-        }
-        Box(Modifier.fillMaxSize().then(viewport).then(recording)) { content() }
-        overlay { mask ->
-            var position by remember { mutableStateOf(Offset.Zero) }
-            val radius = with(LocalDensity.current) { CloudSpacing.inset.toPx() }
-            val effect = remember(radius) { if (enabled) BlurEffect(radius, radius, TileMode.Clamp) else null }
-            if (layer != null) Box(mask.onGloballyPositioned { position = it.positionInRoot() }
-                .graphicsLayer { renderEffect = effect; clip = true }.drawBehind {
-                    val delta = origin - position
-                    translate(delta.x, delta.y) { drawLayer(layer) }
-                })
-            Box(mask.background(CloudColors.navSurface))
-        }
-    }
-}
-
-@Composable
-internal fun CloudShell(model: CloudModel, snackbar: SnackbarHostState, management: Boolean,
-    action: (String, List<Node>) -> Unit, content: @Composable (Int) -> Unit) {
+internal fun CloudShell(
+    model: CloudModel,
+    snackbar: SnackbarHostState,
+    management: Boolean,
+    action: (String, List<Node>) -> Unit,
+    dialogs: @Composable () -> Unit = {},
+    content: @Composable (Int) -> Unit,
+) {
     val page = model.page
     val selecting = model.selected.isNotEmpty()
     val reduce = LocalReduceMotion.current
@@ -316,94 +294,198 @@ internal fun CloudShell(model: CloudModel, snackbar: SnackbarHostState, manageme
     val transferDanger = activeTransfers == 0 && errorTransfers > 0
     val (musicPlayer, miniTrack) = rememberMiniTrack(model.app)
     val showMiniPlayer = miniTrack != null && musicPlayer != null && !selecting && !management
-    BoxWithConstraints(Modifier.fillMaxSize().background(CloudBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        val wide = maxWidth >= CloudSpacing.wide
-        val railGap = if (maxHeight < CloudSpacing.panelMax) CloudSpacing.none else CloudSpacing.sm
-        val bottom = selecting || primary && !wide
-        val baseSpace = if (bottom) CloudSpacing.clearance else CloudSpacing.lg
-        val space = baseSpace + if (showMiniPlayer) CloudSpacing.row else CloudSpacing.none
-        CompositionLocalProvider(LocalWide provides wide, LocalClearance provides space) {
-            Row(Modifier.fillMaxSize()) {
-                if (wide && primary && !selecting) NavigationRail(modifier = Modifier.width(CloudSpacing.rail), containerColor = CloudColors.cardSurface) {
-                    Spacer(Modifier.weight(1f))
-                    Column(Modifier.verticalScroll(rememberScrollState()).flowingSelection(page, vertical = true)) {
-                        sections.forEach { dest ->
-                            val isTransfer = dest.page == TRANSFER
-                            TabIcon(
-                                dest, page, model::openPage,
-                                Modifier.fillMaxWidth().padding(vertical = railGap),
-                                badgeCount = if (isTransfer) transferBadge else 0,
-                                badgeDanger = isTransfer && transferDanger,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
+    val shellBackdrop = rememberMiuixBackdrop()
+    val selectedSectionIndex = sections.indexOfFirst { it.page == page }.coerceAtLeast(0)
+    val navItems = sections.map { dest ->
+        val isSelected = dest.page == page
+        val isTransfer = dest.page == TRANSFER
+        val badge: (@Composable () -> Unit)? = if (isTransfer && transferBadge > 0) {
+            {
+                Badge(
+                    containerColor = if (transferDanger) CloudRed else CloudBlue,
+                    contentColor = FixedColor.white,
+                ) {
+                    Text(
+                        if (transferBadge > 99) "99+" else transferBadge.toString(),
+                        style = CloudBadgeStyle,
+                        color = FixedColor.white,
+                        maxLines = 1,
+                    )
                 }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    GlassHost(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize().statusBarsPadding().navigationBarsPadding(), content = {
-                        AnimatedContent(targetState = page, transitionSpec = {
-                            if (reveal != null && initialState == HOME) EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
-                            else (fadeIn(Motion.standard(Motion.fast)) + slideInVertically(Motion.standard(Motion.fast)) { displacement }) togetherWith
-                                fadeOut(Motion.standard(Motion.fast))
-                        }, label = "section") { target ->
-                            val mask = if (target == page && reveal != null) {
-                                val progress = transition.animateFloat({ Motion.standard(Motion.medium) }, label = "home-reveal") {
-                                    if (it == EnterExitState.PreEnter) 0f else 1f
-                                }
-                                Modifier.circularReveal(reveal, progress)
-                            } else Modifier
-                            Box(Modifier.fillMaxSize().then(mask).background(CloudBg)) { content(target) }
-                        }
-                    }) { glass ->
-                        if (bottom || showMiniPlayer) Box(Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                            .height(if (bottom && showMiniPlayer) CloudSpacing.clearance + CloudSpacing.toolbar else CloudSpacing.navigation + CloudSpacing.md)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, CloudBg.copy(.55f), CloudBg.copy(.92f)))))
-                        Column(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                        ) {
-                            AnimatedVisibility(
-                                visible = showMiniPlayer,
-                                enter = slideInVertically(Motion.gentle()) { if (reduce) 0 else it } + fadeIn(Motion.standard()),
-                                exit = slideOutVertically(Motion.standard(Motion.fast)) { if (reduce) 0 else it } + fadeOut(Motion.standard(Motion.fast)),
+            }
+        } else null
+        GlassNavigationItem(
+            icon = cloudIconVector(dest.icon, filled = isSelected),
+            label = dest.label,
+            contentDescription = dest.label,
+            badge = badge,
+        )
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = CloudBg,
+        contentWindowInsets = WindowInsets(0),
+    ) { _ ->
+        CompositionLocalProvider(
+            LocalHasMiuixScaffold provides true,
+            LocalMiuixBackdrop provides shellBackdrop,
+        ) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize()
+                    .background(CloudBg)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
+                val wide = maxWidth >= CloudSpacing.wide
+                val bottom = selecting || primary && !wide
+                val baseSpace = if (bottom) CloudSpacing.clearance else CloudSpacing.lg
+                val space = baseSpace + if (showMiniPlayer) CloudSpacing.row else CloudSpacing.none
+                CompositionLocalProvider(LocalWide provides wide, LocalClearance provides space) {
+                    Row(Modifier.fillMaxSize()) {
+                        if (wide && primary && !selecting) {
+                            NavigationRail(
+                                color = CloudColors.cardSurface,
+                                showDivider = true,
+                                defaultWindowInsetsPadding = true,
                             ) {
-                                if (musicPlayer != null && miniTrack != null) {
-                                    MiniPlayerBar(model.app, musicPlayer, miniTrack, glass)
+                                sections.forEachIndexed { index, dest ->
+                                    val isTransfer = dest.page == TRANSFER
+                                    val isSelected = dest.page == page
+                                    NavigationRailItem(
+                                        selected = isSelected,
+                                        onClick = { model.openPage(dest.page) },
+                                        icon = cloudIconVector(dest.icon, filled = isSelected),
+                                        label = dest.label,
+                                        badge = if (isTransfer && transferBadge > 0) {
+                                            {
+                                                Badge(
+                                                    containerColor = if (transferDanger) CloudRed else CloudBlue,
+                                                    contentColor = FixedColor.white,
+                                                ) {
+                                                    Text(
+                                                        if (transferBadge > 99) "99+" else transferBadge.toString(),
+                                                        style = CloudBadgeStyle,
+                                                        color = FixedColor.white,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        } else null,
+                                    )
                                 }
                             }
-                            AnimatedContent(targetState = if (selecting) 2 else if (bottom) 1 else 0,
-                                transitionSpec = {
-                                    (slideInVertically(Motion.gentle()) { if (reduce) 0 else it } + fadeIn(Motion.standard())) togetherWith
-                                        (slideOutVertically(Motion.standard()) { if (reduce) 0 else it } + fadeOut(Motion.standard(Motion.fast)))
-                                }, label = "bar") { state ->
-                                if (state != 0) {
-                                    Box(Modifier.fillMaxWidth().shadow(CloudSpacing.md, CloudShape.xl,
-                                        ambientColor = FixedColor.black.copy(.08f), spotColor = FixedColor.black.copy(.08f))
-                                        .clip(CloudShape.xl).border(CloudSpacing.hairline, CloudColors.cardBorder, CloudShape.xl)) {
-                                        glass(Modifier.matchParentSize())
-                                        if (state == 2) SelectionActionBar(model, action)
-                                        else Row(Modifier.fillMaxWidth().flowingSelection(page).testTag("compactBottomBar")) {
-                                            sections.forEach { dest ->
-                                                val isTransfer = dest.page == TRANSFER
-                                                TabIcon(
-                                                    dest, page, model::openPage, Modifier.weight(1f),
-                                                    badgeCount = if (isTransfer) transferBadge else 0,
-                                                    badgeDanger = isTransfer && transferDanger,
-                                                )
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                            Box(
+                                Modifier.widthIn(max = CloudSpacing.contentWidth)
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding(),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxSize()
+                                        .then(if (shellBackdrop != null) Modifier.layerBackdrop(shellBackdrop) else Modifier)
+                                        .background(CloudBg),
+                                ) {
+                                    AnimatedContent(
+                                        targetState = page,
+                                        transitionSpec = {
+                                            if (reveal != null && initialState == HOME) {
+                                                EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
+                                            } else {
+                                                (fadeIn(Motion.standard(Motion.fast)) + slideInVertically(Motion.standard(Motion.fast)) { displacement }) togetherWith
+                                                    fadeOut(Motion.standard(Motion.fast))
                                             }
-                                        }
+                                        },
+                                        label = "section",
+                                    ) { target ->
+                                        val mask = if (target == page && reveal != null) {
+                                            val progress = transition.animateFloat({ Motion.standard(Motion.medium) }, label = "home-reveal") {
+                                                if (it == EnterExitState.PreEnter) 0f else 1f
+                                            }
+                                            Modifier.circularReveal(reveal, progress)
+                                        } else Modifier
+                                        Box(Modifier.fillMaxSize().then(mask).background(CloudBg)) { content(target) }
                                     }
                                 }
+
+                                if (bottom || showMiniPlayer) {
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .align(Alignment.BottomCenter)
+                                            .height(
+                                                if (bottom && showMiniPlayer) CloudSpacing.clearance + CloudSpacing.toolbar
+                                                else CloudSpacing.navigation + CloudSpacing.md,
+                                            )
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color.Transparent, CloudBg.copy(.52f), CloudBg.copy(.90f)),
+                                                ),
+                                            ),
+                                    )
+                                }
+
+                                Column(
+                                    Modifier.align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                                ) {
+                                    AnimatedVisibility(
+                                        visible = showMiniPlayer,
+                                        enter = slideInVertically(Motion.gentle()) { if (reduce) 0 else it } + fadeIn(Motion.standard()),
+                                        exit = slideOutVertically(Motion.standard(Motion.fast)) { if (reduce) 0 else it } + fadeOut(Motion.standard(Motion.fast)),
+                                    ) {
+                                        if (musicPlayer != null && miniTrack != null) {
+                                            MiniPlayerBar(model.app, musicPlayer, miniTrack, shellBackdrop)
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = selecting,
+                                        enter = slideInVertically(Motion.gentle()) { if (reduce) 0 else it } + fadeIn(Motion.standard()),
+                                        exit = slideOutVertically(Motion.standard(Motion.fast)) { if (reduce) 0 else it } + fadeOut(Motion.standard(Motion.fast)),
+                                    ) {
+                                        GlassFloatingToolbar(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            backdrop = shellBackdrop,
+                                            cornerRadius = CloudRadius.xl,
+                                            outSidePadding = PaddingValues(0.dp),
+                                        ) {
+                                            SelectionActionBar(model, action)
+                                        }
+                                    }
+
+                                    if (!wide) {
+                                        GlassNavigationBar(
+                                            items = navItems,
+                                            selectedIndex = selectedSectionIndex,
+                                            onSelect = { idx -> sections.getOrNull(idx)?.let { model.openPage(it.page) } },
+                                            backdrop = shellBackdrop,
+                                            visible = primary && !selecting,
+                                            defaultWindowInsetsPadding = false,
+                                            selectedColor = CloudBlue,
+                                            unselectedColor = CloudMuted,
+                                            indicatorColor = CloudBlue.copy(alpha = if (CloudColors.isDark) 0.22f else 0.12f),
+                                            indicatorPressedColor = CloudBlue.copy(alpha = if (CloudColors.isDark) 0.34f else 0.20f),
+                                            modifier = Modifier.fillMaxWidth().testTag("compactBottomBar"),
+                                        )
+                                    }
+                                }
+
+                                val hasFab = page == FILES && !selecting && !model.searching && !management
+                                SnackbarHost(
+                                    state = snackbar,
+                                    modifier = Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = space),
+                                ) { data ->
+                                    CloudToastFeedback(data.visuals.message, hasFab)
+                                }
                             }
-                        }
-                        val hasFab = page == FILES && !selecting && !model.searching && !management
-                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = space)) { data ->
-                            CloudToastFeedback(data.visuals.message, hasFab)
                         }
                     }
                 }
             }
+            dialogs()
         }
     }
 }

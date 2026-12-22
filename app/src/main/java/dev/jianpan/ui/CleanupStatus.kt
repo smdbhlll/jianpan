@@ -1,12 +1,27 @@
 package dev.jianpan.ui
 
-import dev.jianpan.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import dev.jianpan.CloudBlue
+import dev.jianpan.CloudColors
+import dev.jianpan.CloudRed
+import dev.jianpan.CloudSpacing
+import dev.jianpan.CloudTextButton
+import dev.jianpan.CloudType
 import dev.jianpan.core.requestError
-import dev.jianpan.transfer.*
-import kotlinx.coroutines.*
+import dev.jianpan.transfer.CLEANUP_BLOCKED
+import dev.jianpan.transfer.CLEANUP_FAILED
+import dev.jianpan.transfer.CloudCleanupWorker
+import dev.jianpan.transfer.CloudSubmission
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 internal fun CleanupStatus(model: CloudModel, task: CloudSubmission) {
@@ -17,21 +32,17 @@ internal fun CleanupStatus(model: CloudModel, task: CloudSubmission) {
     Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
         Text(
             task.cleanup,
-            style = MaterialTheme.typography.bodySmall,
-            color =
-                if (task.cleanup == CLEANUP_FAILED) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.primary,
+            style = CloudType.bodySmall,
+            color = if (task.cleanup == CLEANUP_FAILED) CloudRed else CloudBlue,
         )
-        if (task.cleanupMessage.isNotBlank())
-            Text(task.cleanupMessage, style = MaterialTheme.typography.bodySmall)
-        if (error.isNotBlank())
-            Text(
-                error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        if (task.cleanup in setOf(CLEANUP_FAILED, CLEANUP_BLOCKED))
-            TextButton(
+        if (task.cleanupMessage.isNotBlank()) {
+            Text(task.cleanupMessage, style = CloudType.bodySmall, color = CloudColors.primary)
+        }
+        if (error.isNotBlank()) {
+            Text(error, color = CloudRed, style = CloudType.bodySmall)
+        }
+        if (task.cleanup in setOf(CLEANUP_FAILED, CLEANUP_BLOCKED)) {
+            CloudTextButton(
                 enabled =
                     !retrying &&
                         model.hasSession &&
@@ -52,7 +63,8 @@ internal fun CleanupStatus(model: CloudModel, task: CloudSubmission) {
                     }
                 },
             ) {
-                Text("重试整理")
+                Text("重试整理", style = CloudType.labelMedium)
             }
+        }
     }
 }

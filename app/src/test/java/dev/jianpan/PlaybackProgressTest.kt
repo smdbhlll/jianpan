@@ -54,10 +54,10 @@ class PlaybackProgressTest {
             )
             for (body in listOf("{}", """{"state":false,"errno":99}""", "<html>login</html>")) {
                 s.enqueue(MockResponse().setBody(body))
-                assertThrows(
+                val expected: Class<out Throwable> =
                     if (body.contains("errno")) PanException::class.java
                     else IOException::class.java
-                ) {
+                assertThrows(expected) {
                     api(s).savePlaybackProgress(file, 12, false)
                 }
             }
