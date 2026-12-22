@@ -81,7 +81,7 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-39")
     implementation("org.libtorrent4j:libtorrent4j-android-x86:2.1.0-39")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")

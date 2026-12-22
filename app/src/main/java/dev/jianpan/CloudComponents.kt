@@ -690,10 +690,10 @@ fun CloudDropdownMenu(
         alignment = alignment,
         onDismissRequest = onDismissRequest,
         minWidth = CloudSpacing.menuMin,
-        popupModifier = modifier.widthIn(min = CloudSpacing.menuMin, max = CloudSpacing.menuMax),
+        popupModifier = modifier,
     ) {
         ListPopupColumn {
-            Column(Modifier.widthIn(min = CloudSpacing.menuMin, max = CloudSpacing.menuMax), content = content)
+            Column(Modifier.fillMaxWidth(), content = content)
         }
     }
 }
