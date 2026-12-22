@@ -29,7 +29,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -37,7 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import top.yukonga.miuix.kmp.basic.Text
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -107,7 +108,6 @@ class PlayerActivity : ComponentActivity() {
         mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
     private var zoom by mutableFloatStateOf(1f)
     private var zonedTap by mutableStateOf(false)
-    private var remainingTime = false
     private var muted by mutableStateOf(false)
     private var repeating by mutableStateOf(false)
     private var sequence by mutableStateOf(false)
@@ -268,7 +268,6 @@ class PlayerActivity : ComponentActivity() {
         resizeMode = options.getInt("resizeMode", resizeMode)
         subtitleSize = options.getFloat("subtitleSize", 1f)
         sequence = options.getBoolean("sequence", false)
-        remainingTime = options.getBoolean("remainingTime", false)
         resumeAfterPicker = savedInstanceState?.getBoolean("resumeAfterPicker") ?: false
         subtitleFor = savedInstanceState?.getString("subtitleFor")
         savedInstanceState?.getString("subtitleUri")?.let { uri ->
@@ -363,6 +362,7 @@ class PlayerActivity : ComponentActivity() {
 
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 buffering = playbackState == Player.STATE_BUFFERING
+                                playerView?.let { updateRemainingTime(it, c.currentPosition.coerceAtLeast(0L)) }
                                 if (
                                     playbackState == Player.STATE_ENDED &&
                                         c.playWhenReady &&
@@ -389,6 +389,11 @@ class PlayerActivity : ComponentActivity() {
                                 reason: Int,
                             ) {
                                 if (reason == Player.DISCONTINUITY_REASON_SEEK) userSought = true
+                                playerView?.let { updateRemainingTime(it, newPosition.positionMs.coerceAtLeast(0L)) }
+                            }
+
+                            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                                playerView?.let { updateRemainingTime(it, c.currentPosition.coerceAtLeast(0L)) }
                             }
 
                             override fun onPlaybackParametersChanged(
@@ -640,12 +645,12 @@ class PlayerActivity : ComponentActivity() {
                         ) {
                             Text(
                                 "♫",
-                                style = MaterialTheme.typography.displayLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = CloudType.headlineLarge.copy(fontSize = 52.sp, lineHeight = 60.sp),
+                                color = CloudBlue,
                             )
                             Text(
                                 "正在听视频",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = CloudType.titleMedium,
                                 color = FixedColor.white,
                             )
                         }
@@ -699,7 +704,7 @@ class PlayerActivity : ComponentActivity() {
                                     .background(dev.jianpan.CloudColors.sheet.copy(.90f), CloudShape.task)
                             ) {
                                 val seconds = progress.resumePosition() / 1000
-                                TextButton(
+                                CloudTextButton(
                                     onClick = {
                                         historySession?.finishRestore()
                                         controller?.seekTo(progress.resumePosition())
@@ -710,7 +715,7 @@ class PlayerActivity : ComponentActivity() {
                                         "继续上次播放 ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
                                     )
                                 }
-                                TextButton(
+                                CloudTextButton(
                                     onClick = {
                                         historySession?.finishRestore()
                                         controller?.let {
@@ -722,7 +727,8 @@ class PlayerActivity : ComponentActivity() {
                                             )
                                         }
                                         pendingResume = null
-                                    }
+                                    },
+                                    color = CloudMuted,
                                 ) {
                                     Text("忽略")
                                 }
@@ -744,7 +750,7 @@ class PlayerActivity : ComponentActivity() {
                             Text(
                                 if (ready) "正在连接播放线路" else "正在加载播放器",
                                 color = FixedColor.white,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = CloudType.labelMedium,
                             )
                         }
                     panels
@@ -759,27 +765,38 @@ class PlayerActivity : ComponentActivity() {
                 if (error.isNotEmpty())
                     dev.jianpan.CloudDialog(
                         onDismissRequest = { error = "" },
-                        title = { Text("播放提示") },
+                        title = { Text("播放提示", style = CloudType.titleLarge, color = CloudColors.primary) },
                         text = {
                             Text(
                                 error,
                                 Modifier.heightIn(max = CloudSpacing.menuMax)
                                     .verticalScroll(rememberScrollState()),
+                                style = CloudType.bodyMedium,
+                                color = CloudColors.primary,
                             )
                         },
                         confirmButton = {
-                            TextButton(
+                            ActionButton(
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     error = ""
                                     routeErrors.clear()
                                     if (cloudNode != null) resolveRoute(0)
                                     else controller?.prepare()
-                                }
+                                },
                             ) {
                                 Text("刷新重试")
                             }
                         },
-                        dismissButton = { TextButton(onClick = { error = "" }) { Text("关闭") } },
+                        dismissButton = {
+                            ActionButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                secondary = true,
+                                onClick = { error = "" },
+                            ) {
+                                Text("关闭")
+                            }
+                        },
                     )
                 LaunchedEffect(hint) {
                     if (hint.isNotBlank()) {
@@ -850,30 +867,55 @@ class PlayerActivity : ComponentActivity() {
             click(R.id.player_next) { switchTo(queueIndex + 1) }
             click(R.id.player_lock, ::lockControls)
             click(R.id.player_rotate, ::rotate)
-            val position = findViewById<TextView>(androidx.media3.ui.R.id.exo_position)
-            val duration = findViewById<TextView>(androidx.media3.ui.R.id.exo_duration)
-            fun displayTime(ms: Long) {
-                if (remainingTime && (controller?.duration ?: 0) > 0)
-                    position.text = "−" + playbackClock(controller!!.duration - ms)
-            }
-            position.contentDescription = "切换已播或剩余时间"
-            val toggle = View.OnClickListener {
-                remainingTime = !remainingTime
-                options.edit().putBoolean("remainingTime", remainingTime).apply()
-                val ms = controller?.currentPosition ?: 0L
-                position.text = playbackClock(ms)
-                displayTime(ms)
-            }
-            position.setOnClickListener(toggle)
-            duration.setOnClickListener(toggle)
+            updateRemainingTime(this, controller?.currentPosition?.coerceAtLeast(0L) ?: 0L)
             findViewById<androidx.media3.ui.PlayerControlView>(
                     androidx.media3.ui.R.id.exo_controller
                 )
-                .setProgressUpdateListener { ms, _ -> displayTime(ms) }
+                .setProgressUpdateListener { ms, _ -> updateRemainingTime(this, ms) }
+            findViewById<androidx.media3.ui.DefaultTimeBar>(
+                    androidx.media3.ui.R.id.exo_progress
+                )
+                ?.addListener(
+                    object : androidx.media3.ui.TimeBar.OnScrubListener {
+                        override fun onScrubStart(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                        ) {
+                            updateRemainingTime(this@with, position)
+                        }
+
+                        override fun onScrubMove(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                        ) {
+                            updateRemainingTime(this@with, position)
+                        }
+
+                        override fun onScrubStop(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                            canceled: Boolean,
+                        ) {
+                            updateRemainingTime(
+                                this@with,
+                                if (canceled) controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                                else position,
+                            )
+                        }
+                    }
+                )
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
                 if (right - left != oldRight - oldLeft) adaptToolbar(view)
             }
         }
+
+    private fun updateRemainingTime(view: PlayerView, positionMs: Long) {
+        val remainingView = view.findViewById<TextView>(R.id.player_remaining) ?: return
+        val total = controller?.duration ?: C.TIME_UNSET
+        remainingView.text =
+            if (total > 0L) "-" + playbackClock((total - positionMs).coerceAtLeast(0L))
+            else "--:--"
+    }
 
     private fun adaptToolbar(view: GesturePlayerView) =
         with(view) {
@@ -909,6 +951,7 @@ class PlayerActivity : ComponentActivity() {
             findViewById<TextView>(R.id.player_title).text =
                 cloudNode?.name ?: intent.getStringExtra("title") ?: "音视频播放"
             findViewById<TextView>(R.id.player_speed).text = speedLabel(speed)
+            updateRemainingTime(this, controller?.currentPosition?.coerceAtLeast(0L) ?: 0L)
             fun toggle(id: Int, on: Boolean) {
                 findViewById<ImageButton>(id).apply {
                     isSelected = on
@@ -1159,15 +1202,14 @@ class PlayerActivity : ComponentActivity() {
                         Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.md),
                         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                     ) {
-                        for (value in row) FilterChip(
-                            abs(speed - value) < .01,
-                            {
-                                c?.setPlaybackSpeed(value)
-                                closePanel()
-                            },
-                            { Text(speedLabel(value)) },
+                        for (value in row) CloudChip(
+                            label = speedLabel(value),
+                            selected = abs(speed - value) < .01,
                             modifier = Modifier.weight(1f),
-                        )
+                        ) {
+                            c?.setPlaybackSpeed(value)
+                            closePanel()
+                        }
                     }
                 }
                 CloudMenuNote("长按画面临时加速，松手恢复原速")
@@ -1207,14 +1249,13 @@ class PlayerActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                     ) {
                         listOf("小" to .8f, "标准" to 1f, "大" to 1.35f).forEach { (label, size) ->
-                            FilterChip(
-                                subtitleSize == size,
-                                {
-                                    subtitleSize = size
-                                    options.edit().putFloat("subtitleSize", size).apply()
-                                },
-                                { Text(label) },
-                            )
+                            CloudChip(
+                                label = label,
+                                selected = subtitleSize == size,
+                            ) {
+                                subtitleSize = size
+                                options.edit().putFloat("subtitleSize", size).apply()
+                            }
                         }
                     }
                 }
@@ -1336,12 +1377,16 @@ class PlayerActivity : ComponentActivity() {
                             getSharedPreferences("settings", 0).getString("hdrMode", null)
                         ),
                         diagnostics,
-                    )
+                    ),
+                    style = CloudType.bodyMedium,
+                    color = FixedColor.white,
                 )
                 CloudInsetDivider()
             }
             Text(
-                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}"
+                "名称：${cloudNode?.name ?: intent.getStringExtra("title")}\n线路：${routes.getOrNull(routeIndex)?.label ?: "播放"}\n分辨率：${v?.width ?: 0} × ${v?.height ?: 0}\n时长：${(c?.duration ?: 0).coerceAtLeast(0) / 1000} 秒\n进度记录：${historySession?.status ?: "本次播放"}\n${tracks.joinToString("\n") { "${it.sampleMimeType.orEmpty()}  ${it.codecs.orEmpty()}" }}",
+                style = CloudType.bodyMedium,
+                color = FixedColor.white,
             )
         }
     }

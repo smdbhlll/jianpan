@@ -12,6 +12,7 @@
     <color name="player_buffer">#88FFFFFF</color>
     <color name="player_track">#50FFFFFF</color>
     <dimen name="player_section">16sp</dimen>
+    <dimen name="player_clock">13sp</dimen>
     <dimen name="player_position">13sp</dimen>
     <dimen name="player_caption">12sp</dimen>
     <dimen name="player_speed">15sp</dimen>
@@ -19,7 +20,7 @@
     <dimen name="player_icon_padding">12dp</dimen>
     <dimen name="player_toolbar">56dp</dimen>
     <dimen name="player_seek">32dp</dimen>
-    <dimen name="player_seek_bottom">52dp</dimen>
+    <dimen name="player_seek_bottom">68dp</dimen>
     <dimen name="player_edge">16dp</dimen>
     <dimen name="player_inset">8dp</dimen>
     <dimen name="player_gap">6dp</dimen>

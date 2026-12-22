@@ -1,41 +1,75 @@
 package dev.jianpan
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
-import dev.jianpan.core.*
-import dev.jianpan.ui.*
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.graphics.Color
-import kotlinx.coroutines.launch
+import dev.jianpan.core.CloudProvider
+import dev.jianpan.core.Node
+import dev.jianpan.core.bytes
+import dev.jianpan.core.cloudIo
+import dev.jianpan.core.cloudPath
+import dev.jianpan.core.date
+import dev.jianpan.core.parentPath
+import dev.jianpan.core.requestError
+import dev.jianpan.core.validName
+import dev.jianpan.ui.Breadcrumb
+import dev.jianpan.ui.CloudModel
+import dev.jianpan.ui.IconAction
+import dev.jianpan.ui.ProviderIcon
+import dev.jianpan.ui.copyPlainText
+import dev.jianpan.ui.identity
+import dev.jianpan.ui.mixed
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
 fun CookieDialog(
@@ -52,9 +86,12 @@ fun CookieDialog(
     CloudDialog(
         onDismissRequest = close,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+            ) {
                 ProviderIcon(provider)
-                Text("${provider.label} · 登录")
+                Text("${provider.label} · 登录", style = CloudType.titleLarge, color = CloudColors.primary)
             }
         },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
@@ -67,32 +104,44 @@ fun CookieDialog(
                     if (provider == CloudProvider.CLOUD115)
                         "粘贴完整 115 Cookie，需包含 UID、CID、SEID，可包含 KID。仅使用本机加密保存的会话。"
                     else "粘贴百度网盘网页中的完整 Cookie，至少需要 BDUSS。Cookie 会用 Android Keystore 加密保存。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = CloudType.bodySmall,
                     color = CloudMuted,
                 )
                 CloudTextField(
                     value = value,
                     monospace = true,
                     onValueChange = { value = it },
-                    label = { Text("Cookie") },
+                    label = { Text("Cookie", style = CloudType.bodySmall) },
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3,
                     maxLines = 6,
                 )
-                TextButton({
-                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.let { value = it.toString() }
-                }) { CloudIcon("copy", CloudBlue, CloudSpacing.inset); Text("粘贴 Cookie") }
+                CloudTextButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.let { value = it.toString() }
+                    },
+                ) {
+                    CloudIcon("copy", CloudBlue, CloudSpacing.inset)
+                    Spacer(Modifier.size(CloudSpacing.xs))
+                    Text("粘贴 Cookie", style = CloudType.labelMedium, color = CloudBlue)
+                }
             }
         },
         confirmButton = {
-            ActionButton(enabled = value.isNotBlank(), busy = busy || submitted, modifier = Modifier.fillMaxWidth(),
-                onClick = { submitted = true; connect(value) }) {
+            ActionButton(
+                enabled = value.isNotBlank(),
+                busy = busy || submitted,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { submitted = true; connect(value) },
+            ) {
                 Text("验证并登录")
             }
         },
-        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
+        dismissButton = {
+            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") }
+        },
     )
 }
 
@@ -108,12 +157,14 @@ internal fun InputDialog(
 ) {
     val focus = remember { FocusRequester() }
     val end = initial.lastIndexOf('.').takeIf { !directory && it > 0 } ?: initial.length
-    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(0, end))) }
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, TextRange(0, end)))
+    }
     val value = input.text
     val nameError = remember(value) { runCatching { validName(value) }.exceptionOrNull()?.message }
     CloudDialog(
         onDismissRequest = close,
-        title = { Text(title) },
+        title = { Text(title, style = CloudType.titleLarge, color = CloudColors.primary) },
         text = {
             LaunchedEffect(Unit) { focus.requestFocus() }
             CloudTextField(
@@ -122,19 +173,27 @@ internal fun InputDialog(
                 onEdit = { input = it },
                 onValueChange = {},
                 singleLine = true,
-                label = { Text(label) },
+                label = { Text(label, style = CloudType.bodySmall) },
                 isError = value.isNotBlank() && nameError != null,
-                supportingText =
-                    if (value.isNotBlank() && nameError != null) ({ Text(nameError) }) else null,
+                supportingText = if (value.isNotBlank() && nameError != null) ({
+                    Text(nameError, style = CloudType.bodySmall, color = CloudRed)
+                }) else null,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
         confirmButton = {
-            ActionButton(modifier = Modifier.fillMaxWidth(), busy = busy, enabled = nameError == null, onClick = { done(value.trim()) }) {
+            ActionButton(
+                modifier = Modifier.fillMaxWidth(),
+                busy = busy,
+                enabled = nameError == null,
+                onClick = { done(value.trim()) },
+            ) {
                 Text("确定")
             }
         },
-        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
+        dismissButton = {
+            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") }
+        },
     )
 }
 
@@ -215,13 +274,17 @@ fun DestinationDialog(
         }
     }
     CloudDialog(
-        sheet = true, sheetHeight = .75f,
+        sheet = true,
+        sheetHeight = .75f,
         onDismissRequest = close,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                ) {
                     ProviderBadge(model.app.profile.provider)
-                    Text(title, Modifier.weight(1f))
+                    Text(title, Modifier.weight(1f), style = CloudType.titleLarge, color = CloudColors.primary)
                     IconAction("rename", if (manualPath) "收起路径输入" else "手动输入路径") { manualPath = !manualPath }
                     IconAction("newfolder", "新建文件夹") { creating = true }
                 }
@@ -238,12 +301,13 @@ fun DestinationDialog(
                         value = input,
                         onValueChange = { input = it },
                         singleLine = true,
-                        label = { Text(if (model.is115) "115 目录 ID 路径" else "网盘目录") },
-                        supportingText =
-                            if (input.trim() != path) ({ Text("点击“前往”加载输入的目录") }) else null,
+                        label = { Text(if (model.is115) "115 目录 ID 路径" else "网盘目录", style = CloudType.bodySmall) },
+                        supportingText = if (input.trim() != path) ({
+                            Text("点击“前往”加载输入的目录", style = CloudType.bodySmall)
+                        }) else null,
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
-                            TextButton(
+                            CloudTextButton(
                                 onClick = {
                                     runCatching { cloudPath(input) }
                                         .onSuccess {
@@ -251,14 +315,17 @@ fun DestinationDialog(
                                             if (path == it) retry++ else path = it
                                         }
                                         .onFailure { error = it.message.orEmpty() }
-                                }
+                                },
                             ) {
-                                Text("前往")
+                                Text("前往", style = CloudType.labelMedium)
                             }
                         },
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     CloudChip("根目录", path == "/") {
                         path = "/"
                         input = path
@@ -270,77 +337,75 @@ fun DestinationDialog(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { retry++ }, enabled = !loading, modifier = Modifier.semantics { contentDescription = "刷新目录" }) {
+                    IconButton(
+                        onClick = { retry++ },
+                        enabled = !loading,
+                        modifier = Modifier.semantics { contentDescription = "刷新目录" },
+                    ) {
                         CloudIcon("refresh", CloudMuted, CloudSpacing.inset)
                     }
                 }
                 if (error.isNotBlank()) {
-                    Surface(
-                        color = CloudColors.dangerContainer,
-                        shape = CloudShape.sm,
-                        modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .cloudSquircle(CloudColors.dangerContainer, CloudRadius.sm)
+                            .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(error, color = CloudColors.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { retry++ }, enabled = !loading) { Text("重试") }
+                        Text(error, color = CloudColors.danger, style = CloudType.bodySmall, modifier = Modifier.weight(1f))
+                        CloudTextButton(onClick = { retry++ }, enabled = !loading, color = CloudColors.danger) {
+                            Text("重试", style = CloudType.labelMedium)
                         }
                     }
                 }
-                if (!loading && error.isBlank() && folders.isEmpty())
+                if (!loading && error.isBlank() && folders.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(
-                            "此目录没有子文件夹，可直接选择。",
-                            color = CloudMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        Text("此目录没有子文件夹，可直接选择。", color = CloudMuted, style = CloudType.bodySmall)
                     }
-                else LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
-                ) {
-                    items(folders, key = { it.identity }, contentType = { "folder" }) { n ->
-                        Surface(
-                            shape = CloudShape.md,
-                            color = CloudColors.cardSurfaceMuted,
-                            border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
-                            modifier =
-                                Modifier.fillMaxWidth().heightIn(min = CloudSpacing.fab).pressable {
-                                    path = n.path
-                                    input = path
-                                },
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = CloudSpacing.insetSmall, vertical = CloudSpacing.insetSmall),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth().cloudScrollPhysics(hapticEnd = false),
+                        overscrollEffect = null,
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
+                    ) {
+                        items(folders, key = { it.identity }, contentType = { "folder" }) { n ->
+                            CloudCard(
+                                cornerRadius = CloudRadius.md,
+                                containerColor = CloudColors.cardSurfaceMuted,
+                                pressFeedback = PressFeedbackType.Sink,
+                                onClick = { path = n.path; input = path },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = CloudSpacing.fab),
                             ) {
-                                CloudIconBadge(
-                                    "folder",
-                                    CloudColors.folder,
-                                    CloudColors.folderContainer,
-                                    boxSize = CloudSpacing.xxl,
-                                    iconSize = CloudSpacing.smallIcon,
-                                    shape = CloudShape.sm,
-                                )
-                                Text(
-                                    n.name,
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
+                                Row(
+                                    Modifier.padding(horizontal = CloudSpacing.insetSmall, vertical = CloudSpacing.insetSmall),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(CloudSpacing.insetSmall),
+                                ) {
+                                    CloudIconBadge(
+                                        "folder",
+                                        CloudColors.folder,
+                                        CloudColors.folderContainer,
+                                        boxSize = CloudSpacing.xxl,
+                                        iconSize = CloudSpacing.smallIcon,
+                                        cornerRadius = CloudRadius.sm,
+                                    )
+                                    Text(
+                                        n.name,
+                                        Modifier.weight(1f),
+                                        style = CloudType.bodyMedium,
+                                        color = CloudColors.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
+                                }
                             }
                         }
                     }
                 }
                 Text(
                     "目标路径：${model.api.displayPath(path)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = CloudType.bodySmall,
                     color = CloudMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -359,54 +424,52 @@ fun DestinationDialog(
                 Text("选择此目录")
             }
         },
-        dismissButton = { ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") } },
+        dismissButton = {
+            ActionButton(modifier = Modifier.fillMaxWidth(), secondary = true, onClick = close) { Text("取消") }
+        },
     )
 }
 
 @Composable
 internal fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit) {
     val context = LocalContext.current
-    val rows =
-        listOf(
-            "名称" to node.name,
-            "路径" to node.path,
-            "类型" to if (node.directory) "文件夹" else node.extension.uppercase().ifBlank { "文件" },
-            "大小" to bytes(node.size),
-            "修改时间" to date(node.modified),
-            "文件 ID" to node.remoteId,
-            (if (node.provider == "115") "SHA1" else "MD5") to
-                (if (node.provider == "115") node.sha1 else node.md5).ifBlank { "未提供" },
-        )
+    val rows = listOf(
+        "名称" to node.name,
+        "路径" to node.path,
+        "类型" to if (node.directory) "文件夹" else node.extension.uppercase().ifBlank { "文件" },
+        "大小" to bytes(node.size),
+        "修改时间" to date(node.modified),
+        "文件 ID" to node.remoteId,
+        (if (node.provider == "115") "SHA1" else "MD5") to
+            (if (node.provider == "115") node.sha1 else node.md5).ifBlank { "未提供" },
+    )
     CloudDialog(
         onDismissRequest = close,
         sheet = true,
-        title = { Text("文件信息") },
+        title = { Text("文件信息", style = CloudType.titleLarge, color = CloudColors.primary) },
         text = {
-            Surface(
-                shape = CloudShape.md,
-                color = CloudColors.cardSurfaceMuted,
-                border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
+            CloudCard(
+                cornerRadius = CloudRadius.md,
+                containerColor = CloudColors.cardSurfaceMuted,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     Modifier.verticalScroll(rememberScrollState()).padding(CloudSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                 ) {
-                    rows.forEach { (label, value) ->
-                        Column(Modifier.fillMaxWidth().clickable(enabled = value.isNotBlank() && value != "未提供") {
-                            context.copyPlainText(label, value, "已复制$label")
-                        }.heightIn(min = CloudSpacing.touch), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CloudMuted,
-                            )
-                            Text(
-                                value,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                    rows.forEachIndexed { index, (label, value) ->
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = value.isNotBlank() && value != "未提供") {
+                                    context.copyPlainText(label, value, "已复制$label")
+                                }
+                                .heightIn(min = CloudSpacing.touch),
+                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                        ) {
+                            Text(label, style = CloudType.labelSmall, color = CloudMuted)
+                            Text(value, style = CloudType.bodySmall, color = CloudColors.primary)
                         }
+                        if (index < rows.lastIndex) CloudInsetDivider(startIndent = CloudSpacing.none)
                     }
                 }
             }
@@ -416,24 +479,24 @@ internal fun FileInfoDialog(node: Node, close: () -> Unit, download: () -> Unit)
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, start: () -> Unit) {
     CloudSheet({ model.pendingDownloads = null }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.inset).padding(bottom = CloudSpacing.xl)) {
-            Text("下载到设备", style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.xs).padding(bottom = CloudSpacing.xl)) {
+            Text("下载到设备", style = CloudType.titleLarge, color = CloudColors.primary)
             Text(
                 "已选 ${model.pendingDownloads.orEmpty().size} 个项目" +
                     if (model.pendingDownloads.orEmpty().mixed) " · 按百度网盘和 115 网盘分目录保存" else "",
-                style = MaterialTheme.typography.bodySmall,
+                style = CloudType.bodySmall,
                 color = CloudMuted,
                 modifier = Modifier.padding(top = CloudSpacing.compact, bottom = CloudSpacing.smallIcon),
             )
-            Surface(
+            CloudCard(
+                cornerRadius = CloudRadius.task,
+                containerColor = CloudColors.cardSurfaceMuted,
+                pressFeedback = PressFeedbackType.Sink,
                 onClick = choose,
-                shape = CloudShape.task,
-                color = CloudColors.cardSurfaceMuted,
-                border = BorderStroke(CloudSpacing.hairline, CloudColors.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(CloudSpacing.control),
@@ -446,23 +509,19 @@ internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, sta
                         CloudColors.folderContainer,
                         boxSize = CloudSpacing.tileIcon,
                         iconSize = CloudSpacing.inset,
-                        shape = CloudShape.md,
+                        cornerRadius = CloudRadius.md,
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke)) {
-                        Text("保存位置", style = MaterialTheme.typography.labelSmall, color = CloudMuted)
+                        Text("保存位置", style = CloudType.labelSmall, color = CloudMuted)
                         Text(
                             model.downloadFolderName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = CloudType.bodyMedium,
+                            color = CloudColors.primary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    CloudPillTag(
-                        "更改",
-                        CloudBlue,
-                        MaterialTheme.colorScheme.primaryContainer,
-                    )
+                    CloudPillTag("更改", CloudBlue, MiuixTheme.colorScheme.primaryContainer)
                 }
             }
             Spacer(Modifier.height(CloudSpacing.smallIcon))
@@ -472,42 +531,31 @@ internal fun DownloadDestinationSheet(model: CloudModel, choose: () -> Unit, sta
             ) {
                 Text(
                     if (model.downloadTree.isBlank()) "选择下载目录" else "开始下载",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = CloudType.labelLarge,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FileSelectionTopBar(
     model: CloudModel,
-    expandedHeight: Dp = CloudSpacing.touch,
-    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+    defaultWindowInsetsPadding: Boolean = false,
 ) {
-    TopAppBar(
-        title = {
-            Text(
-                "已选 ${model.selected.size} 项",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
+    SmallTopAppBar(
+        title = "已选 ${model.selected.size} 项",
+        color = CloudBg,
+        defaultWindowInsetsPadding = defaultWindowInsetsPadding,
         navigationIcon = {
             IconButton(
                 onClick = { model.selected = emptySet() },
-                modifier = Modifier.semantics { contentDescription = "退出多选" },
+                modifier = Modifier.padding(start = CloudSpacing.sm).semantics { contentDescription = "退出多选" },
             ) {
-                CloudIcon("close")
+                CloudIcon("close", CloudColors.primary, CloudSpacing.icon)
             }
         },
-        expandedHeight = expandedHeight,
-        windowInsets = windowInsets,
         modifier = Modifier.testTag("compactTopBar"),
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = CloudBg),
     )
 }
 
@@ -520,64 +568,66 @@ internal fun SelectionActionBar(
     var more by remember { mutableStateOf(false) }
     val nodes = model.selection()
     LaunchedEffect(model.selected) { more = false }
-    Surface(color = androidx.compose.ui.graphics.Color.Transparent) {
-        Column(
+    Column(
+        Modifier.fillMaxWidth()
+            .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
+            .testTag("selectionActionBar"),
+    ) {
+        Row(
             Modifier.fillMaxWidth()
-                .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
-                .testTag("selectionActionBar")
+                .heightIn(min = CloudSpacing.navigation)
+                .padding(horizontal = CloudSpacing.compact),
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = CloudSpacing.navigation).padding(horizontal = CloudSpacing.compact)) {
-                listOf(
-                        Triple("copy", "copy", "复制"),
-                        Triple("move", "move", "移动"),
-                        Triple("selectAll", "select", "全选"),
-                        Triple("invert", "transfer", "反选"),
-                        Triple("more", "more", "更多"),
-                    )
-                    .forEach { (id, icon, label) ->
-                        Box(Modifier.weight(1f)) {
-                            val blocked = nodes.mixed && id in setOf("copy", "move")
-                            val tint = CloudBlue
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .alpha(if (blocked) .38f else 1f)
-                                    .clip(CloudShape.md)
-                                    .clickable(enabled = !model.busy && nodes.isNotEmpty()) {
-                                        when (id) {
-                                            "selectAll" -> model.selectDisplayedFiles()
-                                            "invert" -> model.selectDisplayedFiles(invert = true)
-                                            "more" -> more = true
-                                            else -> action(id, nodes)
-                                        }
-                                    }
-                                    .padding(vertical = CloudSpacing.sm)
-                                    .semantics { contentDescription = "已选文件$label" },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke),
-                            ) {
-                                CloudIcon(icon, if (model.busy) CloudMuted else tint, CloudSpacing.icon)
-                                Text(
-                                    label,
-                                    color = if (model.busy) CloudMuted else tint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                )
+            listOf(
+                Triple("copy", "copy", "复制"),
+                Triple("move", "move", "移动"),
+                Triple("selectAll", "select", "全选"),
+                Triple("invert", "transfer", "反选"),
+                Triple("more", "more", "更多"),
+            ).forEach { (id, icon, label) ->
+                Box(Modifier.weight(1f)) {
+                    val blocked = nodes.mixed && id in setOf("copy", "move")
+                    val tint = CloudBlue
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .alpha(if (blocked) .38f else 1f)
+                            .clip(CloudShape.md)
+                            .pressable(enabled = !model.busy && nodes.isNotEmpty()) {
+                                when (id) {
+                                    "selectAll" -> model.selectDisplayedFiles()
+                                    "invert" -> model.selectDisplayedFiles(invert = true)
+                                    "more" -> more = true
+                                    else -> action(id, nodes)
+                                }
                             }
-                            if (id == "more")
-                                FileActionsMenu(
-                                    nodes,
-                                    more && !model.busy,
-                                    { more = false },
-                                    action = { name ->
-                                        more = false
-                                        action(name, nodes)
-                                    },
-                                    select = { more = false },
-                                    overflowOnly = true,
-                                )
-                        }
+                            .padding(vertical = CloudSpacing.sm)
+                            .semantics { contentDescription = "已选文件$label" },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.stroke),
+                    ) {
+                        CloudIcon(icon, if (model.busy) CloudMuted else tint, CloudSpacing.icon)
+                        Text(
+                            label,
+                            color = if (model.busy) CloudMuted else tint,
+                            style = CloudType.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
                     }
+                    if (id == "more") {
+                        FileActionsMenu(
+                            nodes = nodes,
+                            expanded = more && !model.busy,
+                            close = { more = false },
+                            action = { name ->
+                                more = false
+                                action(name, nodes)
+                            },
+                            select = { more = false },
+                            overflowOnly = true,
+                        )
+                    }
+                }
             }
         }
     }
@@ -597,11 +647,16 @@ internal fun FileActionsMenu(
     val palette = CloudColors
     CloudSheet(close) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = CloudSpacing.inset).padding(bottom = CloudSpacing.xl),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CloudSpacing.xs)
+                .padding(bottom = CloudSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+            ) {
                 if (single != null) {
                     val (icon, tint, background) = palette.fileBadge(single)
                     CloudIconBadge(icon, tint, background)
@@ -609,18 +664,34 @@ internal fun FileActionsMenu(
                     CloudIconBadge("select", CloudBlue, palette.selectedSurface)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                    Text(single?.name ?: "已选 ${nodes.size} 项", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        single?.name ?: "已选 ${nodes.size} 项",
+                        style = CloudType.titleMedium,
+                        color = palette.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (single != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             ProviderBadge(CloudProvider.from(single.provider))
-                            Text(if (single.directory) "文件夹" else "${bytes(single.size)} · ${date(single.modified)}", style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                            Text(
+                                if (single.directory) "文件夹" else "${bytes(single.size)} · ${date(single.modified)}",
+                                style = CloudType.bodySmall,
+                                color = CloudMuted,
+                            )
                         }
                     } else {
                         val totalBytes = remember(nodes) { nodes.filterNot { it.directory }.sumOf { it.size } }
                         val summary = if (nodes.mixed) "跨网盘 · 共 ${nodes.size} 个项目"
-                            else "${CloudProvider.from(nodes.first().provider).label} · 共 ${nodes.size} 个项目"
-                        Text(if (totalBytes > 0) "$summary · ${bytes(totalBytes)}" else summary,
-                            style = MaterialTheme.typography.bodySmall, color = CloudMuted)
+                        else "${CloudProvider.from(nodes.first().provider).label} · 共 ${nodes.size} 个项目"
+                        Text(
+                            if (totalBytes > 0) "$summary · ${bytes(totalBytes)}" else summary,
+                            style = CloudType.bodySmall,
+                            color = CloudMuted,
+                        )
                     }
                 }
             }
@@ -641,20 +712,33 @@ internal fun FileActionsMenu(
                 quickActions.forEach { (id, iconLabel, colors) ->
                     val (icon, label) = iconLabel
                     val blocked = nodes.mixed && id in setOf("move", "copy", "share") || id == "rename" && single == null
-                    Surface(
-                        shape = CloudShape.md,
-                        color = palette.cardSurfaceMuted,
-                        border = BorderStroke(CloudSpacing.hairline, palette.cardBorder),
-                        modifier = Modifier.weight(1f).alpha(if (blocked) .38f else 1f)
-                            .clip(CloudShape.md).pressable { action(id) },
+                    CloudCard(
+                        cornerRadius = CloudRadius.md,
+                        containerColor = palette.cardSurfaceMuted,
+                        pressFeedback = PressFeedbackType.Sink,
+                        onClick = { action(id) },
+                        modifier = Modifier.weight(1f).alpha(if (blocked) .38f else 1f),
                     ) {
                         Column(
-                            Modifier.padding(vertical = CloudSpacing.md, horizontal = CloudSpacing.xs),
+                            Modifier.fillMaxWidth().padding(vertical = CloudSpacing.md, horizontal = CloudSpacing.xs),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(CloudSpacing.compact),
                         ) {
-                            CloudIconBadge(icon, colors.first, colors.second, boxSize = CloudSpacing.handle, iconSize = CloudSpacing.smallIcon, shape = CloudShape.sm)
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = palette.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            CloudIconBadge(
+                                icon,
+                                colors.first,
+                                colors.second,
+                                boxSize = CloudSpacing.handle,
+                                iconSize = CloudSpacing.smallIcon,
+                                cornerRadius = CloudRadius.sm,
+                            )
+                            Text(
+                                label,
+                                style = CloudType.labelMedium,
+                                color = palette.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -674,37 +758,44 @@ internal fun FileActionsMenu(
                 }
             }
             if (operations.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .clip(CloudShape.lg)
-                        .background(palette.cardSurfaceMuted, CloudShape.lg)
-                        .border(CloudSpacing.hairline, palette.cardBorder, CloudShape.lg),
+                CloudCard(
+                    cornerRadius = CloudRadius.lg,
+                    containerColor = palette.cardSurfaceMuted,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     operations.forEachIndexed { index, (id, iconLabel, colors) ->
                         val (icon, label) = iconLabel
                         val blocked = nodes.mixed && id == "copy" || id == "rename" && single == null
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .heightIn(min = CloudSpacing.toolbar)
-                                .alpha(if (blocked) .38f else 1f)
-                                .pressable { if (id == "select") select() else action(id) }
-                                .padding(horizontal = CloudSpacing.md, vertical = CloudSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.md),
-                        ) {
-                            CloudIconBadge(icon, colors.first, colors.second, boxSize = CloudSpacing.xxl, iconSize = CloudSpacing.smallIcon, shape = CloudShape.sm)
-                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = palette.primary)
-                            CloudIcon("chevron", CloudMuted, CloudSpacing.lg)
+                        ArrowPreference(
+                            title = label,
+                            modifier = Modifier.alpha(if (blocked) .38f else 1f),
+                            startAction = {
+                                Box(Modifier.padding(end = CloudSpacing.md)) {
+                                    CloudIconBadge(
+                                        icon,
+                                        colors.first,
+                                        colors.second,
+                                        boxSize = CloudSpacing.xxl,
+                                        iconSize = CloudSpacing.smallIcon,
+                                        cornerRadius = CloudRadius.sm,
+                                    )
+                                }
+                            },
+                            onClick = { if (id == "select") select() else action(id) },
+                        )
+                        if (index < operations.lastIndex) {
+                            CloudInsetDivider(startIndent = CloudSpacing.toolbar + CloudSpacing.xs)
                         }
-                        if (index < operations.lastIndex) CloudInsetDivider(startIndent = CloudSpacing.toolbar + CloudSpacing.xs)
                     }
                 }
             }
-            Surface(
-                shape = CloudShape.lg,
-                color = palette.dangerContainer,
-                border = BorderStroke(CloudSpacing.hairline, palette.danger.copy(alpha = 0.22f)),
-                modifier = Modifier.fillMaxWidth().clip(CloudShape.lg).pressable { action("delete") },
+            CloudCard(
+                cornerRadius = CloudRadius.lg,
+                containerColor = palette.dangerContainer,
+                borderColor = palette.danger.copy(alpha = 0.22f),
+                pressFeedback = PressFeedbackType.Sink,
+                onClick = { action("delete") },
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.control),
@@ -712,7 +803,7 @@ internal fun FileActionsMenu(
                     horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm, Alignment.CenterHorizontally),
                 ) {
                     CloudIcon("delete", CloudRed, CloudSpacing.inset)
-                    Text("删除", color = CloudRed, style = MaterialTheme.typography.labelLarge)
+                    Text("删除", color = CloudRed, style = CloudType.labelLarge)
                 }
             }
         }

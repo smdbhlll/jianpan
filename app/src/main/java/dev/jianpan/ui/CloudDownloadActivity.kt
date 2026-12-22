@@ -1,9 +1,5 @@
 package dev.jianpan.ui
 
-import dev.jianpan.*
-import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.fillMaxWidth
-
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -11,18 +7,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import dev.jianpan.ActionButton
 import dev.jianpan.CloudApp
+import dev.jianpan.CloudColors
 import dev.jianpan.CloudDialog
+import dev.jianpan.CloudMuted
 import dev.jianpan.CloudTheme
+import dev.jianpan.CloudType
 import dev.jianpan.CookieDialog
 import dev.jianpan.MainActivity
 import dev.jianpan.core.CloudDownloadLink
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.ShareLink
 import dev.jianpan.enableCloudEdgeToEdge
+import top.yukonga.miuix.kmp.basic.Text
 
 /** A separate translucent task for importing magnet and ed2k links. */
 class CloudDownloadActivity : ComponentActivity() {
@@ -51,7 +58,6 @@ class CloudDownloadActivity : ComponentActivity() {
         setContent {
             CloudTheme(transparentWindow = true) {
                 if (dismissed) {
-                    // Launch after the previous composition has disposed its dialog windows.
                     LaunchedEffect(Unit) { finishHostTask() }
                     return@CloudTheme
                 }
@@ -60,13 +66,13 @@ class CloudDownloadActivity : ComponentActivity() {
                 if (validationError.isNotBlank()) {
                     CloudDialog(
                         onDismissRequest = { closeWindow() },
-                        title = { Text("下载链接无效") },
-                        text = { Text(validationError) },
+                        title = { Text("下载链接无效", style = CloudType.titleLarge, color = CloudColors.primary) },
+                        text = { Text(validationError, style = CloudType.bodyMedium, color = CloudMuted) },
                         confirmButton = {
                             ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { closeWindow() }) { Text("关闭") }
                         },
                     )
-                } else
+                } else {
                     key(requestVersion) {
                         CloudDownloadDialog(
                             model,
@@ -77,19 +83,22 @@ class CloudDownloadActivity : ComponentActivity() {
                             closeWindow()
                         }
                     }
-                if (login)
+                }
+                if (login) {
                     CookieDialog({ login = false }, busy = model.busy) { cookie ->
                         model.loginCookie(cookie)
                     }
-                if (model.error.isNotBlank())
+                }
+                if (model.error.isNotBlank()) {
                     CloudDialog(
                         onDismissRequest = { model.error = "" },
-                        title = { Text("操作提示") },
-                        text = { Text(model.error) },
+                        title = { Text("操作提示", style = CloudType.titleLarge, color = CloudColors.primary) },
+                        text = { Text(model.error, style = CloudType.bodyMedium, color = CloudMuted) },
                         confirmButton = {
                             ActionButton(modifier = Modifier.fillMaxWidth(), onClick = { model.error = "" }) { Text("知道了") }
                         },
                     )
+                }
             }
         }
     }
@@ -111,19 +120,14 @@ class CloudDownloadActivity : ComponentActivity() {
     }
 
     private fun forwardShare(intent: Intent): Boolean {
-        val value =
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-                ?: intent.dataString.orEmpty()
-        if (
-            CloudDownloadLink.looksLikeLink(value) ||
-                runCatching { ShareLink.parse(value) }.isFailure
-        )
-            return false
+        val value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            ?: intent.dataString.orEmpty()
+        if (CloudDownloadLink.looksLikeLink(value) || runCatching { ShareLink.parse(value) }.isFailure) return false
         startActivity(
             Intent(intent)
                 .setClass(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         closeWindow()
         return true
@@ -131,7 +135,6 @@ class CloudDownloadActivity : ComponentActivity() {
 
     private fun closeWindow() {
         if (dismissed) return
-        // Let Compose remove its dialog before asking the system to finish the host task.
         dismissed = true
         if (!hasContent) finishHostTask()
     }
@@ -149,16 +152,14 @@ class CloudDownloadActivity : ComponentActivity() {
             requestVersion++
             return
         }
-        val text =
-            intent.dataString
-                ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-                ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val text = intent.dataString
+            ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
         validationError = ""
         runCatching {
             if (intent.action == Intent.ACTION_VIEW) CloudDownloadLink.parse(text)
             else CloudDownloadLink.fromText(text)
-        }
-            .onSuccess { incoming = it.url }
+        }.onSuccess { incoming = it.url }
             .onFailure { validationError = it.message ?: "无法读取下载链接" }
         requestVersion++
     }

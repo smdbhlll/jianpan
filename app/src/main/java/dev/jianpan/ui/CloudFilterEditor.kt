@@ -1,28 +1,51 @@
 package dev.jianpan.ui
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import dev.jianpan.*
-import dev.jianpan.core.*
-import kotlinx.coroutines.*
+import dev.jianpan.ActionButton
+import dev.jianpan.CloudColors
+import dev.jianpan.CloudDropdownMenu
+import dev.jianpan.CloudMenuChoice
+import dev.jianpan.CloudMenuNote
+import dev.jianpan.CloudMuted
+import dev.jianpan.CloudRed
+import dev.jianpan.CloudSpacing
+import dev.jianpan.CloudSwitch
+import dev.jianpan.CloudTextButton
+import dev.jianpan.CloudTextField
+import dev.jianpan.CloudType
+import dev.jianpan.core.MagnetFileFilter
+import dev.jianpan.core.MagnetFileType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 internal fun CloudFilterSettings(model: CloudModel, saved: () -> Unit) {
     val owner = model.app.session.accountId()
     val profile = model.app.profile.id
-    var draft by
-        rememberSaveable(owner) {
-            mutableStateOf(model.app.cloudDownloadDefaults.filter(owner).json().toString())
-        }
+    var draft by rememberSaveable(owner) {
+        mutableStateOf(model.app.cloudDownloadDefaults.filter(owner).json().toString())
+    }
     val filter = remember(draft) { MagnetFileFilter.from(JSONObject(draft)) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -42,7 +65,7 @@ internal fun CloudFilterSettings(model: CloudModel, saved: () -> Unit) {
                     check(
                         owner.isNotBlank() &&
                             owner == model.app.session.accountId() &&
-                            profile == model.app.profile.id
+                            profile == model.app.profile.id,
                     ) {
                         "账号已变化，请重新打开过滤设置"
                     }
@@ -58,7 +81,7 @@ internal fun CloudFilterSettings(model: CloudModel, saved: () -> Unit) {
             }
         }
     }
-    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+    if (error.isNotBlank()) Text(error, color = CloudRed, style = CloudType.bodySmall)
 }
 
 @Composable
@@ -75,7 +98,7 @@ internal fun CloudToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
     ) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(label, Modifier.weight(1f), style = CloudType.bodyMedium, color = CloudColors.primary)
         CloudSwitch(checked, enabled)
     }
 }
@@ -94,7 +117,8 @@ internal fun CloudFilterEditor(
     if (filter.enabled) {
         Box {
             var menu by remember { mutableStateOf(false) }
-            ActionButton(secondary = true,
+            ActionButton(
+                secondary = true,
                 onClick = { menu = true },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -115,12 +139,12 @@ internal fun CloudFilterEditor(
         Text(
             if (filter.beforeDownload) "先读取文件清单再提交，可能需要等待解析。"
             else "先提交全部文件，完成后在独立子目录内整理；不匹配文件移入回收站。",
-            style = MaterialTheme.typography.bodySmall,
+            style = CloudType.bodySmall,
             color = CloudMuted,
         )
         Text(
             "按单个文件筛选，所有已填条件同时满足才会保留。",
-            style = MaterialTheme.typography.bodySmall,
+            style = CloudType.bodySmall,
             color = CloudMuted,
         )
         fun message(key: String, fallback: String) = errors[key] ?: fallback
@@ -129,8 +153,8 @@ internal fun CloudFilterEditor(
             { change(filter.copy(include = it)) },
             Modifier.fillMaxWidth(),
             enabled = enabled,
-            label = { Text("包含关键词") },
-            supportingText = { Text(message("keywords", "逗号分隔，命中任一；忽略大小写")) },
+            label = { Text("包含关键词", style = CloudType.bodySmall) },
+            supportingText = { Text(message("keywords", "逗号分隔，命中任一；忽略大小写"), style = CloudType.bodySmall) },
             isError = errors.containsKey("keywords"),
             maxLines = 3,
         )
@@ -139,8 +163,8 @@ internal fun CloudFilterEditor(
             { change(filter.copy(exclude = it)) },
             Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
-            label = { Text("排除关键词") },
-            supportingText = { Text("命中任一即排除，例如 sample, 预告") },
+            label = { Text("排除关键词", style = CloudType.bodySmall) },
+            supportingText = { Text("命中任一即排除，例如 sample, 预告", style = CloudType.bodySmall) },
             maxLines = 3,
         )
         CloudTextField(
@@ -148,15 +172,15 @@ internal fun CloudFilterEditor(
             { change(filter.copy(regex = it)) },
             Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
-            label = { Text("文件名正则") },
-            supportingText = { Text(message("regex", "留空不限；默认忽略大小写")) },
+            label = { Text("文件名正则", style = CloudType.bodySmall) },
+            supportingText = { Text(message("regex", "留空不限；默认忽略大小写"), style = CloudType.bodySmall) },
             isError = errors.containsKey("regex"),
             maxLines = 3,
         )
         Box {
             var menu by remember { mutableStateOf(false) }
-            TextButton(onClick = { menu = true }, enabled = enabled) {
-                Text(if (filter.excludeRegex) "正则：排除匹配" else "正则：保留匹配")
+            CloudTextButton(onClick = { menu = true }, enabled = enabled) {
+                Text(if (filter.excludeRegex) "正则：排除匹配" else "正则：保留匹配", style = CloudType.labelMedium)
             }
             CloudDropdownMenu(menu, { menu = false }) {
                 CloudMenuChoice("保留匹配", !filter.excludeRegex) {
@@ -175,7 +199,7 @@ internal fun CloudFilterEditor(
                 { change(filter.copy(min = it)) },
                 Modifier.weight(1f),
                 enabled = enabled,
-                label = { Text("最小大小") },
+                label = { Text("最小大小", style = CloudType.bodySmall) },
                 singleLine = true,
                 isError = errors.containsKey("min"),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -185,23 +209,19 @@ internal fun CloudFilterEditor(
                 { change(filter.copy(max = it)) },
                 Modifier.weight(1f),
                 enabled = enabled,
-                label = { Text("最大大小") },
+                label = { Text("最大大小", style = CloudType.bodySmall) },
                 singleLine = true,
                 isError = errors.containsKey("max"),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         }
         (errors["min"] ?: errors["max"])?.let {
-            Text(
-                it,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(it, color = CloudRed, style = CloudType.bodySmall)
         }
         Box {
             var menu by remember { mutableStateOf(false) }
-            TextButton(onClick = { menu = true }, enabled = enabled) {
-                Text("大小单位：${filter.unit} · 留空不限")
+            CloudTextButton(onClick = { menu = true }, enabled = enabled) {
+                Text("大小单位：${filter.unit} · 留空不限", style = CloudType.labelMedium)
             }
             CloudDropdownMenu(menu, { menu = false }) {
                 listOf("MB", "GB").forEach { unit ->
@@ -214,7 +234,8 @@ internal fun CloudFilterEditor(
         }
         Box {
             var menu by remember { mutableStateOf(false) }
-            ActionButton(secondary = true,
+            ActionButton(
+                secondary = true,
                 onClick = { menu = true },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -223,7 +244,7 @@ internal fun CloudFilterEditor(
                     "文件类型：" +
                         if (filter.types.isEmpty())
                             (if (filter.extensionSet().isEmpty()) "全部" else "自定义")
-                        else filter.types.joinToString("、") { it.label }
+                        else filter.types.joinToString("、") { it.label },
                 )
             }
             CloudDropdownMenu(menu, { menu = false }) {
@@ -236,10 +257,8 @@ internal fun CloudFilterEditor(
                     CloudMenuChoice(type.label, type in filter.types) {
                         change(
                             filter.copy(
-                                types =
-                                    if (type in filter.types) filter.types - type
-                                    else filter.types + type
-                            )
+                                types = if (type in filter.types) filter.types - type else filter.types + type,
+                            ),
                         )
                     }
                 }
@@ -250,8 +269,8 @@ internal fun CloudFilterEditor(
             { change(filter.copy(extensions = it)) },
             Modifier.fillMaxWidth().padding(top = CloudSpacing.sm),
             enabled = enabled,
-            label = { Text("自定义扩展名") },
-            supportingText = { Text(message("extensions", "逗号分隔；与已选类型合并，例如 mkv, srt")) },
+            label = { Text("自定义扩展名", style = CloudType.bodySmall) },
+            supportingText = { Text(message("extensions", "逗号分隔；与已选类型合并，例如 mkv, srt"), style = CloudType.bodySmall) },
             isError = errors.containsKey("extensions"),
             maxLines = 2,
         )

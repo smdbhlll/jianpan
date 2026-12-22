@@ -1,3 +1,6 @@
+Miuix / compose-miuix-ui contributors · Apache 2.0
+https://github.com/compose-miuix-ui/miuix
+
 Material Symbols Rounded / Google LLC · Apache 2.0
 https://fonts.google.com/icons · licenses/Google-Material-Icons.txt
 
