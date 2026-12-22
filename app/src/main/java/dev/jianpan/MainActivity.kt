@@ -99,6 +99,7 @@ import dev.jianpan.ui.ResourceTab
 import dev.jianpan.ui.SearchReveal
 import dev.jianpan.ui.SettingsScreen
 import dev.jianpan.ui.TextPreviewDialog
+import dev.jianpan.ui.TransferTabs
 import dev.jianpan.ui.TransfersScreen
 import dev.jianpan.ui.mixed
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -622,11 +623,11 @@ private fun CloudScreenContent(
                         FAVORITES -> "收藏"
                         else -> "设置"
                     }
-                    val expandableTitle = !LocalWide.current && (page == TRANSFER || page == SETTINGS)
+                    val expandableTitle = !LocalWide.current && page == SETTINGS
                     val scrollBehavior = key(page, model.path, model.fusion.source, model.grid) {
                         MiuixScrollBehavior(
                             rememberTopAppBarState(
-                                initialHeightOffsetLimit = if (hasSearch) 0f else -Float.MAX_VALUE,
+                                initialHeightOffsetLimit = if (expandableTitle) -Float.MAX_VALUE else 0f,
                             ),
                         )
                     }
@@ -634,6 +635,12 @@ private fun CloudScreenContent(
                         SideEffect {
                             scrollBehavior.state.heightOffsetLimit = 0f
                             scrollBehavior.state.heightOffset = 0f
+                        }
+                    }
+                    LaunchedEffect(page, model.transferTab) {
+                        if (page == TRANSFER) {
+                            scrollBehavior.state.heightOffset = 0f
+                            scrollBehavior.state.contentOffset = 0f
                         }
                     }
                     val filesListState = model.listState(false)
@@ -752,6 +759,9 @@ private fun CloudScreenContent(
                                         }
                                     },
                                     bottomContent = {
+                                        if (page == TRANSFER) {
+                                            TransferTabs(model) { create("tasks", CloudProvider.CLOUD115) }
+                                        }
                                         if (page == RESOURCES) {
                                             ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                                         }

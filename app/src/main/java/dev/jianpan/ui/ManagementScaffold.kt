@@ -27,6 +27,7 @@ import dev.jianpan.CloudSpacing
 import dev.jianpan.CloudTextButton
 import dev.jianpan.CloudType
 import dev.jianpan.LocalPageScrollBehavior
+import dev.jianpan.LocalTopBarPadding
 import dev.jianpan.loadingPulse
 import dev.jianpan.rememberMiuixBackdrop
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -56,7 +57,11 @@ fun ManagementScaffold(
     content: @Composable BoxScope.() -> Unit,
 ) {
     BackHandler { if (canGoBack) close() }
-    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
+    if (embedded) {
+        CloudRefresh(refreshing, refresh, inset = LocalTopBarPadding.current, content = content)
+        return
+    }
+    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState(initialHeightOffsetLimit = 0f))
     val backdrop = rememberMiuixBackdrop()
     val surfaceColor = CloudBg
     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
@@ -65,46 +70,43 @@ fun ManagementScaffold(
         contentWindowInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
         containerColor = CloudBg,
         topBar = {
-            if (!embedded) {
-                GlassTopAppBar(
-                    title = title,
-                    largeTitle = title,
-                    expandable = false,
-                    progressiveBlur = backdrop != null,
-                    backdrop = backdrop,
-                    scrollBehavior = scrollBehavior,
-                    bandBrush = bandBrush,
-                    defaultWindowInsetsPadding = false,
-                    navigationIcon = {
-                        GlassIconButton(
-                            onClick = { if (canGoBack) close() },
-                            modifier = Modifier.semantics { contentDescription = "返回设置" },
-                        ) {
-                            CloudIcon("back", CloudColors.primary, CloudSpacing.icon)
-                        }
-                    },
-                    actions = {
-                        actions()
-                        CloudTextButton(onClick = refresh, enabled = !refreshing) {
-                            Text("刷新", style = CloudType.labelMedium)
-                        }
-                    },
-                )
-            }
+            GlassTopAppBar(
+                title = title,
+                largeTitle = title,
+                expandable = false,
+                progressiveBlur = backdrop != null,
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                bandBrush = bandBrush,
+                defaultWindowInsetsPadding = false,
+                navigationIcon = {
+                    GlassIconButton(
+                        onClick = { if (canGoBack) close() },
+                        modifier = Modifier.semantics { contentDescription = "返回设置" },
+                    ) {
+                        CloudIcon("back", CloudColors.primary, CloudSpacing.icon)
+                    }
+                },
+                actions = {
+                    actions()
+                    CloudTextButton(onClick = refresh, enabled = !refreshing) {
+                        Text("刷新", style = CloudType.labelMedium)
+                    }
+                },
+            )
         },
         bottomBar = bottomBar,
     ) { padding ->
         CompositionLocalProvider(LocalPageScrollBehavior provides scrollBehavior) {
             Box(
                 Modifier.fillMaxSize()
-                    .then(if (backdrop != null && !embedded) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                     .background(CloudBg)
                     .padding(padding)
-                    .loadingPulse(refreshing && !embedded),
+                    .loadingPulse(refreshing),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                if (embedded) CloudRefresh(refreshing, refresh, content = content)
-                else Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
+                Box(Modifier.widthIn(max = CloudSpacing.contentWidth).fillMaxSize(), content = content)
             }
         }
     }

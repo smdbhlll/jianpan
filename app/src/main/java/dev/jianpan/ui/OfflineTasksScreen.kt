@@ -1,6 +1,7 @@
 package dev.jianpan.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +45,10 @@ import dev.jianpan.CloudSpacing
 import dev.jianpan.CloudTextButton
 import dev.jianpan.CloudType
 import dev.jianpan.EmptyContent
+import dev.jianpan.LocalClearance
 import dev.jianpan.LocalPageScrollBehavior
+import dev.jianpan.LocalTopBarPadding
+import dev.jianpan.Motion
 import dev.jianpan.SmoothProgress
 import dev.jianpan.cloudHorizontalPhysics
 import dev.jianpan.cloudScrollPhysics
@@ -68,6 +71,8 @@ import dev.jianpan.transfer.CLOUD_QUEUED
 import dev.jianpan.transfer.CLOUD_REVIEW
 import dev.jianpan.transfer.CLOUD_SENDING
 import dev.jianpan.transfer.CloudCleanupWorker
+import dev.jianpan.transfer.CloudSubmission
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -89,39 +94,70 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
     val nextPage = pages.lastOrNull()?.nextPage
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var pulled by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var updated by remember { mutableLongStateOf(0L) }
     var filter by rememberSaveable { mutableStateOf("全部") }
+    LaunchedEffect(loading, pulled) {
+        if (pulled && !loading) {
+            delay(Motion.fast.toLong())
+            pulled = false
+        }
+    }
     val submissions by model.app.cloudSubmissions.state.collectAsState()
-    val local = submissions.filter {
-        it.profile == model.app.profile.id && it.owner == model.app.session.accountId()
+    val activeProfile = model.app.profile.id
+    val activeOwner = model.app.session.accountId()
+    val local = remember(submissions, activeProfile, activeOwner) {
+        submissions.filter { it.profile == activeProfile && it.owner == activeOwner }
     }
-    fun matching(remote: CloudTask115) = local.lastOrNull {
-        runCatching { CloudDownloadLink.parse(it.magnet).hash.equals(remote.hash, true) }
-            .getOrDefault(false) &&
-            (it.folder == null ||
-                remote.directoryId.isBlank() ||
-                Pan115Api.directoryId(it.folder.path) == remote.directoryId)
+    val indexedSubmissions = remember(local) {
+        local.map { sub ->
+            val hash = runCatching { CloudDownloadLink.parse(sub.magnet).hash.lowercase(Locale.ROOT) }.getOrDefault("")
+            val dirId = sub.folder?.path?.let { runCatching { Pan115Api.directoryId(it) }.getOrNull() }
+            Triple(sub, hash, dirId)
+        }
     }
-    val unmatched = local.filter {
-        it.needsCleanup &&
-            tasks.none { remote -> matching(remote)?.id == it.id } &&
+    val matchedByTask = remember(tasks, indexedSubmissions) {
+        if (indexedSubmissions.isEmpty() || tasks.isEmpty()) emptyMap()
+        else {
+            val byHash = indexedSubmissions.filter { it.second.isNotEmpty() }.groupBy { it.second }
+            buildMap<String, CloudSubmission>(tasks.size) {
+                for (remote in tasks) {
+                    val candidates = byHash[remote.hash.lowercase(Locale.ROOT)] ?: continue
+                    val hit = candidates.lastOrNull { (_, _, dirId) ->
+                        dirId == null || remote.directoryId.isBlank() || dirId == remote.directoryId
+                    }?.first
+                    if (hit != null) put(remote.hash.ifBlank { remote.name }, hit)
+                }
+            }
+        }
+    }
+    val matchedIds = remember(matchedByTask) {
+        matchedByTask.values.mapTo(hashSetOf()) { it.id }
+    }
+    val unmatched = remember(local, matchedIds, filter) {
+        local.filter {
+            it.needsCleanup &&
+                it.id !in matchedIds &&
+                when (filter) {
+                    "进行中" ->
+                        it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING, CLOUD_BLOCKED) ||
+                            it.cleanup in setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED)
+                    "已完成" -> it.cleanup == CLEANUP_DONE
+                    "失败" -> it.status == CLOUD_REVIEW || it.cleanup == CLEANUP_FAILED
+                    else -> true
+                }
+        }.takeLast(20).reversed()
+    }
+    val visibleTasks = remember(tasks, filter) {
+        tasks.filter { task ->
             when (filter) {
-                "进行中" ->
-                    it.status in setOf(CLOUD_QUEUED, CLOUD_SENDING, CLOUD_BLOCKED) ||
-                        it.cleanup in setOf(CLEANUP_WAITING, CLEANUP_RUNNING, CLEANUP_BLOCKED)
-                "已完成" -> it.cleanup == CLEANUP_DONE
-                "失败" -> it.status == CLOUD_REVIEW || it.cleanup == CLEANUP_FAILED
+                "进行中" -> task.status in 0..1
+                "已完成" -> task.status == 2
+                "失败" -> task.status == -1
                 else -> true
             }
-    }.takeLast(20).reversed()
-    val visibleTasks = tasks.filter { task ->
-        when (filter) {
-            "进行中" -> task.status in 0..1
-            "已完成" -> task.status == 2
-            "失败" -> task.status == -1
-            else -> true
         }
     }
     suspend fun refresh(more: Boolean = false, keepPages: Boolean = false) {
@@ -176,54 +212,79 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
             }
         }
     }
+    val topPadding = if (embedded) LocalTopBarPadding.current else CloudSpacing.none
+    val bottomPadding = if (embedded) LocalClearance.current else CloudSpacing.sm
     ManagementScaffold(
         title = "离线任务列表",
         embedded = embedded,
         close = close,
         refresh = {
             scope.launch {
-                refresh()
-                if (error.isBlank()) listState.scrollToItem(0)
+                if (embedded) pulled = true
+                try {
+                    refresh()
+                    if (error.isBlank()) listState.scrollToItem(0)
+                } finally {
+                    if (pulled && !loading) {
+                        delay(Motion.fast.toLong())
+                        pulled = false
+                    }
+                }
             }
         },
-        refreshing = loading,
+        refreshing = if (embedded) pulled else loading,
     ) {
-        Column(Modifier.fillMaxSize()) {
-            val filterCounts = remember(tasks) {
-                mapOf(
-                    "全部" to tasks.size,
-                    "进行中" to tasks.count { it.status in 0..1 },
-                    "已完成" to tasks.count { it.status == 2 },
-                    "失败" to tasks.count { it.status == -1 },
-                )
-            }
-            LazyRow(
-                modifier = Modifier.cloudHorizontalPhysics(),
-                overscrollEffect = null,
-                contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+        val filterCounts = remember(tasks) {
+            mapOf(
+                "全部" to tasks.size,
+                "进行中" to tasks.count { it.status in 0..1 },
+                "已完成" to tasks.count { it.status == 2 },
+                "失败" to tasks.count { it.status == -1 },
+            )
+        }
+        val updatedLabel = remember(updated) { if (updated > 0) "更新于 ${date(updated)}" else "" }
+        val filterScroll = rememberScrollState()
+        val filterBar: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .cloudHorizontalPhysics()
+                    .horizontalScroll(filterScroll)
+                    .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
-                items(listOf("全部", "进行中", "已完成", "失败"), key = { it }, contentType = { "filter" }) { option ->
+                listOf("全部", "进行中", "已完成", "失败").forEach { option ->
                     CloudChip(option, filter == option, count = filterCounts[option]) { filter = option }
                 }
             }
-            LaunchedEffect(filter) { listState.scrollToItem(0) }
+        }
+        LaunchedEffect(filter) { listState.scrollToItem(0) }
+        Column(Modifier.fillMaxSize()) {
+            if (!embedded) filterBar()
             LazyColumn(
-                Modifier.fillMaxSize().cloudScrollPhysics(LocalPageScrollBehavior.current),
+                Modifier.weight(1f).fillMaxWidth().cloudScrollPhysics(LocalPageScrollBehavior.current),
                 state = listState,
                 overscrollEffect = null,
-                contentPadding = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
+                contentPadding = PaddingValues(
+                    top = topPadding + CloudSpacing.xs,
+                    bottom = bottomPadding,
+                ),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {
+                if (embedded) {
+                    item("filters", "filters") { filterBar() }
+                }
                 item("overview", "overview") {
-                    Column(verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                    Column(
+                        Modifier.padding(horizontal = CloudSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+                    ) {
                         Text(
                             "115 网盘 · 已加载 ${tasks.size} 个任务",
                             style = CloudType.bodySmall,
                             color = CloudMuted,
                         )
-                        if (updated > 0) {
-                            Text("更新于 ${date(updated)}", style = CloudType.bodySmall, color = CloudMuted)
+                        if (updatedLabel.isNotEmpty()) {
+                            Text(updatedLabel, style = CloudType.bodySmall, color = CloudMuted)
                         }
                         if (nextPage != null && filter != "全部") {
                             Text("筛选仅针对已加载任务，可继续加载更多", style = CloudType.bodySmall, color = CloudMuted)
@@ -237,6 +298,7 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
                             color = CloudColors.danger,
                             style = CloudType.bodySmall,
                             modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = CloudSpacing.lg)
                                 .cloudSquircle(CloudColors.dangerContainer, CloudRadius.md)
                                 .padding(CloudSpacing.md),
                         )
@@ -244,7 +306,7 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
                 }
                 if (loaded && visibleTasks.isEmpty() && unmatched.isEmpty()) {
                     item("empty", "empty") {
-                        Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth()) {
+                        Box(Modifier.fillParentMaxHeight(.7f).fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
                             EmptyContent(
                                 if (tasks.isEmpty()) "暂无离线任务"
                                 else if (nextPage != null) "已加载任务中暂无${filter}任务"
@@ -254,51 +316,20 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
                         }
                     }
                 }
-                itemsIndexed(visibleTasks, key = { _, task -> "remote:${task.hash.ifBlank { task.name }}" }, contentType = { _, _ -> "offline" }) { _, task ->
-                    val palette = CloudColors
-                    val dotColor = when (task.status) {
-                        -1 -> palette.danger
-                        2 -> palette.success
-                        in 0..1 -> CloudBlue
-                        else -> CloudMuted
-                    }
-                    CloudCard(cornerRadius = CloudRadius.lg, modifier = Modifier.fillMaxWidth().animateItem()) {
-                        Column(
-                            Modifier.padding(CloudSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                        ) {
-                            Text(
-                                task.name.ifBlank { task.hash },
-                                style = CloudType.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.primary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                            ) {
-                                Box(Modifier.size(CloudSpacing.sm).clip(CircleShape).background(dotColor))
-                                Text(
-                                    "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}",
-                                    style = CloudType.bodySmall,
-                                    color = if (task.status == -1) palette.danger else CloudMuted,
-                                )
-                            }
-                            if (task.status in 0..1) {
-                                SmoothProgress((task.progressPercent / 100).toFloat(), color = CloudBlue)
-                            }
-                            matching(task)?.let { CleanupStatus(model, it) }
-                        }
-                    }
+                items(
+                    visibleTasks,
+                    key = { task -> "remote:${task.hash.ifBlank { task.name }}" },
+                    contentType = { "offline" },
+                ) { task ->
+                    val cleanup = matchedByTask[task.hash.ifBlank { task.name }]
+                    OfflineTaskCard(task = task, cleanup = cleanup, model = model)
                 }
                 if (nextPage != null) {
                     item("next", "next") {
                         CloudTextButton(
                             enabled = !loading,
                             onClick = { scope.launch { refresh(more = true) } },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg),
                         ) {
                             Text(if (loadingMore) "正在加载更多…" else "加载更多任务", style = CloudType.labelMedium)
                         }
@@ -306,32 +337,99 @@ fun OfflineTasksScreen(model: CloudModel, embedded: Boolean = false, close: () -
                 }
                 if (unmatched.isNotEmpty()) {
                     item("local-header", "local-header") {
-                        SmallTitle(text = "本机任务", insideMargin = PaddingValues(vertical = CloudSpacing.xs))
+                        SmallTitle(
+                            text = "本机任务",
+                            insideMargin = PaddingValues(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+                        )
                     }
                 }
                 items(unmatched, key = { "local:${it.id}" }, contentType = { "entry" }) { pending ->
-                    CloudCard(cornerRadius = CloudRadius.lg, modifier = Modifier.fillMaxWidth().animateItem()) {
-                        Column(
-                            Modifier.padding(CloudSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-                        ) {
-                            Text(
-                                pending.label,
-                                style = CloudType.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = CloudColors.primary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(pending.status, style = CloudType.bodySmall, color = CloudMuted)
-                            if (pending.message.isNotBlank()) {
-                                Text(pending.message, style = CloudType.bodySmall, color = CloudColors.primary)
-                            }
-                            CleanupStatus(model, pending)
-                        }
-                    }
+                    LocalPendingTaskCard(pending = pending, model = model)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflineTaskCard(
+    task: CloudTask115,
+    cleanup: CloudSubmission?,
+    model: CloudModel,
+) {
+    val palette = CloudColors
+    val dotColor = when (task.status) {
+        -1 -> palette.danger
+        2 -> palette.success
+        in 0..1 -> CloudBlue
+        else -> CloudMuted
+    }
+    val subtitle = remember(task.statusLabel, task.progressPercent, task.size) {
+        "${task.statusLabel} · ${task.progressPercent.toInt()}% · ${bytes(task.size)}"
+    }
+    CloudCard(
+        cornerRadius = CloudRadius.lg,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg),
+    ) {
+        Column(
+            Modifier.padding(CloudSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+        ) {
+            Text(
+                task.name.ifBlank { task.hash },
+                style = CloudType.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = palette.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+            ) {
+                Box(Modifier.size(CloudSpacing.sm).clip(CircleShape).background(dotColor))
+                Text(
+                    subtitle,
+                    style = CloudType.bodySmall,
+                    color = if (task.status == -1) palette.danger else CloudMuted,
+                )
+            }
+            if (task.status in 0..1) {
+                SmoothProgress((task.progressPercent / 100).toFloat(), color = CloudBlue)
+            }
+            if (cleanup != null) {
+                CleanupStatus(model, cleanup)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalPendingTaskCard(
+    pending: CloudSubmission,
+    model: CloudModel,
+) {
+    CloudCard(
+        cornerRadius = CloudRadius.lg,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg),
+    ) {
+        Column(
+            Modifier.padding(CloudSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+        ) {
+            Text(
+                pending.label,
+                style = CloudType.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = CloudColors.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(pending.status, style = CloudType.bodySmall, color = CloudMuted)
+            if (pending.message.isNotBlank()) {
+                Text(pending.message, style = CloudType.bodySmall, color = CloudColors.primary)
+            }
+            CleanupStatus(model, pending)
         }
     }
 }

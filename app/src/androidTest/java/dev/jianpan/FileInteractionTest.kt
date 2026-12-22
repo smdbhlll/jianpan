@@ -160,6 +160,8 @@ class FileInteractionTest {
                                 if (searching) searches.incrementAndGet()
                                 else listReads.incrementAndGet()
                                 val cid = url.queryParameter("cid") ?: "0"
+                                val offset = url.queryParameter("offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                                val limit = url.queryParameter("limit")?.toIntOrNull()?.coerceAtLeast(1) ?: 200
                                 val rows = items.filter {
                                     if (searching)
                                         it.name.contains(
@@ -167,6 +169,7 @@ class FileInteractionTest {
                                         )
                                     else Pan115Api.directoryId(parentPath(it.path)) == cid
                                 }
+                                val page = rows.drop(offset).take(limit)
                                 json(
                                     JSONObject()
                                         .put("state", true)
@@ -175,7 +178,7 @@ class FileInteractionTest {
                                         .put(
                                             "data",
                                             JSONArray(
-                                                rows.map { n ->
+                                                page.map { n ->
                                                     JSONObject()
                                                         .put(
                                                             if (n.directory) "cid" else "fid",
@@ -183,6 +186,7 @@ class FileInteractionTest {
                                                         )
                                                         .put("n", n.name)
                                                         .put("s", n.size)
+                                                        .put("te", n.modified)
                                                         .put("pc", n.pickCode)
                                                         .put(
                                                             "parent_id",
@@ -710,6 +714,69 @@ class FileInteractionTest {
                 shot("return-after-destroy")
             } finally {
                 ins.runOnMainSync { controller?.release() }
+            }
+        }
+    }
+
+    @Test
+    fun deleteInLargePagedDirectoryPreservesScrollWithoutPartialBatchJumps() {
+        Fixture().use { f ->
+            f.items.add(Node(30, "/30", "大目录", true, provider = "115", remoteId = "30"))
+            for (n in 1..450) {
+                f.items.add(
+                    Node(
+                        (1000 + n).toLong(),
+                        "/30/${1000 + n}",
+                        "文件%03d.txt".format(n),
+                        false,
+                        size = n.toLong(),
+                        modified = 1_700_000_000L + n,
+                        provider = "115",
+                        remoteId = "${1000 + n}",
+                    )
+                )
+            }
+            f.launch().use { scenario ->
+                val model = f.model(scenario)
+                eventually("initial root load") { !model.busy && !model.listingLoading }
+                ins.runOnMainSync {
+                    model.browse("/30")
+                    model.changeSort(1)
+                }
+                eventually("all 450 items loaded") {
+                    !model.listingLoading && model.files.size == 450
+                }
+                ins.runOnMainSync {
+                    model.listState(false).requestScrollToItem(120, 17)
+                }
+                eventually("scrolled to target offset") {
+                    model.listState(false).firstVisibleItemIndex == 120
+                }
+                val observedSizes = CopyOnWriteArrayList<Int>()
+                lateinit var targetNode: Node
+                ins.runOnMainSync {
+                    targetNode = model.sortedFiles(false)[122]
+                }
+                ins.runOnMainSync { model.deleteAcrossDrives(listOf(targetNode)) }
+                val deadline = System.currentTimeMillis() + 15_000
+                while (System.currentTimeMillis() < deadline) {
+                    var done = false
+                    ins.runOnMainSync {
+                        observedSizes.add(model.files.size)
+                        done = !model.busy && !model.listingLoading && model.files.size == 449
+                    }
+                    if (done) break
+                    Thread.sleep(20)
+                }
+                assertTrue(
+                    "Deleting in a multi-page directory must not flash partial batches: $observedSizes",
+                    observedSizes.all { it == 450 || it == 449 },
+                )
+                var finalIndex = -1
+                ins.runOnMainSync {
+                    finalIndex = model.listState(false).firstVisibleItemIndex
+                }
+                assertEquals(120, finalIndex)
             }
         }
     }

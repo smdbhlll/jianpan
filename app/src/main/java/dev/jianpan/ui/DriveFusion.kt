@@ -109,14 +109,20 @@ internal class DriveFusion(private val app: CloudApp) {
                 val cache = cloudIo { app.directoryCache.read(owner, "/") }
                 if (cache != null) root = cache.files
                 if (!force && cache?.fresh == true) return
+                val preserveCurrent = root.isNotEmpty()
                 val epoch = app.cache.generation
                 coroutineScope {
                     val updates = Channel<List<Node>>(Channel.CONFLATED)
                     val collector = launch {
+                        if (preserveCurrent) return@launch
                         for (batch in updates) if (drive.valid() && batch.size > root.size) root = batch
                     }
                     val result = try {
-                        cloudIo { drive.api.listProgressive("/") { updates.trySend(it) } }
+                        cloudIo {
+                            drive.api.listProgressive("/") {
+                                if (!preserveCurrent) updates.trySend(it)
+                            }
+                        }
                     } finally {
                         updates.close()
                     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -71,9 +72,41 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
+internal fun TransferTabs(model: CloudModel, offline: () -> Unit) {
+    val tab = model.transferTab
+    val all by produceState(model.transfers.value, model.transfers) {
+        model.transfers.collect { latest ->
+            value = latest
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    val downloadCount = remember(all) { all.count { it.status != DONE && !it.upload } }
+    val uploadCount = remember(all) { all.count { it.status != DONE && it.upload } }
+    val doneCount = remember(all) { all.count { it.status == DONE } }
+    Row(
+        Modifier.fillMaxWidth()
+            .cloudHorizontalPhysics()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
+    ) {
+        listOf(
+            "下载中" to downloadCount,
+            "上传中" to uploadCount,
+            "离线任务" to null,
+            "已完成" to doneCount,
+        ).forEachIndexed { index, (label, count) ->
+            CloudChip(label, tab == index, count = count) {
+                if (index == 2) offline() else model.transferTab = index
+            }
+        }
+    }
+}
+
+@Composable
 internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Transfer) -> Unit) {
     val tab = model.transferTab
-    var failures by rememberSaveable { mutableStateOf(false) }
+    var failures by rememberSaveable(tab) { mutableStateOf(false) }
     val all by produceState(model.transfers.value, model.transfers) {
         model.transfers.collect { latest ->
             value = latest
@@ -83,108 +116,90 @@ internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Tr
     val shown = all.filter {
         if (tab == 3) it.status == DONE else it.status != DONE && it.upload == (tab == 1)
     }.asReversed()
-    val downloadCount = remember(all) { all.count { it.status != DONE && !it.upload } }
-    val uploadCount = remember(all) { all.count { it.status != DONE && it.upload } }
-    val doneCount = remember(all) { all.count { it.status == DONE } }
     val active = shown.filter { it.status == RUNNING || it.status == QUEUED }
     val stopped = shown.filter { it.status == PAUSED || it.status == ERROR }
     val visible = if (failures) shown.filter { it.status == ERROR } else shown
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     val removeTask = all.find { it.id == removeId }
     val topPadding = LocalTopBarPadding.current
+    val listStates = remember { List(4) { LazyListState() } }
     LaunchedEffect(visible.isEmpty()) { if (visible.isEmpty()) failures = false }
-    Column(Modifier.fillMaxSize().padding(top = topPadding + CloudSpacing.xs)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .cloudHorizontalPhysics()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = CloudSpacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-        ) {
-            listOf(
-                "下载中" to downloadCount,
-                "上传中" to uploadCount,
-                "离线任务" to null,
-                "已完成" to doneCount,
-            ).forEachIndexed { index, (label, count) ->
-                CloudChip(label, tab == index, count = count) {
-                    if (index == 2) offline() else { model.transferTab = index; failures = false }
-                }
+    if (tab == 2) {
+        if (model.is115 && model.hasSession) {
+            OfflineTasksScreen(model, embedded = true) { model.transferTab = 0 }
+        } else {
+            Box(Modifier.fillMaxSize().padding(top = topPadding, bottom = LocalClearance.current)) {
+                EmptyContent("115 离线任务", "连接 115 网盘后查看任务", "连接 115", offline)
             }
         }
-        if (tab == 2) {
-            Box(Modifier.fillMaxSize().padding(bottom = LocalClearance.current)) {
-                if (model.is115 && model.hasSession) OfflineTasksScreen(model, embedded = true) { model.transferTab = 0 }
-                else EmptyContent("115 离线任务", "连接 115 网盘后查看任务", "连接 115", offline)
+    } else {
+        LazyColumn(
+            Modifier.fillMaxSize().cloudScrollPhysics(LocalPageScrollBehavior.current),
+            state = listStates[tab.coerceIn(0, listStates.lastIndex)],
+            overscrollEffect = null,
+            contentPadding = PaddingValues(
+                start = CloudSpacing.lg,
+                end = CloudSpacing.lg,
+                top = topPadding + CloudSpacing.sm,
+                bottom = LocalClearance.current,
+            ),
+            verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
+        ) {
+            if (tab != 3 && shown.isNotEmpty()) {
+                item("summary:$tab", "summary") {
+                    CloudCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(CloudSpacing.lg), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.thin)) {
+                                    val speed = active.sumOf { task -> key(task.id) { recentWriteSpeed(task) ?: 0L } }
+                                    Text(
+                                        if (tab == 0) "总下载速度" else "总上传速度",
+                                        style = CloudType.bodySmall,
+                                        color = CloudMuted,
+                                    )
+                                    Text("${bytes(speed)}/s", style = CloudType.headlineMedium, color = CloudColors.primary)
+                                }
+                                ActionButton(
+                                    enabled = active.isNotEmpty() || stopped.isNotEmpty(),
+                                    secondary = true,
+                                    compact = true,
+                                    onClick = {
+                                        if (active.isNotEmpty()) active.forEach { model.transferAction(it, "pause") }
+                                        else stopped.forEach { model.transferAction(it, "resume") }
+                                    },
+                                ) { Text(if (active.isEmpty()) "全部开始" else "全部暂停") }
+                            }
+                            val count = shown.count { it.status == ERROR }
+                            if (count != 0) Row {
+                                CloudChip(if (failures) "查看全部任务" else "错误 ($count)", failures) { failures = !failures }
+                            }
+                        }
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().cloudScrollPhysics(LocalPageScrollBehavior.current),
-                overscrollEffect = null,
-                contentPadding = PaddingValues(
-                    start = CloudSpacing.lg,
-                    end = CloudSpacing.lg,
-                    top = CloudSpacing.sm,
-                    bottom = LocalClearance.current,
-                ),
-                verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
-            ) {
-                if (tab != 3 && shown.isNotEmpty()) {
-                    item("summary:$tab", "summary") {
-                        CloudCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(CloudSpacing.lg), verticalArrangement = Arrangement.spacedBy(CloudSpacing.xs)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CloudSpacing.thin)) {
-                                        val speed = active.sumOf { task -> key(task.id) { recentWriteSpeed(task) ?: 0L } }
-                                        Text(
-                                            if (tab == 0) "总下载速度" else "总上传速度",
-                                            style = CloudType.bodySmall,
-                                            color = CloudMuted,
-                                        )
-                                        Text("${bytes(speed)}/s", style = CloudType.headlineMedium, color = CloudColors.primary)
-                                    }
-                                    ActionButton(
-                                        enabled = active.isNotEmpty() || stopped.isNotEmpty(),
-                                        secondary = true,
-                                        compact = true,
-                                        onClick = {
-                                            if (active.isNotEmpty()) active.forEach { model.transferAction(it, "pause") }
-                                            else stopped.forEach { model.transferAction(it, "resume") }
-                                        },
-                                    ) { Text(if (active.isEmpty()) "全部开始" else "全部暂停") }
-                                }
-                                val count = shown.count { it.status == ERROR }
-                                if (count != 0) Row {
-                                    CloudChip(if (failures) "查看全部任务" else "错误 ($count)", failures) { failures = !failures }
-                                }
-                            }
+            if (visible.isEmpty()) {
+                item("empty", "empty") {
+                    Box(Modifier.fillParentMaxHeight(.52f).fillMaxWidth()) {
+                        EmptyContent(
+                            if (tab == 3) "暂无已完成任务" else "暂无传输任务",
+                            "可以在文件页添加上传或下载任务",
+                            "浏览文件",
+                        ) {
+                            model.openPage(FILES)
                         }
                     }
                 }
-                if (visible.isEmpty()) {
-                    item("empty", "empty") {
-                        Box(Modifier.fillParentMaxHeight(.52f).fillMaxWidth()) {
-                            EmptyContent(
-                                if (tab == 3) "暂无已完成任务" else "暂无传输任务",
-                                "可以在文件页添加上传或下载任务",
-                                "浏览文件",
-                            ) {
-                                model.openPage(FILES)
-                            }
-                        }
-                    }
-                }
-                items(visible, key = { it.id }, contentType = { "transfer" }) { task ->
-                    TransferCard(
-                        task = task,
-                        savedPath = if (task.upload && task.status == DONE)
-                            model.api.displayPath(parentPath(task.node.path)) else "",
-                        remove = { removeId = task.id },
-                        action = { model.transferAction(task, it) },
-                        export = { export(task) },
-                        modifier = Modifier.animateItem(),
-                    )
-                }
+            }
+            items(visible, key = { it.id }, contentType = { "transfer" }) { task ->
+                TransferCard(
+                    task = task,
+                    savedPath = if (task.upload && task.status == DONE)
+                        model.api.displayPath(parentPath(task.node.path)) else "",
+                    remove = { removeId = task.id },
+                    action = { model.transferAction(task, it) },
+                    export = { export(task) },
+                    modifier = Modifier.animateItem(),
+                )
             }
         }
     }

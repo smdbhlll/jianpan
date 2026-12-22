@@ -541,27 +541,30 @@ constructor(
             listingLoading = false
             return
         }
+        val preserveCurrent = path == target && files.isNotEmpty()
         listingLoading = true
         val epoch = app.cache.generation
         try {
             coroutineScope {
                 val updates = Channel<List<Node>>(Channel.CONFLATED)
                 val display = launch {
+                    if (preserveCurrent) return@launch
                     for (batch in updates) if (
                         version == browseVersion &&
                             path == target &&
-                            !searching &&
-                            batch.size >= (cached?.files?.size ?: 0)
+                            !searching
                     )
                         files = batch
                 }
                 try {
                     val loaded = cloudIo {
-                        api.listProgressive(target) { updates.trySend(it) }
+                        api.listProgressive(target) {
+                            if (!preserveCurrent) updates.trySend(it)
+                        }
                     }
                     updates.close()
                     display.join()
-                    if (version == browseVersion) files = loaded
+                    if (version == browseVersion && path == target) files = loaded
                     if (owner.isNotBlank())
                         io { app.directoryCache.write(owner, target, loaded, epoch) }
                 } finally {
@@ -577,7 +580,7 @@ constructor(
         }
     }
 
-    fun browse(target: String, force: Boolean = false) {
+    fun browse(target: String, force: Boolean = false, resetFilter: Boolean = true) {
         val valid = cloudPath(target)
         val version = ++browseVersion
         browseJob?.cancel()
@@ -589,7 +592,7 @@ constructor(
         if (memory != null) files = memory.files else if (previousPath != valid) files = emptyList()
         closeSearch()
         selected = emptySet()
-        filter = 0
+        if (resetFilter) filter = 0
         listingLoading = true
         browseJob = accountScope.launch {
             try {
@@ -609,11 +612,7 @@ constructor(
         fusion.revision++
         if (account != null || hasSession) {
             if (searching && query.isNotBlank()) search(query, force = true)
-            else {
-                val currentFilter = filter
-                browse(path, true)
-                filter = currentFilter
-            }
+            else browse(path, force = true, resetFilter = false)
         }
     }
 

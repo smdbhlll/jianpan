@@ -101,16 +101,20 @@ fun CloudCard(
     onLongPress: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val bg by animateColorAsState(
-        if (selected) CloudColors.selectedSurface else containerColor,
-        Motion.standard(Motion.fast),
-        label = "CardBg",
-    )
-    val border by animateColorAsState(
-        if (selected) CloudColors.selectedBorder else borderColor,
-        Motion.standard(Motion.fast),
-        label = "CardBorder",
-    )
+    var animateSelection by remember { mutableStateOf(selected) }
+    if (selected && !animateSelection) animateSelection = true
+    val targetBg = if (selected) CloudColors.selectedSurface else containerColor
+    val targetBorder = if (selected) CloudColors.selectedBorder else borderColor
+    val bg = if (animateSelection) {
+        animateColorAsState(targetBg, Motion.standard(Motion.fast), label = "CardBg").value
+    } else {
+        targetBg
+    }
+    val border = if (animateSelection) {
+        animateColorAsState(targetBorder, Motion.standard(Motion.fast), label = "CardBorder").value
+    } else {
+        targetBorder
+    }
     val strokeWidth = if (selected) CloudSpacing.outline else CloudSpacing.hairline
     val borderedModifier = modifier.squircleBorder(strokeWidth, border, cornerRadius)
     val effectiveFeedback = if (LocalReduceMotion.current) PressFeedbackType.None else pressFeedback
