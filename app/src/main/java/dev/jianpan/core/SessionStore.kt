@@ -22,7 +22,6 @@ class SessionStore(
 ) : CookieJar {
     private val prefs = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
     private val cookies = mutableListOf<Cookie>()
-    private var loadFailure = false
     private var retired = false
 
     init {
@@ -55,7 +54,6 @@ class SessionStore(
             }
         }
             .onFailure {
-                loadFailure = true
                 prefs.edit().remove("encrypted").apply()
             }
     }

@@ -13,7 +13,6 @@
     <color name="player_track">#50FFFFFF</color>
     <dimen name="player_section">16sp</dimen>
     <dimen name="player_clock">13sp</dimen>
-    <dimen name="player_position">13sp</dimen>
     <dimen name="player_caption">12sp</dimen>
     <dimen name="player_speed">15sp</dimen>
     <dimen name="player_icon_slot">48dp</dimen>

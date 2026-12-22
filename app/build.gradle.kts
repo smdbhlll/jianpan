@@ -13,6 +13,7 @@ val localSigning =
 
 android {
     namespace = "dev.jianpan"
+    ndkVersion = "27.1.12297006"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -43,10 +44,24 @@ android {
             applicationIdSuffix = ".verification"
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (localSigning.isNotEmpty())
                 signingConfig = signingConfigs.getByName("personalRelease")
         }
+    }
+    splits.abi {
+        isEnable = providers.gradleProperty("splitByAbi").orNull.toBoolean()
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        isUniversalApk = true
+    }
+    packaging {
+        // Compress the standalone APK. Android extracts only the device's native libraries.
+        jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
+        resources.excludes += "net/jpountz/util/darwin/**"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -88,13 +103,13 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc06")
     implementation("androidx.core:core-ktx:1.17.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.media3:media3-exoplayer:1.10.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.10.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
     implementation("androidx.media3:media3-session:1.10.1")
-    implementation("androidx.work:work-runtime-ktx:2.10.5")
+    implementation("androidx.work:work-runtime:2.10.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.lz4:lz4-java:1.8.0")
     implementation("org.jsoup:jsoup:1.21.2")

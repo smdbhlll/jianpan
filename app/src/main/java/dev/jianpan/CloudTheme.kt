@@ -62,7 +62,6 @@ object CloudSpacing {
     val avatar = 54.dp
     val fab = 56.dp
     val navigation = 60.dp
-    val rail = 80.dp
     val artwork = 62.dp
     val illustration = 72.dp
     val heroImage = 92.dp
@@ -114,14 +113,10 @@ object CloudRadius {
 }
 
 object CloudShape {
-    val xs = RoundedCornerShape(CloudRadius.xs)
-    val sm = RoundedCornerShape(CloudRadius.sm)
     val md = RoundedCornerShape(CloudRadius.md)
     val task = RoundedCornerShape(CloudRadius.task)
-    val lg = RoundedCornerShape(CloudRadius.lg)
     val xl = RoundedCornerShape(CloudRadius.xl)
     val sheet = RoundedCornerShape(topStart = CloudRadius.sheet, topEnd = CloudRadius.sheet)
-    val toolbar = RoundedCornerShape(bottomStart = CloudRadius.lg, bottomEnd = CloudRadius.lg)
     val pill = RoundedCornerShape(CloudRadius.pill)
 }
 
@@ -135,11 +130,9 @@ object Motion {
     const val search = 220
     const val directory = 240
     const val sweep = 1200
-    const val pressed = 0.985f
     val easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     fun <Type> snappy() = spring<Type>(dampingRatio = .78f, stiffness = 500f)
     fun <Type> gentle() = spring<Type>(dampingRatio = .85f, stiffness = 350f)
-    fun <Type> trailingEdge() = spring<Type>(dampingRatio = .88f, stiffness = 170f)
     fun <Type> standard(duration: Int = normal) = tween<Type>(duration, easing = easing)
 }
 
@@ -171,14 +164,11 @@ private fun reducedMotion(): Boolean {
 @Immutable
 class CloudPalette(val isDark: Boolean) {
     private fun tone(light: Long, dark: Long) = Color(if (isDark) dark else light)
-    val canvas = tone(0xFFF5F6F8, 0xFF000000)
     val cardSurface = tone(0xFFFFFFFF, 0xFF1C1D22)
     val cardSurfaceMuted = tone(0xFFF0F2F6, 0xFF262830)
     val cardBorder = tone(0x12000000, 0x18FFFFFF)
     val selectedSurface = tone(0xFFEAF2FF, 0xFF1C2D4D)
     val selectedBorder = tone(0xFF3482FF, 0xFF277AF7)
-    val navSurface = tone(0xECFFFFFF, 0xE618191E)
-    val navIndicator = tone(0xFFE3EEFF, 0xFF1E345A)
     val sheet = tone(0xFFFFFFFF, 0xFF1E1F24)
     val scrim = tone(0x4D000000, 0x80000000)
     val divider = tone(0xFFE6EAF0, 0xFF2C2E36)
@@ -189,8 +179,6 @@ class CloudPalette(val isDark: Boolean) {
     val baiduContainer = tone(0xFFEBF3FF, 0xFF142642)
     val pan115 = tone(0xFFEA580C, 0xFFFB923C)
     val pan115Container = tone(0xFFFFF3EB, 0xFF3A2012)
-    val heroStart = baiduContainer
-    val heroEnd = cardSurface
     val heroBaiduStart = tone(0xFFF0F6FF, 0xFF142034)
     val hero115Start = tone(0xFFFFF5EE, 0xFF2C1B12)
     val musicGlowStart = tone(0xFFFCE7F3, 0xFF2B1424)
@@ -219,7 +207,6 @@ class CloudPalette(val isDark: Boolean) {
     val warningContainer = folderContainer
     val danger = tone(0xFFE94634, 0xFFF87171)
     val dangerContainer = tone(0xFFFEF2F2, 0xFF3B1518)
-    val shimmer = tone(0x80FFFFFF, 0x1AFFFFFF)
     val toast = tone(0xFF1C1D22, 0xFF34363D)
 }
 
@@ -269,7 +256,7 @@ private val MiuixDarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFF87171),
 )
 
-private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+private fun type(size: Int, line: Int, weight: FontWeight) = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontSize = size.sp,
     lineHeight = line.sp,

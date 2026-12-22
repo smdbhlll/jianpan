@@ -38,8 +38,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -49,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import dev.jianpan.CloudBg
 import dev.jianpan.CloudBlue
 import dev.jianpan.CloudCard
@@ -77,62 +74,16 @@ import dev.jianpan.ProviderBadge
 import dev.jianpan.RESOURCES
 import dev.jianpan.SmoothProgress
 import dev.jianpan.cloudScrollPhysics
-import dev.jianpan.cloudSquircle
 import dev.jianpan.core.Account
-import dev.jianpan.core.CachedImage
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.Node
 import dev.jianpan.core.bytes
-import dev.jianpan.core.fileCacheKey
 import dev.jianpan.fileBadge
 import dev.jianpan.launchFromCenter
-import dev.jianpan.pressable
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-@Composable
-internal fun SearchCapsule(modifier: Modifier, onIconPosition: (Offset) -> Unit, search: () -> Unit) {
-    BoxWithConstraints(
-        modifier
-            .heightIn(min = CloudSpacing.preview)
-            .semantics { contentDescription = "搜索文件" }
-            .clip(CloudShape.pill)
-            .pressable(click = search),
-        contentAlignment = Alignment.Center,
-    ) {
-        val compact = maxWidth < CloudSpacing.recent * LocalDensity.current.fontScale
-        Row(
-            Modifier.fillMaxWidth()
-                .heightIn(min = CloudSpacing.preview)
-                .cloudSquircle(
-                    color = if (CloudColors.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else CloudColors.cardSurface,
-                    cornerRadius = CloudRadius.pill,
-                    borderColor = CloudColors.cardBorder,
-                )
-                .padding(horizontal = if (compact) CloudSpacing.md else CloudSpacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
-        ) {
-            Box(
-                Modifier.onGloballyPositioned { coordinates ->
-                    onIconPosition(coordinates.positionOnScreen() + Offset(coordinates.size.width / 2f, coordinates.size.height / 2f))
-                },
-            ) {
-                CloudIcon("search", CloudMuted, CloudSpacing.icon)
-            }
-            Text(
-                if (compact) "搜索" else "搜索网盘文件",
-                color = CloudMuted,
-                style = CloudType.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
 
 @Composable
 internal fun HomeScreen(
@@ -433,10 +384,7 @@ private fun SavedFile(
         ) {
             CloudIcon(icon, tint, if (grid) CloudSpacing.tileIcon else CloudSpacing.icon, node.directory)
             if (loader != null && node.thumbnail.isNotBlank()) {
-                val request = remember(owner, node) {
-                    val key = fileCacheKey(owner, "thumbnail", node)
-                    ImageRequest.Builder(app).data(CachedImage(node.thumbnail, key)).memoryCacheKey(key).build()
-                }
+                val request = remember(owner, node) { app.thumbnailRequest(owner, node) }
                 AsyncImage(request, null, loader, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             if (grid) {

@@ -65,7 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import dev.jianpan.CloudBadgeStyle
 import dev.jianpan.CloudBg
 import dev.jianpan.CloudBlue
@@ -106,13 +105,11 @@ import dev.jianpan.SmoothProgress
 import dev.jianpan.SortSwitch
 import dev.jianpan.cloudScrollPhysics
 import dev.jianpan.rememberMiuixBackdrop
-import dev.jianpan.core.CachedImage
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.Node
 import dev.jianpan.core.PlaybackProgress
 import dev.jianpan.core.bytes
 import dev.jianpan.core.date
-import dev.jianpan.core.fileCacheKey
 import dev.jianpan.fileBadge
 import dev.jianpan.pressable
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
@@ -634,10 +631,7 @@ private fun FileItem(
             CloudIcon(icon, tint, if (grid) CloudSpacing.tileIcon else CloudSpacing.icon, node.directory)
             val loader = if (foreign) model.fusion.loader else model.app.imageLoader
             if (loader != null && node.thumbnail.isNotBlank()) {
-                val request = remember(owner, node) {
-                    val key = fileCacheKey(owner, "thumbnail", node)
-                    ImageRequest.Builder(model.app).data(CachedImage(node.thumbnail, key)).memoryCacheKey(key).build()
-                }
+                val request = remember(owner, node) { model.app.thumbnailRequest(owner, node) }
                 AsyncImage(request, null, loader, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             if (grid) {

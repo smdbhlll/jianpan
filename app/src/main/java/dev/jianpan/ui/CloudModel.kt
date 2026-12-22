@@ -194,7 +194,6 @@ constructor(
 
     private var browsingFilter = restoredBrowse?.getInt("browsingFilter") ?: 0
     var filter by mutableIntStateOf(restoredBrowse?.getInt("filter")?.coerceIn(0, 5) ?: 0)
-    var shareInput by mutableStateOf("")
     var shareListing by mutableStateOf<ShareListing?>(null)
         private set
     var shareFolders by mutableStateOf<List<Node>>(emptyList())
@@ -391,7 +390,6 @@ constructor(
         autoBackground = prefs.getBoolean("autoBackground", false)
         pendingDownloads = null
         closeShare()
-        shareInput = ""
         error = ""
         notice = null
         listingLoading = false
@@ -889,14 +887,6 @@ constructor(
         done(link)
     }
 
-    fun parseShare(text: String) {
-        runCatching {
-            val link = ShareLink.parse(text)
-            shareInput = link.url + if (link.password.isNotBlank()) " 提取码：${link.password}" else ""
-        }
-            .onFailure { error = it.message.orEmpty() }
-    }
-
     suspend fun openShare(text: String, password: String) {
         val link = ShareLink.parse(text)
         val profile = app.profile.id
@@ -953,7 +943,6 @@ constructor(
             app.searchCache.invalidate()
         }
         closeShare()
-        shareInput = ""
         showMessage("分享资源已保存到 $destination")
         if (account != null) reload()
     }

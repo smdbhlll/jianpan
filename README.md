@@ -27,7 +27,8 @@
 环境要求：
 
 - JDK 17
-- Android SDK Platform 36、Build-Tools 36.0.0
+- Android SDK Platform 37.2、Build-Tools 37.0.0
+- NDK 27.1.12297006 用于移除原生库的调试符号
 - 在 `local.properties` 中设置 `sdk.dir`，或设置 `ANDROID_HOME`
 
 ```bash
@@ -43,7 +44,15 @@
 ./gradlew assembleRelease
 ```
 
-产物位于 `app/build/outputs/apk/release/app-release.apk`。签名文件、`local.properties`、构建缓存与验证日志均已加入 `.gitignore`。
+默认生成通用包 `app/build/outputs/apk/release/app-release.apk`，兼容 arm64-v8a、armeabi-v7a、x86_64 和 x86。发布版启用 R8、资源裁剪及 DEX 和原生库压缩。排查发布版崩溃时，请使用同次构建的 `app/build/outputs/mapping/release/mapping.txt`。
+
+如需同时生成各架构的独立安装包，可运行以下命令。
+
+```bash
+./gradlew assembleRelease -PsplitByAbi=true
+```
+
+在同一输出目录中，64 位 ARM 手机可选 `app-arm64-v8a-release.apk`，不确定设备架构时选 `app-universal-release.apk`。每个 APK 都可单独安装。签名文件、`local.properties`、构建缓存与验证日志均已加入 `.gitignore`。
 
 ## 隐私与安全
 

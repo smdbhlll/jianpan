@@ -103,11 +103,13 @@ class CloudApp : Application() {
         if (this::http.isInitialized) imageLoader.memoryCache?.clear()
     }
 
-    fun imageRequest(node: Node, kind: String = "thumbnail") =
-        coil.request.ImageRequest.Builder(this)
-            .data(CachedImage(node.thumbnail, fileCacheKey(session.accountId(), kind, node)))
-            .memoryCacheKey(fileCacheKey(session.accountId(), kind, node))
+    fun thumbnailRequest(owner: String, node: Node): coil.request.ImageRequest {
+        val key = fileCacheKey(owner, "thumbnail", node)
+        return coil.request.ImageRequest.Builder(this)
+            .data(CachedImage(node.thumbnail, key))
+            .memoryCacheKey(key)
             .build()
+    }
 
     fun loadAvatar(url: String, force: Boolean = false) {
         val owner = session.accountId()

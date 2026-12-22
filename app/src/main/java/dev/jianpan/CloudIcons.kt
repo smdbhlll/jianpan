@@ -13,7 +13,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @DrawableRes
-fun cloudIconRes(name: String, filled: Boolean = false): Int = when (name) {
+private fun cloudIconRes(name: String, filled: Boolean): Int = when (name) {
     "account" -> R.drawable.sym_account_circle
     "appearance" -> R.drawable.sym_palette
     "back" -> R.drawable.sym_arrow_back
@@ -42,13 +42,9 @@ fun cloudIconRes(name: String, filled: Boolean = false): Int = when (name) {
     "offline" -> R.drawable.sym_cloud_download
     "resume" -> R.drawable.sym_history
     "web" -> R.drawable.sym_public
-    "scan" -> R.drawable.sym_qr_code_scanner
     "warning" -> R.drawable.sym_warning_amber
     "forward" -> R.drawable.sym_arrow_forward
-    "right" -> R.drawable.sym_arrow_forward_ios
-    "searchfile" -> R.drawable.sym_manage_search
     "baidu" -> if (filled) R.drawable.sym_cloud_fill else R.drawable.sym_cloud
-    "pan115" -> R.drawable.sym_cloud_queue
     "pause" -> R.drawable.sym_pause_circle
     "start" -> if (filled) R.drawable.sym_play_arrow_fill else R.drawable.sym_play_arrow
     "clear" -> R.drawable.sym_cancel
@@ -67,7 +63,6 @@ fun cloudIconRes(name: String, filled: Boolean = false): Int = when (name) {
     "close" -> R.drawable.sym_close
     "check" -> R.drawable.sym_check
     "sort" -> R.drawable.sym_sort
-    "filter_alt" -> R.drawable.sym_filter_alt
     "refresh" -> R.drawable.sym_refresh
     "share" -> R.drawable.sym_share
     "image" -> R.drawable.sym_image
