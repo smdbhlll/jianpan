@@ -11,16 +11,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
@@ -44,8 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
@@ -54,8 +60,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.util.lerp
 import androidx.core.app.ActivityOptionsCompat
+import kotlin.math.roundToInt
 import dev.jianpan.core.AccountProfile
 import dev.jianpan.core.CloudDownloadLink
 import dev.jianpan.core.CloudProvider
@@ -84,7 +95,6 @@ import dev.jianpan.ui.ResourceAccountDialog
 import dev.jianpan.ui.ResourceSearchControls
 import dev.jianpan.ui.ResourceSearchScreen
 import dev.jianpan.ui.ResourceTab
-import dev.jianpan.ui.SearchCapsule
 import dev.jianpan.ui.SearchReveal
 import dev.jianpan.ui.SettingsScreen
 import dev.jianpan.ui.TextPreviewDialog
@@ -96,10 +106,14 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MainActivity : ComponentActivity() {
     private val model: CloudModel by viewModels()
@@ -607,34 +621,52 @@ private fun CloudScreenContent(
                         FAVORITES -> "收藏"
                         else -> "设置"
                     }
-                    val expandableTitle = !LocalWide.current && (page == HOME || page == TRANSFER || page == SETTINGS)
+                    val expandableTitle = !LocalWide.current && (page == TRANSFER || page == SETTINGS)
                     val scrollBehavior = key(page, model.path, model.fusion.source, model.grid) {
                         MiuixScrollBehavior(rememberTopAppBarState())
                     }
                     val filesListState = model.listState(false)
                     val density = LocalDensity.current
-                    val collapsePx = remember(density) { with(density) { 40.dp.toPx() } }
+                    val collapsePx = remember(density) { with(density) { 36.dp.toPx() } }
                     val expandPx = remember(density) { with(density) { 8.dp.toPx() } }
+                    val blurStartPx = remember(density) { with(density) { 2.dp.toPx() } }
                     var searchCollapsed by remember(page, model.path, model.fusion.source, model.grid) {
                         mutableStateOf(
-                            page == FILES && !model.grid &&
-                                (filesListState.firstVisibleItemIndex > 0 ||
-                                    filesListState.firstVisibleItemScrollOffset > collapsePx),
+                            when (page) {
+                                FILES -> !model.grid && (
+                                    filesListState.firstVisibleItemIndex > 0 ||
+                                        filesListState.firstVisibleItemScrollOffset > collapsePx
+                                    )
+                                HOME -> homeList.firstVisibleItemIndex > 0 ||
+                                    homeList.firstVisibleItemScrollOffset > collapsePx
+                                else -> false
+                            },
                         )
                     }
-                    LaunchedEffect(page, model.grid, filesListState, scrollBehavior) {
-                        if (page != FILES) {
+                    var headerScrolled by remember(page, model.path, model.fusion.source, model.grid) {
+                        mutableStateOf(searchCollapsed)
+                    }
+                    LaunchedEffect(page, model.grid, filesListState, homeList, scrollBehavior) {
+                        if (!hasSearch) {
                             searchCollapsed = false
+                            headerScrolled = false
                             return@LaunchedEffect
                         }
                         snapshotFlow {
-                            if (!model.grid) {
-                                if (filesListState.firstVisibleItemIndex > 0) Float.MAX_VALUE
-                                else filesListState.firstVisibleItemScrollOffset.toFloat()
-                            } else {
-                                (-scrollBehavior.state.contentOffset).coerceAtLeast(0f)
+                            val scrolled = when (page) {
+                                FILES -> if (!model.grid) {
+                                    if (filesListState.firstVisibleItemIndex > 0) Float.MAX_VALUE
+                                    else filesListState.firstVisibleItemScrollOffset.toFloat()
+                                } else {
+                                    (-scrollBehavior.state.contentOffset).coerceAtLeast(0f)
+                                }
+                                HOME -> if (homeList.firstVisibleItemIndex > 0) Float.MAX_VALUE
+                                else homeList.firstVisibleItemScrollOffset.toFloat()
+                                else -> 0f
                             }
-                        }.collect { scrolled ->
+                            scrolled to (scrollBehavior.state.overscrollOffset < -1f)
+                        }.collect { (scrolled, overscrolling) ->
+                            headerScrolled = scrolled > blurStartPx || overscrolling
                             if (!searchCollapsed && scrolled > collapsePx) {
                                 searchCollapsed = true
                             } else if (searchCollapsed && scrolled < expandPx) {
@@ -642,6 +674,12 @@ private fun CloudScreenContent(
                             }
                         }
                     }
+                    val searchCollapseProgress by animateFloatAsState(
+                        targetValue = if (searchCollapsed) 1f else 0f,
+                        animationSpec = if (LocalReduceMotion.current) snap()
+                        else spring(dampingRatio = 0.90f, stiffness = 320f),
+                        label = "search-bar-morph",
+                    )
                     val topBarBackdrop = rememberMiuixBackdrop()
                     val surfaceColor = CloudBg
                     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
@@ -652,6 +690,34 @@ private fun CloudScreenContent(
                         topBar = {
                             if (model.selected.isNotEmpty()) {
                                 FileSelectionTopBar(model, defaultWindowInsetsPadding = false)
+                            } else if (hasSearch) {
+                                CloudSearchGlassTopBar(
+                                    title = pageTitle,
+                                    collapseProgress = searchCollapseProgress,
+                                    isScrolled = headerScrolled,
+                                    backdrop = topBarBackdrop,
+                                    bandBrush = bandBrush,
+                                    onIconPosition = onIconPosition,
+                                    onSearch = model::beginSearch,
+                                    trailingAction = {
+                                        AccountSettingsButton(model) {
+                                            settingsList.requestScrollToItem(0)
+                                            model.openPage(SETTINGS)
+                                        }
+                                    },
+                                    bottomContent = {
+                                        DriveWarnings(model, ::bind)
+                                        if (page == FILES) {
+                                            Box(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
+                                                BrowserFilters(model)
+                                            }
+                                            HorizontalDivider(
+                                                thickness = CloudSpacing.hairline,
+                                                color = CloudColors.divider,
+                                            )
+                                        }
+                                    },
+                                )
                             } else {
                                 GlassTopAppBar(
                                     title = pageTitle,
@@ -670,88 +736,13 @@ private fun CloudScreenContent(
                                         }
                                     },
                                     actions = {
-                                        if (page == FILES) {
-                                            AnimatedVisibility(
-                                                visible = searchCollapsed,
-                                                enter = fadeIn(Motion.standard(Motion.fast)) +
-                                                    scaleIn(Motion.snappy(), initialScale = 0.6f) +
-                                                    expandHorizontally(Motion.standard(Motion.fast)),
-                                                exit = fadeOut(Motion.standard(Motion.instant)) +
-                                                    scaleOut(Motion.standard(Motion.fast), targetScale = 0.6f) +
-                                                    shrinkHorizontally(Motion.standard(Motion.fast)),
-                                            ) {
-                                                GlassIconButton(
-                                                    onClick = model::beginSearch,
-                                                    modifier = Modifier
-                                                        .padding(end = CloudSpacing.xs)
-                                                        .onGloballyPositioned { coordinates ->
-                                                            onIconPosition(
-                                                                coordinates.positionOnScreen() +
-                                                                    Offset(
-                                                                        coordinates.size.width / 2f,
-                                                                        coordinates.size.height / 2f,
-                                                                    ),
-                                                            )
-                                                        }
-                                                        .semantics { contentDescription = "搜索文件" },
-                                                ) {
-                                                    CloudIcon("search", CloudColors.primary, CloudSpacing.icon)
-                                                }
-                                            }
-                                        }
-                                        if (hasSearch) {
-                                            AccountSettingsButton(model) {
-                                                settingsList.requestScrollToItem(0)
-                                                model.openPage(SETTINGS)
-                                            }
-                                        } else if (page == SETTINGS) {
+                                        if (page == SETTINGS) {
                                             AccountSwitcher(model)
                                         }
                                     },
                                     bottomContent = {
-                                        Column(Modifier.fillMaxWidth()) {
-                                            if (hasSearch) {
-                                                AnimatedVisibility(
-                                                    visible = page != FILES || !searchCollapsed,
-                                                    enter = expandVertically(
-                                                        Motion.standard(Motion.normal),
-                                                        expandFrom = Alignment.Top,
-                                                    ) + fadeIn(Motion.standard(Motion.fast)) + scaleIn(
-                                                        Motion.standard(Motion.normal),
-                                                        initialScale = 0.92f,
-                                                        transformOrigin = TransformOrigin(0.88f, 0f),
-                                                    ),
-                                                    exit = shrinkVertically(
-                                                        Motion.standard(Motion.normal),
-                                                        shrinkTowards = Alignment.Top,
-                                                    ) + fadeOut(Motion.standard(Motion.fast)) + scaleOut(
-                                                        Motion.standard(Motion.normal),
-                                                        targetScale = 0.84f,
-                                                        transformOrigin = TransformOrigin(0.88f, 0f),
-                                                    ),
-                                                ) {
-                                                    SearchCapsule(
-                                                        modifier = Modifier.fillMaxWidth()
-                                                            .padding(horizontal = CloudSpacing.lg)
-                                                            .padding(bottom = CloudSpacing.sm),
-                                                        onIconPosition = onIconPosition,
-                                                        search = model::beginSearch,
-                                                    )
-                                                }
-                                                DriveWarnings(model, ::bind)
-                                            }
-                                            if (page == FILES) {
-                                                Box(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
-                                                    BrowserFilters(model)
-                                                }
-                                                HorizontalDivider(
-                                                    thickness = CloudSpacing.hairline,
-                                                    color = CloudColors.divider,
-                                                )
-                                            }
-                                            if (page == RESOURCES) {
-                                                ResourceSearchControls(model.resourceSearch, model.magnetSearch)
-                                            }
+                                        if (page == RESOURCES) {
+                                            ResourceSearchControls(model.resourceSearch, model.magnetSearch)
                                         }
                                     },
                                 )
@@ -802,6 +793,192 @@ private fun CloudScreenContent(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CloudSearchGlassTopBar(
+    title: String,
+    collapseProgress: Float,
+    isScrolled: Boolean,
+    backdrop: LayerBackdrop?,
+    bandBrush: Brush,
+    onIconPosition: (Offset) -> Unit,
+    onSearch: () -> Unit,
+    trailingAction: @Composable () -> Unit,
+    bottomContent: @Composable () -> Unit,
+) {
+    val t = collapseProgress.coerceIn(0f, 1f)
+    val bandAlpha by animateFloatAsState(
+        targetValue = if (isScrolled || t > 0.01f) 1f else 0f,
+        animationSpec = if (LocalReduceMotion.current) snap() else tween(durationMillis = Motion.search),
+        label = "search-header-band",
+    )
+    val surfaceColor = CloudBg
+    val scrimBrush = remember(surfaceColor) {
+        Brush.verticalGradient(
+            0f to surfaceColor.copy(alpha = 0.72f),
+            0.35f to surfaceColor.copy(alpha = 0.58f),
+            0.70f to surfaceColor.copy(alpha = 0.36f),
+            0.92f to surfaceColor.copy(alpha = 0.14f),
+            1f to Color.Transparent,
+        )
+    }
+    val progressiveGradient = remember { ProgressiveBlur.Top.copy(startFraction = 0.2f, curve = 0.65f) }
+    val capsuleColor = if (CloudColors.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else CloudColors.cardSurface
+    val collapsedSize = CloudSpacing.avatarSmall
+    val iconTint = lerpColor(CloudMuted, CloudColors.primary, t)
+    val textAlpha = (1f - t * 2.1f).coerceIn(0f, 1f)
+    val iconStartPadding = lerpDp(CloudSpacing.control, (collapsedSize - CloudSpacing.inset) / 2, t)
+
+    Box(
+        Modifier.fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        if (backdrop != null) {
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer { alpha = bandAlpha }
+                    .progressiveTextureBlur(
+                        backdrop = backdrop,
+                        shape = RectangleShape,
+                        gradient = progressiveGradient,
+                        blurRadius = GlassTopAppBarDefaults.ProgressiveBlurRadius.value,
+                        enabled = bandAlpha > 0.001f,
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        if (bandAlpha > 0.001f) drawRect(brush = scrimBrush)
+                    },
+            )
+        } else {
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer { alpha = bandAlpha }
+                    .background(bandBrush),
+            )
+        }
+        Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+            Layout(
+                modifier = Modifier.fillMaxWidth(),
+                content = {
+                    Text(
+                        text = title,
+                        style = CloudType.headlineMedium,
+                        color = CloudColors.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer {
+                            val scale = lerp(1f, 0.84f, t)
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        },
+                    )
+                    Box(
+                        Modifier.graphicsLayer {
+                            val scale = lerp(1f, 0.90f, t)
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                    ) {
+                        trailingAction()
+                    }
+                    Box(
+                        Modifier.semantics { contentDescription = "搜索文件" }
+                            .clip(CloudShape.pill)
+                            .cloudSquircle(
+                                color = capsuleColor,
+                                cornerRadius = CloudRadius.pill,
+                                borderColor = CloudColors.cardBorder,
+                            )
+                            .pressable(click = onSearch),
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(start = iconStartPadding),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.onGloballyPositioned { coordinates ->
+                                    onIconPosition(
+                                        coordinates.positionOnScreen() +
+                                            Offset(
+                                                coordinates.size.width / 2f,
+                                                coordinates.size.height / 2f,
+                                            ),
+                                    )
+                                },
+                            ) {
+                                CloudIcon("search", iconTint, CloudSpacing.inset)
+                            }
+                            if (textAlpha > 0.01f) {
+                                Text(
+                                    "搜索网盘文件",
+                                    color = CloudMuted,
+                                    style = CloudType.bodyMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = Modifier
+                                        .padding(start = CloudSpacing.sm, end = CloudSpacing.md)
+                                        .graphicsLayer { alpha = textAlpha },
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { measurables, constraints ->
+                val width = constraints.maxWidth
+                val horizontalPad = CloudSpacing.lg.roundToPx()
+                val trailingGap = CloudSpacing.compact.roundToPx()
+                val row1Height = lerp(CloudSpacing.touch.toPx(), CloudSpacing.tileIcon.toPx(), t)
+                val expandedSearchHeight = CloudSpacing.preview.toPx()
+                val expandedSearchGap = CloudSpacing.sm.toPx()
+                val collapsedSearchPx = collapsedSize.toPx()
+                val searchSlotHeight = lerp(expandedSearchHeight + expandedSearchGap, 0f, t)
+                val totalHeight = (row1Height + searchSlotHeight).roundToInt()
+
+                val trailingPlaceable = measurables[1].measure(
+                    constraints.copy(minWidth = 0, minHeight = 0),
+                )
+                val titleMaxWidth = (
+                    width - horizontalPad * 2 - trailingPlaceable.width - collapsedSearchPx.roundToInt() - trailingGap * 2
+                    ).coerceAtLeast(0)
+                val titlePlaceable = measurables[0].measure(
+                    constraints.copy(minWidth = 0, maxWidth = titleMaxWidth, minHeight = 0),
+                )
+
+                val expandedW = (width - horizontalPad * 2).toFloat().coerceAtLeast(collapsedSearchPx)
+                val currentW = lerp(expandedW, collapsedSearchPx, t).roundToInt().coerceAtLeast(1)
+                val currentH = lerp(expandedSearchHeight, collapsedSearchPx, t).roundToInt().coerceAtLeast(1)
+                val searchPlaceable = measurables[2].measure(Constraints.fixed(currentW, currentH))
+
+                val expandedX = horizontalPad.toFloat()
+                val collapsedX = (
+                    width - horizontalPad - trailingPlaceable.width - trailingGap - collapsedSearchPx
+                    ).coerceAtLeast(expandedX)
+                val currentX = lerp(expandedX, collapsedX, t).roundToInt()
+                val expandedY = row1Height + CloudSpacing.stroke.toPx()
+                val collapsedY = (row1Height - collapsedSearchPx) / 2f
+                val currentY = lerp(expandedY, collapsedY, t).roundToInt()
+
+                layout(width, totalHeight) {
+                    titlePlaceable.placeRelative(
+                        x = horizontalPad,
+                        y = ((row1Height - titlePlaceable.height) / 2f).roundToInt(),
+                    )
+                    trailingPlaceable.placeRelative(
+                        x = width - horizontalPad - trailingPlaceable.width,
+                        y = ((row1Height - trailingPlaceable.height) / 2f).roundToInt(),
+                    )
+                    searchPlaceable.placeRelative(
+                        x = currentX,
+                        y = currentY,
+                    )
+                }
+            }
+            bottomContent()
         }
     }
 }

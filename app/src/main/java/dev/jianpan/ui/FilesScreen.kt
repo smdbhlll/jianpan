@@ -216,7 +216,7 @@ private fun DriveDropdown(source: CloudProvider?, choose: (CloudProvider?) -> Un
     }
     Box {
         Box(
-            Modifier.heightIn(min = CloudSpacing.touch)
+            Modifier.heightIn(min = CloudSpacing.handle)
                 .semantics {
                     contentDescription = "选择网盘"
                     stateDescription = source?.label ?: "全部网盘"
@@ -254,7 +254,7 @@ internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
     var types by remember { mutableStateOf(false) }
     val filters = listOf("全部", "视频", "音频", "图片", "其他", "文档")
     Row(
-        Modifier.fillMaxWidth().padding(vertical = CloudSpacing.xs),
+        Modifier.fillMaxWidth().padding(vertical = CloudSpacing.stroke),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
     ) {
@@ -289,9 +289,9 @@ internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
             IconButton(
                 onClick = { types = false; menu = true },
                 holdDownState = menu,
-                minWidth = CloudSpacing.tileIcon,
-                minHeight = CloudSpacing.tileIcon,
-                modifier = Modifier.size(CloudSpacing.tileIcon).semantics { contentDescription = "排序与筛选" },
+                minWidth = CloudSpacing.handle,
+                minHeight = CloudSpacing.handle,
+                modifier = Modifier.size(CloudSpacing.handle).semantics { contentDescription = "排序与筛选" },
             ) {
                 CloudIcon("sort", if (model.filter != 0) CloudBlue else CloudColors.primary, CloudSpacing.icon)
             }
@@ -299,9 +299,9 @@ internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
         }
         IconButton(
             onClick = model::toggleGrid,
-            minWidth = CloudSpacing.tileIcon,
-            minHeight = CloudSpacing.tileIcon,
-            modifier = Modifier.size(CloudSpacing.tileIcon).semantics {
+            minWidth = CloudSpacing.handle,
+            minHeight = CloudSpacing.handle,
+            modifier = Modifier.size(CloudSpacing.handle).semantics {
                 contentDescription = if (model.grid) "列表视图" else "网格视图"
             },
         ) {
