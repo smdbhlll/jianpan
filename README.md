@@ -2,7 +2,7 @@
 
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![targetSdk 36](https://img.shields.io/badge/targetSdk-36-4285F4)
-![Kotlin 2.2](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
+![Kotlin 2.5](https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white)
 
 将百度网盘与 115 网盘整合在同一个 Android 应用中，原名“简盘融合版”。正式包名 `dev.jianpan.unified`，可覆盖升级融合版；与旧版 `dev.jianpan`、`dev.jianpan.cloud115` 独立，可同时安装。最低 Android 10，目标 API 36。
 
@@ -20,7 +20,10 @@
 
 ## 下载与安装
 
-仓库不包含 APK、签名密钥或账号数据。需要安装包时，可在 [Releases](../../releases) 查看已构建版本，或按下方说明自行构建。
+在 [GitHub Releases](https://github.com/smdbhlll/jianpan/releases/latest) 下载一个安装包即可。两个版本功能相同，均支持从 0.9.13 覆盖升级。
+
+- **64 位 ARM 手机**可下载 `app-arm64-v8a-release.apk`，体积更小。
+- **不确定设备架构**时下载通用版 `app-release.apk`，兼容 ARM 和 x86 的 32 位及 64 位设备。
 
 ## 构建
 
@@ -69,6 +72,12 @@
 - [目录中的版本验证记录](docs/)
 
 以下为按版本倒序整理的更新说明。
+
+## 1.0.0 界面重构与安装包精简
+
+- 首页、文件、传输和设置页改用 Miuix 组件，统一导航栏、弹窗和操作面板的样式与动效。
+- 首页和文件页的搜索框随滚动收起，收起后可从顶栏搜索图标进入。调整文件路径栏和播放器时钟显示。
+- 精简未使用的代码和资源，压缩应用代码和原生库。保留四种架构的通用版，并新增 ARM64 独立安装包。
 
 ## 0.9.13 界面优化与交互统一
 
