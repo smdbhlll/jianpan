@@ -31,6 +31,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -623,7 +624,17 @@ private fun CloudScreenContent(
                     }
                     val expandableTitle = !LocalWide.current && (page == TRANSFER || page == SETTINGS)
                     val scrollBehavior = key(page, model.path, model.fusion.source, model.grid) {
-                        MiuixScrollBehavior(rememberTopAppBarState())
+                        MiuixScrollBehavior(
+                            rememberTopAppBarState(
+                                initialHeightOffsetLimit = if (hasSearch) 0f else -Float.MAX_VALUE,
+                            ),
+                        )
+                    }
+                    if (hasSearch) {
+                        SideEffect {
+                            scrollBehavior.state.heightOffsetLimit = 0f
+                            scrollBehavior.state.heightOffset = 0f
+                        }
                     }
                     val filesListState = model.listState(false)
                     val density = LocalDensity.current
