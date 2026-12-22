@@ -11,6 +11,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,9 +45,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import dev.jianpan.core.AccountProfile
 import dev.jianpan.core.CloudDownloadLink
@@ -49,6 +65,7 @@ import dev.jianpan.core.parentPath
 import dev.jianpan.core.requestError
 import dev.jianpan.transfer.DocumentDownloads
 import dev.jianpan.ui.BindDrives
+import dev.jianpan.ui.BrowserFilters
 import dev.jianpan.ui.CloudDownloadActivity
 import dev.jianpan.ui.CloudDownloadDialog
 import dev.jianpan.ui.CloudModel
@@ -73,6 +90,7 @@ import dev.jianpan.ui.SettingsScreen
 import dev.jianpan.ui.TextPreviewDialog
 import dev.jianpan.ui.TransfersScreen
 import dev.jianpan.ui.mixed
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
@@ -593,6 +611,37 @@ private fun CloudScreenContent(
                     val scrollBehavior = key(page, model.path, model.fusion.source, model.grid) {
                         MiuixScrollBehavior(rememberTopAppBarState())
                     }
+                    val filesListState = model.listState(false)
+                    val density = LocalDensity.current
+                    val collapsePx = remember(density) { with(density) { 40.dp.toPx() } }
+                    val expandPx = remember(density) { with(density) { 8.dp.toPx() } }
+                    var searchCollapsed by remember(page, model.path, model.fusion.source, model.grid) {
+                        mutableStateOf(
+                            page == FILES && !model.grid &&
+                                (filesListState.firstVisibleItemIndex > 0 ||
+                                    filesListState.firstVisibleItemScrollOffset > collapsePx),
+                        )
+                    }
+                    LaunchedEffect(page, model.grid, filesListState, scrollBehavior) {
+                        if (page != FILES) {
+                            searchCollapsed = false
+                            return@LaunchedEffect
+                        }
+                        snapshotFlow {
+                            if (!model.grid) {
+                                if (filesListState.firstVisibleItemIndex > 0) Float.MAX_VALUE
+                                else filesListState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                (-scrollBehavior.state.contentOffset).coerceAtLeast(0f)
+                            }
+                        }.collect { scrolled ->
+                            if (!searchCollapsed && scrolled > collapsePx) {
+                                searchCollapsed = true
+                            } else if (searchCollapsed && scrolled < expandPx) {
+                                searchCollapsed = false
+                            }
+                        }
+                    }
                     val topBarBackdrop = rememberMiuixBackdrop()
                     val surfaceColor = CloudBg
                     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
@@ -621,6 +670,35 @@ private fun CloudScreenContent(
                                         }
                                     },
                                     actions = {
+                                        if (page == FILES) {
+                                            AnimatedVisibility(
+                                                visible = searchCollapsed,
+                                                enter = fadeIn(Motion.standard(Motion.fast)) +
+                                                    scaleIn(Motion.snappy(), initialScale = 0.6f) +
+                                                    expandHorizontally(Motion.standard(Motion.fast)),
+                                                exit = fadeOut(Motion.standard(Motion.instant)) +
+                                                    scaleOut(Motion.standard(Motion.fast), targetScale = 0.6f) +
+                                                    shrinkHorizontally(Motion.standard(Motion.fast)),
+                                            ) {
+                                                GlassIconButton(
+                                                    onClick = model::beginSearch,
+                                                    modifier = Modifier
+                                                        .padding(end = CloudSpacing.xs)
+                                                        .onGloballyPositioned { coordinates ->
+                                                            onIconPosition(
+                                                                coordinates.positionOnScreen() +
+                                                                    Offset(
+                                                                        coordinates.size.width / 2f,
+                                                                        coordinates.size.height / 2f,
+                                                                    ),
+                                                            )
+                                                        }
+                                                        .semantics { contentDescription = "搜索文件" },
+                                                ) {
+                                                    CloudIcon("search", CloudColors.primary, CloudSpacing.icon)
+                                                }
+                                            }
+                                        }
                                         if (hasSearch) {
                                             AccountSettingsButton(model) {
                                                 settingsList.requestScrollToItem(0)
@@ -633,14 +711,43 @@ private fun CloudScreenContent(
                                     bottomContent = {
                                         Column(Modifier.fillMaxWidth()) {
                                             if (hasSearch) {
-                                                SearchCapsule(
-                                                    modifier = Modifier.fillMaxWidth()
-                                                        .padding(horizontal = CloudSpacing.lg)
-                                                        .padding(bottom = CloudSpacing.sm),
-                                                    onIconPosition = onIconPosition,
-                                                    search = model::beginSearch,
-                                                )
+                                                AnimatedVisibility(
+                                                    visible = page != FILES || !searchCollapsed,
+                                                    enter = expandVertically(
+                                                        Motion.standard(Motion.normal),
+                                                        expandFrom = Alignment.Top,
+                                                    ) + fadeIn(Motion.standard(Motion.fast)) + scaleIn(
+                                                        Motion.standard(Motion.normal),
+                                                        initialScale = 0.92f,
+                                                        transformOrigin = TransformOrigin(0.88f, 0f),
+                                                    ),
+                                                    exit = shrinkVertically(
+                                                        Motion.standard(Motion.normal),
+                                                        shrinkTowards = Alignment.Top,
+                                                    ) + fadeOut(Motion.standard(Motion.fast)) + scaleOut(
+                                                        Motion.standard(Motion.normal),
+                                                        targetScale = 0.84f,
+                                                        transformOrigin = TransformOrigin(0.88f, 0f),
+                                                    ),
+                                                ) {
+                                                    SearchCapsule(
+                                                        modifier = Modifier.fillMaxWidth()
+                                                            .padding(horizontal = CloudSpacing.lg)
+                                                            .padding(bottom = CloudSpacing.sm),
+                                                        onIconPosition = onIconPosition,
+                                                        search = model::beginSearch,
+                                                    )
+                                                }
                                                 DriveWarnings(model, ::bind)
+                                            }
+                                            if (page == FILES) {
+                                                Box(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
+                                                    BrowserFilters(model)
+                                                }
+                                                HorizontalDivider(
+                                                    thickness = CloudSpacing.hairline,
+                                                    color = CloudColors.divider,
+                                                )
                                             }
                                             if (page == RESOURCES) {
                                                 ResourceSearchControls(model.resourceSearch, model.magnetSearch)

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -167,7 +169,11 @@ private fun SearchScreen(
         if (model.selected.isNotEmpty()) {
             FileSelectionTopBar(model, defaultWindowInsetsPadding = false)
         } else {
-            Column(Modifier.padding(horizontal = CloudSpacing.lg).padding(top = CloudSpacing.sm)) {
+            Column(
+                Modifier.statusBarsPadding()
+                    .padding(horizontal = CloudSpacing.lg)
+                    .padding(top = CloudSpacing.sm),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
@@ -200,6 +206,7 @@ private fun SearchScreen(
             Column(
                 Modifier.fillMaxSize()
                     .imePadding()
+                    .navigationBarsPadding()
                     .cloudScrollPhysics(hapticEnd = false)
                     .verticalScroll(rememberScrollState())
                     .padding(CloudSpacing.lg),

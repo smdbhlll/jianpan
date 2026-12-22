@@ -21,17 +21,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
@@ -338,8 +339,9 @@ internal fun CloudShell(
             ) {
                 val wide = maxWidth >= CloudSpacing.wide
                 val bottom = selecting || primary && !wide
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val baseSpace = if (bottom) CloudSpacing.clearance else CloudSpacing.lg
-                val space = baseSpace + if (showMiniPlayer) CloudSpacing.row else CloudSpacing.none
+                val space = baseSpace + navBottom + if (showMiniPlayer) CloudSpacing.row else CloudSpacing.none
                 CompositionLocalProvider(LocalWide provides wide, LocalClearance provides space) {
                     Row(Modifier.fillMaxSize()) {
                         if (wide && primary && !selecting) {
@@ -378,9 +380,7 @@ internal fun CloudShell(
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                             Box(
                                 Modifier.widthIn(max = CloudSpacing.contentWidth)
-                                    .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .navigationBarsPadding(),
+                                    .fillMaxSize(),
                             ) {
                                 Box(
                                     Modifier.fillMaxSize()
@@ -414,7 +414,7 @@ internal fun CloudShell(
                                         Modifier.fillMaxWidth()
                                             .align(Alignment.BottomCenter)
                                             .height(
-                                                if (bottom && showMiniPlayer) CloudSpacing.clearance + CloudSpacing.toolbar
+                                                navBottom + if (bottom && showMiniPlayer) CloudSpacing.clearance + CloudSpacing.toolbar
                                                 else CloudSpacing.navigation + CloudSpacing.md,
                                             )
                                             .background(
@@ -428,6 +428,7 @@ internal fun CloudShell(
                                 Column(
                                     Modifier.align(Alignment.BottomCenter)
                                         .fillMaxWidth()
+                                        .navigationBarsPadding()
                                         .padding(horizontal = CloudSpacing.lg, vertical = CloudSpacing.sm),
                                     verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
                                 ) {

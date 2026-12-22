@@ -118,7 +118,6 @@ import dev.jianpan.pressable
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
 import top.yukonga.miuix.kmp.basic.BreadcrumbBarDefaults
 import top.yukonga.miuix.kmp.basic.BreadcrumbItem
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
@@ -359,23 +358,12 @@ internal fun FilesScreen(
     val topPadding = LocalTopBarPadding.current
     val fabBackdrop = rememberMiuixBackdrop()
     Box(Modifier.fillMaxSize()) {
-        Column(
+        Box(
             Modifier.fillMaxSize()
                 .then(if (fabBackdrop != null) Modifier.layerBackdrop(fabBackdrop) else Modifier)
-                .background(CloudBg)
-                .padding(top = topPadding),
+                .background(CloudBg),
         ) {
-            if (!selecting) {
-                Column(Modifier.fillMaxWidth().background(CloudBg)) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = CloudSpacing.lg)) {
-                        BrowserFilters(model)
-                    }
-                    HorizontalDivider(thickness = CloudSpacing.hairline, color = CloudColors.divider)
-                }
-            }
-            Box(Modifier.weight(1f)) {
-                BrowserContent(model, false, bind, open, action, CloudSpacing.none) { menu = true }
-            }
+            BrowserContent(model, false, bind, open, action, topPadding) { menu = true }
         }
         AnimatedVisibility(
             visible = !selecting,

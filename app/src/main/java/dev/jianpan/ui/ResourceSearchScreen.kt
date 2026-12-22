@@ -32,6 +32,7 @@ import dev.jianpan.CloudRadius
 import dev.jianpan.CloudSpacing
 import dev.jianpan.CloudTextButton
 import dev.jianpan.CloudType
+import dev.jianpan.LocalClearance
 import dev.jianpan.LocalPageScrollBehavior
 import dev.jianpan.LocalTopBarPadding
 import dev.jianpan.ProviderBadge
@@ -69,7 +70,7 @@ fun ResourceSearchScreen(state: ResourceSearchState, open: (ResourceHit) -> Unit
                     start = CloudSpacing.lg,
                     end = CloudSpacing.lg,
                     top = topPadding + CloudSpacing.xs,
-                    bottom = CloudSpacing.lg,
+                    bottom = LocalClearance.current,
                 ),
                 verticalArrangement = Arrangement.spacedBy(CloudSpacing.sm),
             ) {

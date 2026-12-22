@@ -94,7 +94,7 @@ internal fun TransfersScreen(model: CloudModel, offline: () -> Unit, export: (Tr
     val removeTask = all.find { it.id == removeId }
     val topPadding = LocalTopBarPadding.current
     LaunchedEffect(visible.isEmpty()) { if (visible.isEmpty()) failures = false }
-    Column(Modifier.fillMaxSize().padding(top = topPadding)) {
+    Column(Modifier.fillMaxSize().padding(top = topPadding + CloudSpacing.xs)) {
         Row(
             Modifier.fillMaxWidth()
                 .cloudHorizontalPhysics()

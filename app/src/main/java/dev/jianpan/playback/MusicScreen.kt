@@ -345,16 +345,31 @@ private fun MusicProgress(player: Player, state: MusicState) {
             ),
             hapticEffect = SliderDefaults.SliderHapticEffect.Edge,
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val elapsed = if (drag == null) position else (fraction * duration).toLong()
+        val remainingText = if (duration == 0L) "--:--" else "-" + playbackClock((duration - elapsed).coerceAtLeast(0L))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                playbackClock(if (drag == null) position else (fraction * duration).toLong()),
+                "已播 ${playbackClock(elapsed)}",
+                modifier = Modifier.weight(1f),
                 style = CloudType.bodySmall,
                 color = CloudMuted,
+                maxLines = 1,
             )
             Text(
-                if (duration == 0L) "--:--" else playbackClock(duration),
+                "总计 ${if (duration == 0L) "--:--" else playbackClock(duration)}",
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
                 style = CloudType.bodySmall,
                 color = CloudMuted,
+                maxLines = 1,
+            )
+            Text(
+                "剩余 $remainingText",
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End,
+                style = CloudType.bodySmall,
+                color = CloudMuted,
+                maxLines = 1,
             )
         }
     }

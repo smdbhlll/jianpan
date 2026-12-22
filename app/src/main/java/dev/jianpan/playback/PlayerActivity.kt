@@ -108,7 +108,6 @@ class PlayerActivity : ComponentActivity() {
         mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
     private var zoom by mutableFloatStateOf(1f)
     private var zonedTap by mutableStateOf(false)
-    private var remainingTime = false
     private var muted by mutableStateOf(false)
     private var repeating by mutableStateOf(false)
     private var sequence by mutableStateOf(false)
@@ -269,7 +268,6 @@ class PlayerActivity : ComponentActivity() {
         resizeMode = options.getInt("resizeMode", resizeMode)
         subtitleSize = options.getFloat("subtitleSize", 1f)
         sequence = options.getBoolean("sequence", false)
-        remainingTime = options.getBoolean("remainingTime", false)
         resumeAfterPicker = savedInstanceState?.getBoolean("resumeAfterPicker") ?: false
         subtitleFor = savedInstanceState?.getString("subtitleFor")
         savedInstanceState?.getString("subtitleUri")?.let { uri ->
@@ -364,6 +362,7 @@ class PlayerActivity : ComponentActivity() {
 
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 buffering = playbackState == Player.STATE_BUFFERING
+                                playerView?.let { updateRemainingTime(it, c.currentPosition.coerceAtLeast(0L)) }
                                 if (
                                     playbackState == Player.STATE_ENDED &&
                                         c.playWhenReady &&
@@ -390,6 +389,11 @@ class PlayerActivity : ComponentActivity() {
                                 reason: Int,
                             ) {
                                 if (reason == Player.DISCONTINUITY_REASON_SEEK) userSought = true
+                                playerView?.let { updateRemainingTime(it, newPosition.positionMs.coerceAtLeast(0L)) }
+                            }
+
+                            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                                playerView?.let { updateRemainingTime(it, c.currentPosition.coerceAtLeast(0L)) }
                             }
 
                             override fun onPlaybackParametersChanged(
@@ -863,30 +867,55 @@ class PlayerActivity : ComponentActivity() {
             click(R.id.player_next) { switchTo(queueIndex + 1) }
             click(R.id.player_lock, ::lockControls)
             click(R.id.player_rotate, ::rotate)
-            val position = findViewById<TextView>(androidx.media3.ui.R.id.exo_position)
-            val duration = findViewById<TextView>(androidx.media3.ui.R.id.exo_duration)
-            fun displayTime(ms: Long) {
-                if (remainingTime && (controller?.duration ?: 0) > 0)
-                    position.text = "−" + playbackClock(controller!!.duration - ms)
-            }
-            position.contentDescription = "切换已播或剩余时间"
-            val toggle = View.OnClickListener {
-                remainingTime = !remainingTime
-                options.edit().putBoolean("remainingTime", remainingTime).apply()
-                val ms = controller?.currentPosition ?: 0L
-                position.text = playbackClock(ms)
-                displayTime(ms)
-            }
-            position.setOnClickListener(toggle)
-            duration.setOnClickListener(toggle)
+            updateRemainingTime(this, controller?.currentPosition?.coerceAtLeast(0L) ?: 0L)
             findViewById<androidx.media3.ui.PlayerControlView>(
                     androidx.media3.ui.R.id.exo_controller
                 )
-                .setProgressUpdateListener { ms, _ -> displayTime(ms) }
+                .setProgressUpdateListener { ms, _ -> updateRemainingTime(this, ms) }
+            findViewById<androidx.media3.ui.DefaultTimeBar>(
+                    androidx.media3.ui.R.id.exo_progress
+                )
+                ?.addListener(
+                    object : androidx.media3.ui.TimeBar.OnScrubListener {
+                        override fun onScrubStart(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                        ) {
+                            updateRemainingTime(this@with, position)
+                        }
+
+                        override fun onScrubMove(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                        ) {
+                            updateRemainingTime(this@with, position)
+                        }
+
+                        override fun onScrubStop(
+                            timeBar: androidx.media3.ui.TimeBar,
+                            position: Long,
+                            canceled: Boolean,
+                        ) {
+                            updateRemainingTime(
+                                this@with,
+                                if (canceled) controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                                else position,
+                            )
+                        }
+                    }
+                )
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
                 if (right - left != oldRight - oldLeft) adaptToolbar(view)
             }
         }
+
+    private fun updateRemainingTime(view: PlayerView, positionMs: Long) {
+        val remainingView = view.findViewById<TextView>(R.id.player_remaining) ?: return
+        val total = controller?.duration ?: C.TIME_UNSET
+        remainingView.text =
+            if (total > 0L) "-" + playbackClock((total - positionMs).coerceAtLeast(0L))
+            else "--:--"
+    }
 
     private fun adaptToolbar(view: GesturePlayerView) =
         with(view) {
@@ -922,6 +951,7 @@ class PlayerActivity : ComponentActivity() {
             findViewById<TextView>(R.id.player_title).text =
                 cloudNode?.name ?: intent.getStringExtra("title") ?: "音视频播放"
             findViewById<TextView>(R.id.player_speed).text = speedLabel(speed)
+            updateRemainingTime(this, controller?.currentPosition?.coerceAtLeast(0L) ?: 0L)
             fun toggle(id: Int, on: Boolean) {
                 findViewById<ImageButton>(id).apply {
                     isSelected = on
