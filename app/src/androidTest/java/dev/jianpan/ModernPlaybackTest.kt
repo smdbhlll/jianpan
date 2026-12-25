@@ -311,6 +311,47 @@ class ModernPlaybackTest {
     }
 
     @Test
+    fun sleepExitCanBeCancelledOrLeftToExpire() {
+        setup()
+        val file = File(app.cacheDir, "sleep-exit.mp4")
+        ins.context.assets.open("landscape.mp4").use { src -> file.outputStream().use(src::copyTo) }
+        try {
+            val intent = Intent(app, PlayerActivity::class.java).putExtra("url", file.toURI().toString())
+            ActivityScenario.launch<PlayerActivity>(intent).use { sc ->
+                eventually("视频应开始播放") { PlaybackService.activePlayer.value?.isPlaying == true }
+                lateinit var view: PlayerView
+                sc.onActivity {
+                    view = it.findViewById(R.id.cloud_player)
+                    PlaybackService.activePlayer.value!!.repeatMode = Player.REPEAT_MODE_ONE
+                }
+                eventually("播放时应常亮") { view.keepScreenOn }
+                sc.onActivity { PlaybackService.activePlayer.value!!.pause() }
+                eventually("暂停时应允许息屏") { !view.keepScreenOn }
+                sc.onActivity {
+                    PlaybackService.activePlayer.value!!.play()
+                    PlaybackService.setSleepTimer(33_000, it.taskId)
+                }
+                assertFalse(device.wait(Until.hasObject(By.text("取消定时退出")), 1_000))
+                val cancel = device.wait(Until.findObject(By.text("取消定时退出")), 6_000)!!
+                assertTrue(PlaybackService.sleepRemainingMs() in 25_000L..30_000L)
+                assertFalse(device.hasObject(By.text("继续倒计时")))
+                cancel.click()
+                eventually("取消后应继续播放") {
+                    PlaybackService.sleepTimer.value == null && PlaybackService.activePlayer.value?.isPlaying == true
+                }
+                assertTrue(device.wait(Until.gone(By.text("取消定时退出")), 3_000))
+                sc.onActivity { PlaybackService.setSleepTimer(4_000, it.taskId) }
+                assertTrue(device.wait(Until.hasObject(By.text("取消定时退出")), 2_500))
+                eventually("无人操作应自动结束播放并退出应用") {
+                    PlaybackService.activePlayer.value == null && !view.isAttachedToWindow
+                }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun panelScalesVideoLoadsDocumentAndTimerPauses() {
         setup()
         val file = File(app.cacheDir, "modern-playback-test.mp4")
@@ -379,9 +420,9 @@ class ModernPlaybackTest {
                     eventually("面板应启动服务定时器") {
                         PlaybackService.sleepRemainingMs() in 250000..300000
                     }
-                    ins.runOnMainSync { PlaybackService.setSleepTimer(400) }
+                    sc.onActivity { PlaybackService.setSleepTimer(400, it.taskId) }
                     eventually("定时应实际暂停播放器并清除状态") {
-                        !player.playWhenReady && PlaybackService.sleepRemainingMs() == 0L
+                        PlaybackService.activePlayer.value == null && PlaybackService.sleepRemainingMs() == 0L
                     }
                 }
         } finally {

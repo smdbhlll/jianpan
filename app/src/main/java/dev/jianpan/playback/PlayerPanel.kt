@@ -1,5 +1,6 @@
 package dev.jianpan.playback
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,8 +14,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import dev.jianpan.*
 import dev.jianpan.R
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
@@ -165,8 +171,61 @@ internal fun PlayerPanel(
 }
 
 @Composable
-internal fun SleepTimerOptions(left: Long, select: (Long) -> Unit) {
-    CloudMenuNote(if (left > 0) "将在 ${playbackClock(left + 999)} 后暂停" else "定时结束后暂停播放")
+internal fun sleepTimeLeft(): Long {
+    val timer by PlaybackService.sleepTimer.collectAsStateWithLifecycle()
+    return timer?.let { remainingTime(it) } ?: 0L
+}
+
+@Composable
+private fun remainingTime(timer: PlaybackService.SleepTimer, warningOnly: Boolean = false): Long {
+    var left by remember(timer) { mutableLongStateOf(timer.remainingMs()) }
+    LaunchedEffect(timer) {
+        if (warningOnly) delay((timer.remainingMs() - 30_000L).coerceAtLeast(0))
+        left = timer.remainingMs()
+        while (left > 0) {
+            delay((left - 1) % 1000 + 1)
+            left = timer.remainingMs()
+        }
+    }
+    return left
+}
+
+@Composable
+internal fun SleepExitDialog() {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    if (lifecycle != Lifecycle.State.RESUMED) return
+    val timer = PlaybackService.sleepTimer.collectAsStateWithLifecycle().value ?: return
+    if (LocalActivity.current?.taskId != timer.taskId) return
+    var dismissed by remember(timer) { mutableStateOf(false) }
+    if (dismissed) return
+    val left = remainingTime(timer, warningOnly = true)
+    if (left !in 1L..30_000L) return
+    CloudDialog(
+        onDismissRequest = { dismissed = true },
+        title = { Text("即将退出应用", style = CloudType.titleLarge, color = CloudColors.primary) },
+        text = {
+            Text("${(left + 999) / 1000} 秒后将暂停播放并退出简盘。", style = CloudType.bodyMedium, color = CloudColors.primary)
+        },
+        confirmButton = {
+            ActionButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { PlaybackService.setSleepTimer(0, timer.taskId) },
+            ) { Text("取消定时退出") }
+        },
+    )
+}
+
+@Composable
+internal fun SleepTimerOptions(left: Long, close: () -> Unit) {
+    val activity = LocalActivity.current ?: return
+    fun select(duration: Long) {
+        PlaybackService.setSleepTimer(duration, activity.taskId)
+        close()
+    }
+    CloudMenuNote(
+        if (left > 0) "将在 ${playbackClock(left + 999)} 后暂停播放并退出应用"
+        else "到时暂停播放并退出应用，提前 30 秒提醒，届时可取消。"
+    )
     if (left > 0) CloudMenuLink("取消定时") { select(0) }
     for (minutes in listOf(5, 15, 30, 45, 60, 90)) {
         CloudMenuLink("$minutes 分钟") { select(minutes * 60_000L) }

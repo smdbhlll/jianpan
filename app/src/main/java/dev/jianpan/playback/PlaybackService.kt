@@ -1,10 +1,12 @@
 package dev.jianpan.playback
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -48,15 +50,23 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-    private var sleepAt = 0L
-    private val pauseAtDeadline = Runnable {
-        sleepAt = 0L
-        session?.player?.pause()
+    internal class SleepTimer(val deadline: Long, val taskId: Int) {
+        fun remainingMs() = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)
     }
 
-    private fun setSleep(delayMs: Long) {
+    // The music screen may have been collapsed or the app backgrounded by the deadline.
+    private val pauseAtDeadline = Runnable {
+        val timer = timerState.value ?: return@Runnable
+        session?.player?.pause()
+        endPlayback(this)
+        getSystemService(ActivityManager::class.java).appTasks
+            .firstOrNull { it.taskInfo?.taskId == timer.taskId }
+            ?.finishAndRemoveTask()
+    }
+
+    private fun setSleep(delayMs: Long, taskId: Int = -1) {
         diagnosticsHandler.removeCallbacks(pauseAtDeadline)
-        sleepAt = if (delayMs > 0) android.os.SystemClock.elapsedRealtime() + delayMs else 0
+        timerState.value = if (delayMs > 0) SleepTimer(SystemClock.elapsedRealtime() + delayMs, taskId) else null
         if (delayMs > 0) diagnosticsHandler.postDelayed(pauseAtDeadline, delayMs)
     }
 
@@ -334,12 +344,13 @@ class PlaybackService : MediaSessionService() {
 
         internal fun musicPlayer() = activeService?.session?.player
 
-        internal fun sleepRemainingMs() =
-            ((activeService?.sleepAt ?: 0L) - android.os.SystemClock.elapsedRealtime())
-                .coerceAtLeast(0)
+        private val timerState = MutableStateFlow<SleepTimer?>(null)
+        internal val sleepTimer = timerState.asStateFlow()
 
-        internal fun setSleepTimer(delayMs: Long) {
-            activeService?.setSleep(delayMs)
+        internal fun sleepRemainingMs() = timerState.value?.remainingMs() ?: 0L
+
+        internal fun setSleepTimer(delayMs: Long, taskId: Int) {
+            activeService?.setSleep(delayMs, taskId)
         }
 
         fun endPlayback(context: Context) {

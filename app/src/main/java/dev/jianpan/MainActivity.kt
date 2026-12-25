@@ -219,6 +219,7 @@ fun CloudScreen(model: CloudModel, incoming: String?, consume: () -> Unit) {
                 resourceLink = link
             }
         }
+        dev.jianpan.playback.SleepExitDialog()
     }
 }
 

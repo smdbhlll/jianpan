@@ -78,8 +78,7 @@ private class MusicState(player: Player) {
 internal fun MusicScreen(player: Player?, failed: Boolean, close: () -> Unit) {
     var panel by remember { mutableStateOf<MusicPanel?>(null) }
     var state by remember(player) { mutableStateOf(player?.let(::MusicState)) }
-    var left by remember(player) { mutableLongStateOf(PlaybackService.sleepRemainingMs()) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val left = sleepTimeLeft()
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
@@ -88,14 +87,6 @@ internal fun MusicScreen(player: Player?, failed: Boolean, close: () -> Unit) {
         }
         player?.addListener(listener)
         onDispose { player?.removeListener(listener) }
-    }
-    LaunchedEffect(player, left > 0) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (left > 0) {
-                left = PlaybackService.sleepRemainingMs()
-                delay(1000)
-            }
-        }
     }
     val current = state
     val backdrop = Brush.verticalGradient(
@@ -185,11 +176,7 @@ internal fun MusicScreen(player: Player?, failed: Boolean, close: () -> Unit) {
                 }
             }
             MusicPanel.TIMER -> Column(Modifier.overScrollVertical().verticalScroll(rememberScrollState())) {
-                SleepTimerOptions(left) { duration ->
-                    PlaybackService.setSleepTimer(duration)
-                    left = PlaybackService.sleepRemainingMs()
-                    panel = null
-                }
+                SleepTimerOptions(left) { panel = null }
             }
         }
     }

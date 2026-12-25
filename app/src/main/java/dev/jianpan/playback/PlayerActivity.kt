@@ -16,7 +16,6 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
@@ -302,7 +301,6 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         background =
             savedInstanceState?.getBoolean("background")
                 ?: intent.getBooleanExtra("background", false)
@@ -381,6 +379,7 @@ class PlayerActivity : ComponentActivity() {
 
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
                                 if (isPlaying) playbackStarted = true
+                                playerView?.keepScreenOn = isPlaying && visible && !audioOnly
                             }
 
                             override fun onPositionDiscontinuity(
@@ -620,7 +619,7 @@ class PlayerActivity : ComponentActivity() {
                                                 )
                                             )
                                         }
-                                        keepScreenOn = true
+                                        keepScreenOn = visible && !audioOnly && controller?.isPlaying == true
                                         videoGesture = PlayerGestures(this)
                                         playerView = this
                                         bindActions(this)
@@ -632,6 +631,7 @@ class PlayerActivity : ComponentActivity() {
                             },
                             update = { view ->
                                 view.player = controller
+                                view.keepScreenOn = visible && !audioOnly && controller?.isPlaying == true
                                 view.controlsLocked = locked
                                 view.useController = !locked && !inPip
                                 updateActions(view)
@@ -798,6 +798,7 @@ class PlayerActivity : ComponentActivity() {
                             }
                         },
                     )
+                if (!inPip) SleepExitDialog()
                 LaunchedEffect(hint) {
                     if (hint.isNotBlank()) {
                         delay(1600)
@@ -1291,19 +1292,7 @@ class PlayerActivity : ComponentActivity() {
                     change(false, true)
                 }
             }
-            Panel.TIMER -> {
-                var left by remember { mutableLongStateOf(PlaybackService.sleepRemainingMs()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        left = PlaybackService.sleepRemainingMs()
-                        delay(1000)
-                    }
-                }
-                SleepTimerOptions(left) { delayMs ->
-                    PlaybackService.setSleepTimer(delayMs)
-                    closePanel()
-                }
-            }
+            Panel.TIMER -> SleepTimerOptions(sleepTimeLeft(), ::closePanel)
             Panel.QUEUE -> {
                 // Only compose nearby entries even when a paged cloud folder contains thousands of
                 // videos.
@@ -1551,6 +1540,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        playerView?.keepScreenOn = !audioOnly && controller?.isPlaying == true
         if (cloudNode != null && (application as CloudApp).session.accountId() != playbackOwner)
             exitPlayback()
     }
@@ -1617,6 +1607,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         visible = false
+        playerView?.keepScreenOn = false
         if (!backgroundPlayback && !isInPictureInPictureMode) controller?.pause()
     }
 

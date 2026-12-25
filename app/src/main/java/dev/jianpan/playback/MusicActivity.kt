@@ -66,6 +66,7 @@ class MusicActivity : ComponentActivity() {
         setContent {
             CloudTheme {
                 MusicScreen(player, failed, ::finish)
+                SleepExitDialog()
             }
         }
     }
