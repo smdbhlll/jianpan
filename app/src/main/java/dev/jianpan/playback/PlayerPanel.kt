@@ -35,6 +35,7 @@ internal enum class Panel(val title: String) {
     TRACKS("音轨与字幕"),
     AUDIO("音轨"),
     SUBTITLE("字幕"),
+    DANMAKU("弹幕设置"),
     SIZE("画面比例"),
     TIMER("睡眠定时"),
     MODE("播放方式"),

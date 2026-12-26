@@ -113,12 +113,12 @@ class PanApi(
             )
         }
 
-    override fun search(keyword: String): List<Node> = paged { page ->
+    override fun search(keyword: String, directory: String): List<Node> = paged { page ->
         json(
             "/api/search",
             mapOf(
                 "key" to keyword,
-                "dir" to "/",
+                "dir" to cloudPath(directory),
                 "recursion" to "1",
                 "num" to "1000",
                 "page" to "$page",
@@ -167,12 +167,11 @@ class PanApi(
         newName: String,
     ) {
         require(operation in setOf("rename", "delete", "copy", "move") && files.isNotEmpty())
+        if (operation == "rename") return renameBatch(files.associateWith { newName })
         val a = JSONArray()
         files.forEach { f ->
             when (operation) {
                 "delete" -> a.put(f.path)
-                "rename" ->
-                    a.put(JSONObject().put("path", f.path).put("newname", validName(newName)))
                 else -> {
                     val dest = cloudPath(destination)
                     require(
@@ -191,11 +190,24 @@ class PanApi(
                 }
             }
         }
+        submitManagement(operation, a)
+    }
+
+    override fun renameBatch(names: Map<Node, String>) {
+        require(names.isNotEmpty() && names.keys.all { it.provider == "baidu" })
+        val entries = JSONArray()
+        names.forEach { (file, name) ->
+            entries.put(JSONObject().put("path", file.path).put("newname", validName(name)))
+        }
+        submitManagement("rename", entries)
+    }
+
+    private fun submitManagement(operation: String, entries: JSONArray) {
         val r =
             json(
                 "/api/filemanager",
                 mapOf("opera" to operation, "async" to "2", "bdstoken" to token()),
-                mapOf("filelist" to a.toString(), "ondup" to "fail"),
+                mapOf("filelist" to entries.toString(), "ondup" to "fail"),
             )
         checkItems(r)
         val id = r.optString("taskid")

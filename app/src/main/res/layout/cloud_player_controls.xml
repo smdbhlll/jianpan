@@ -55,6 +55,7 @@
       <ImageButton android:id="@+id/player_previous" style="@style/PlaybackAction" android:src="@drawable/ic_player_previous" android:contentDescription="上一集" />
       <ImageButton android:id="@+id/player_next" style="@style/PlaybackAction" android:src="@drawable/ic_player_next" android:contentDescription="下一集" />
       <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+      <TextView android:id="@+id/player_danmaku" android:layout_width="@dimen/player_icon_slot" android:layout_height="@dimen/player_icon_slot" android:gravity="center" android:background="@drawable/player_button" android:text="弹" android:textStyle="bold" android:textColor="@color/player_text" android:textSize="18sp" android:contentDescription="弹幕设置" />
       <ImageButton android:id="@+id/player_queue" style="@style/PlaybackAction" android:src="@drawable/ic_player_queue" android:contentDescription="播放列表" />
       <ImageButton android:id="@+id/player_quality" style="@style/PlaybackAction" android:src="@drawable/ic_player_quality" android:contentDescription="画质与线路" />
       <TextView android:fontFeatureSettings="tnum" android:id="@+id/player_speed" android:layout_width="@dimen/player_icon_slot" android:layout_height="@dimen/player_icon_slot" android:gravity="center" android:background="@drawable/player_button" android:text="1×" android:textColor="@color/player_text" android:textSize="@dimen/player_speed" android:fontFamily="sans-serif-medium" android:contentDescription="播放速度" />

@@ -15,6 +15,20 @@ import org.junit.Test
 
 class PanApiContractTest {
     @Test
+    fun folderSearchSendsTheSelectedDirectoryAndIncludesDescendants() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"errno":0,"list":[]}"""))
+            val api = PanApi(OkHttpClient(), server.url("/").toString())
+            api.search("春日", "/视频/录播 1")
+            val url = server.takeRequest().requestUrl!!
+            assertEquals("/api/search", url.encodedPath)
+            assertEquals("/视频/录播 1", url.queryParameter("dir"))
+            assertEquals("1", url.queryParameter("recursion"))
+            assertEquals("春日", url.queryParameter("key"))
+        }
+    }
+
+    @Test
     fun listFetchesAllPagesAndKeepsThumbnails() {
         val server = MockWebServer()
         val first = JSONArray()

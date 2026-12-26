@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import dev.jianpan.core.Node
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +79,7 @@ data class Transfer(
 class TransferStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "transfers.json"))
     val state = MutableStateFlow<List<Transfer>>(emptyList())
+    internal val confirmedUploads = MutableSharedFlow<Pair<String, Node>>()
 
     init {
         runCatching {

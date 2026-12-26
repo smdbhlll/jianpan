@@ -141,23 +141,29 @@ class Cipher115(
         }
 
         fun uploadDecrypt(data: ByteArray): ByteArray {
-            if (data.firstOrNull()?.toInt() == '{'.code) return data
-            require(data.isNotEmpty() && data.size % 16 == 0 && data.size < 1024 * 1024) {
-                "115 上传响应无效"
+            require(data.isNotEmpty()) { "115 上传初始化返回空响应" }
+            require(data.size < 1024 * 1024) { "115 上传初始化响应过大" }
+            // The binary body can also begin with '{'. Only accept a complete plaintext object.
+            if (data.first().toInt() == '{'.code || data.first().toInt() in 0..32 || data.first() == 0xef.toByte()) {
+                val text = data.decodeToString().removePrefix("\uFEFF").trim()
+                if (text.startsWith('{') && text.endsWith('}')) return text.toByteArray()
             }
-            val plain =
-                Cipher.getInstance("AES/CBC/NoPadding")
-                    .apply {
-                        init(
-                            Cipher.DECRYPT_MODE,
-                            SecretKeySpec(aesKey, "AES"),
-                            IvParameterSpec(aesIv),
-                        )
-                    }
-                    .doFinal(data)
+            val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(aesIv))
+            // initupload.php can append a partial block (observed 12 bytes) outside the ciphertext.
+            // The decoded LZ4 length below still has to fit entirely inside the complete blocks.
+            val encryptedLength = data.size - data.size % cipher.blockSize
+            require(encryptedLength > 0) { "115 上传初始化响应过短（${data.size} 字节）" }
+            val plain = cipher.doFinal(data, 0, encryptedLength)
             val out = ByteArrayOutputStream()
             var offset = 0
-            while (offset + 2 < plain.size) {
+            while (offset < plain.size) {
+                // A response can end directly after the final LZ4 block, followed by CBC padding.
+                // Only recognize padding at a frame boundary, never trim compressed bytes.
+                val remaining = plain.size - offset
+                if (offset > 0 && remaining <= 16 &&
+                    (offset until plain.size).all { plain[it].toInt() == remaining }) break
+                require(remaining >= 2) { "115 压缩响应不完整" }
                 val n =
                     (plain[offset].toInt() and 255) or ((plain[offset + 1].toInt() and 255) shl 8)
                 if (n == 0) break
@@ -169,6 +175,7 @@ class Cipher115(
                 )
                 offset += n + 2
             }
+            require(out.size() > 0) { "115 上传响应为空" }
             return out.toByteArray()
         }
 

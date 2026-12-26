@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -89,8 +88,10 @@ import dev.jianpan.ui.LoginActivity
 import dev.jianpan.ui.MagnetSaveDialog
 import dev.jianpan.ui.MagnetSearchScreen
 import dev.jianpan.ui.ManagementPage
+import dev.jianpan.ui.BatchRenameDialog
 import dev.jianpan.ui.OfflineTasksScreen
 import dev.jianpan.ui.PictureDialog
+import dev.jianpan.ui.PictureGallery
 import dev.jianpan.ui.RecycleBinScreen
 import dev.jianpan.ui.ResourceAccountDialog
 import dev.jianpan.ui.ResourceSearchControls
@@ -98,6 +99,7 @@ import dev.jianpan.ui.ResourceSearchScreen
 import dev.jianpan.ui.ResourceTab
 import dev.jianpan.ui.SearchReveal
 import dev.jianpan.ui.SettingsScreen
+import dev.jianpan.ui.SpaceAnalysisScreen
 import dev.jianpan.ui.TextPreviewDialog
 import dev.jianpan.ui.TransferTabs
 import dev.jianpan.ui.TransfersScreen
@@ -117,13 +119,11 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : PrivacyActivity() {
     private val model: CloudModel by viewModels()
     private var incoming by mutableStateOf<String?>(null)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        applyCloudWindowTheme()
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         enableCloudEdgeToEdge()
         if (savedInstanceState != null) incoming = savedInstanceState.getString("pendingIncoming")
         else if (acceptIntent(intent)) {
@@ -133,14 +133,11 @@ class MainActivity : ComponentActivity() {
         setContent { CloudScreen(model, incoming) { incoming = null } }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
+    override fun acceptNewIntent(intent: Intent) {
         acceptIntent(intent)
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun resumeContent() {
         model.syncSession()
         model.fusion.recentVersion++
     }
@@ -172,14 +169,13 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
+    override fun saveContent(outState: Bundle) {
         model.saveBrowseState()
         outState.putString("pendingIncoming", incoming)
-        super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
-        model.saveBrowseState()
+        if (!(application as CloudApp).privacyLock.locked) model.saveBrowseState()
         super.onStop()
     }
 }
@@ -190,7 +186,7 @@ private data class Route(
     val operation: String,
     val nodes: List<Node>,
     val origin: Offset?,
-    val musicFiles: List<Node>?,
+    val mediaFiles: List<Node>?,
 )
 
 private data class LoginRequest(val origin: Offset? = null)
@@ -296,7 +292,7 @@ private fun CloudScreenContent(
     }
     var details by remember(managementOwner, peer?.profile?.id, peer?.owner) { mutableStateOf<Node?>(null) }
     var textPreview by remember { mutableStateOf<Node?>(null) }
-    var picture by remember { mutableStateOf<Node?>(null) }
+    var picture by remember(managementOwner) { mutableStateOf<PictureGallery?>(null) }
     var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     val downloadFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) model.chooseDownloadTree(uri)
@@ -339,10 +335,11 @@ private fun CloudScreenContent(
     }
     fun activate(target: AccountProfile, operation: String, nodes: List<Node> = emptyList(), origin: Offset? = null) {
         val owner = model.app.storedSession(target).accountId()
-        val musicFiles = nodes.singleOrNull()?.takeIf { it.audio && !it.video && operation in setOf("open", "play") }
-            ?.let { model.musicFiles() }
+        val mediaFiles = nodes.singleOrNull()?.takeIf {
+            !it.directory && !it.video && (it.audio || it.image) && operation in setOf("open", "play")
+        }?.let { model.mediaFiles() }
         if (target.id != model.app.profile.id) model.switchProfile(target.id)
-        setRoute(Route(target.id, owner, operation, nodes, origin, musicFiles))
+        setRoute(Route(target.id, owner, operation, nodes, origin, mediaFiles))
     }
     fun create(operation: String, provider: CloudProvider, origin: Offset? = null) {
         if (operation == "share") { openLink = ""; return }
@@ -351,7 +348,7 @@ private fun CloudScreenContent(
         else activate(target, operation, origin = origin)
     }
     fun play(node: Node, compatible: Boolean = false) {
-        val files = if (node.audio && !node.video) route?.musicFiles ?: model.musicFiles() else model.sortedFiles()
+        val files = if (node.audio && !node.video) route?.mediaFiles ?: model.mediaFiles() else model.sortedFiles()
         model.fusion.visit(node)
         val origin = model.fusion.mediaOrigin
         val animation = if (reduced) null else android.app.ActivityOptions.makeScaleUpAnimation(
@@ -369,7 +366,6 @@ private fun CloudScreenContent(
             model.showMessage("暂不支持跨网盘同时执行此操作")
             return
         }
-        if (name == "rename" && nodes.size != 1) { model.showMessage("一次只能重命名一个项目"); return }
         if (nodes.first().provider != model.app.profile.provider.id && name !in setOf("download", "delete", "info")) {
             val drive = model.fusion.peer
             if (drive == null || !drive.valid() || drive.profile.provider.id != nodes.first().provider) {
@@ -385,12 +381,12 @@ private fun CloudScreenContent(
                 when {
                     node.directory -> { model.openPage(FILES, origin); model.browse(node.path) }
                     node.video || node.audio -> play(node)
-                    node.image -> { model.fusion.visit(node); picture = node }
+                    node.image -> picture = PictureGallery(node, route?.mediaFiles ?: model.mediaFiles())
                     node.text -> { model.fusion.visit(node); textPreview = node }
                     else -> details = node
                 }
             }
-            "rename" -> rename = nodes.singleOrNull()
+            "rename" -> if (nodes.size == 1) rename = nodes.single() else model.batchRenameTargets = nodes
             "delete" -> deletion = nodes
             "copy", "move" -> destination = name to nodes
             "share" -> sharing = nodes
@@ -525,6 +521,7 @@ private fun CloudScreenContent(
                         model.mkdir(name) { newFolder = false }
                     }
                 }
+                if (model.batchRenameTargets.isNotEmpty()) BatchRenameDialog(model)
                 rename?.let { node ->
                     InputDialog("重命名", "名称", node.name, { rename = null }, node.directory, model.busy) { name ->
                         model.manage("rename", listOf(node), newName = name) { rename = null }
@@ -598,7 +595,12 @@ private fun CloudScreenContent(
                     }
                     textPreview?.let { node -> TextPreviewDialog(model, node) { textPreview = null } }
                 }
-                picture?.let { node -> PictureDialog(model, node) { picture = null } }
+                picture?.let { gallery ->
+                    PictureDialog(model, gallery, close = { picture = null }) { name, node ->
+                        picture = null
+                        action(name, listOf(node))
+                    }
+                }
                 if (model.error.isNotBlank()) {
                     CloudDialog(
                         onDismissRequest = { model.error = "" },
@@ -612,6 +614,7 @@ private fun CloudScreenContent(
             },
         ) { page ->
             when (managementPage) {
+                ManagementPage.SPACE -> SpaceAnalysisScreen(model) { managementPage = null }
                 ManagementPage.RECYCLE -> RecycleBinScreen(model) { managementPage = null }
                 ManagementPage.OFFLINE -> OfflineTasksScreen(model) { managementPage = null }
                 null -> SearchReveal(model, ::bind, open, ::action) { onIconPosition ->

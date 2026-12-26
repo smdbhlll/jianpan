@@ -25,9 +25,7 @@ internal class DriveFusion(private val app: CloudApp) {
         private set
     private val settings = app.getSharedPreferences("settings", 0)
     private var fileScope by mutableStateOf(settings.getString("fileDriveSource", null))
-    private var searchScope by mutableStateOf(settings.getString("searchDriveSource", null))
     val source get() = CloudProvider.entries.firstOrNull { it.id == fileScope }
-    val searchSource get() = CloudProvider.entries.firstOrNull { it.id == (searchScope ?: fileScope) }
     var loading by mutableStateOf(false)
         private set
     var failure by mutableStateOf("")
@@ -43,10 +41,9 @@ internal class DriveFusion(private val app: CloudApp) {
     private var matches by mutableStateOf<List<Node>>(emptyList())
     private var searched by mutableStateOf("")
 
-    fun chooseSource(provider: CloudProvider?, search: Boolean = false) {
-        val scope = provider?.id ?: "all"
-        if (search) searchScope = scope else fileScope = scope
-        settings.edit().putString(if (search) "searchDriveSource" else "fileDriveSource", scope).apply()
+    fun chooseSource(provider: CloudProvider?) {
+        fileScope = provider?.id ?: "all"
+        settings.edit().putString("fileDriveSource", fileScope).apply()
     }
 
     fun attach(drive: LinkedDrive?) {
@@ -71,10 +68,8 @@ internal class DriveFusion(private val app: CloudApp) {
         return drive
     }
 
-    fun combined(active: List<Node>, search: Boolean, query: String, path: String): List<Node> {
-        if (!search && path != "/") return active
-        val filter = if (search) searchSource else source
-        val secondary = if (!search) root else if (searched == query) matches else emptyList()
+    fun combined(active: List<Node>, filter: CloudProvider?, query: String?): List<Node> {
+        val secondary = if (query == null) root else if (searched == query) matches else emptyList()
         return when (filter) {
             null -> active + secondary
             app.profile.provider -> active
@@ -210,7 +205,13 @@ internal class DriveFusion(private val app: CloudApp) {
         }
     }
 
-    fun filesChanged(operation: String, targets: List<Node>, destination: String = "", newName: String = "") {
+    fun filesChanged(
+        operation: String,
+        targets: List<Node>,
+        destination: String = "",
+        newName: String = "",
+        renamed: Map<Node, String> = emptyMap(),
+    ) {
         if (operation !in setOf("rename", "move", "delete")) return
         val profile = profileFor(targets.firstOrNull() ?: return) ?: return
         for (kind in listOf("recent", "favorites")) update(profile, kind) { items ->
@@ -221,7 +222,7 @@ internal class DriveFusion(private val app: CloudApp) {
                 if (operation == "delete") return@mapNotNull null
                 val direct = root.savedKey == node.savedKey
                 val parent = if (operation == "move") destination else parentPath(root.path)
-                val name = if (operation == "rename") newName else root.name
+                val name = if (operation == "rename") renamed[root] ?: newName else root.name
                 val segment = if (profile.provider == CloudProvider.CLOUD115) root.remoteId else name
                 val path = parent.trimEnd('/') + "/" + segment + if (direct) "" else node.path.removePrefix(root.path)
                 time to node.copy(path = path, name = if (direct) name else node.name)
@@ -253,7 +254,7 @@ internal fun BindDrives(model: CloudModel) {
     }
     LaunchedEffect(peer, fusion.revision) { if (peer != null) fusion.capacity(peer) }
     val query = if (model.searching) model.query else null
-    val enabled = if (model.searching) !query.isNullOrBlank() && fusion.searchSource != app.profile.provider
+    val enabled = if (model.searching) !query.isNullOrBlank() && model.searchSource != app.profile.provider
         else model.path == "/" && fusion.source != app.profile.provider && model.page == FILES
     LaunchedEffect(peer, enabled, query, fusion.revision) {
         if (peer != null && enabled) fusion.load(peer, query)

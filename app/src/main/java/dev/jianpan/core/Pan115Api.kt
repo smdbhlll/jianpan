@@ -102,6 +102,7 @@ class Pan115Api(
         url: String,
         query: Map<String, String> = emptyMap(),
         form: Map<String, String>? = null,
+        userAgent: String = UA,
     ): JSONObject {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         pacing.acquire()
@@ -110,7 +111,7 @@ class Pan115Api(
                 .newBuilder()
                 .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
                 .build()
-        val b = Request.Builder().url(u).header("User-Agent", UA).header("Referer", REFERER)
+        val b = Request.Builder().url(u).header("User-Agent", userAgent).header("Referer", REFERER)
         form?.let {
             b.post(FormBody.Builder().apply { it.forEach { (k, v) -> add(k, v) } }.build())
         }
@@ -126,11 +127,8 @@ class Pan115Api(
     }
 
     override fun account(): Account {
-        val info = json(endpoints.web + "/files/uploadinfo")
-        val id =
-            info.optString("user_id").ifBlank {
-                info.optJSONObject("data")?.optString("user_id").orEmpty()
-            }
+        val info = uploadInfo()
+        val id = info.optString("user_id")
         if (!id.matches(Regex("[0-9]+"))) throw PanException(-6, "无法确认 115 账号，请检查 CK")
         val profile = runCatching {
             json(endpoints.my + "/", mapOf("ct" to "ajax", "ac" to "nav")).optJSONObject("data")
@@ -159,7 +157,7 @@ class Pan115Api(
     override fun listProgressive(path: String, progress: (List<Node>) -> Unit) =
         paged(path, null, progress)
 
-    override fun search(keyword: String) = paged("/", keyword, {})
+    override fun search(keyword: String, directory: String) = paged(cloudPath(directory), keyword, {})
 
     private fun paged(
         parent: String,
@@ -201,8 +199,14 @@ class Pan115Api(
                     if (keyword == null) parent
                     else
                         raw.optString("parent_id")
-                            .ifBlank { raw.optString(if (raw.has("fid")) "cid" else "pid", "0") }
-                            .let { if (it == "0") "/" else "/$it" }
+                            .ifBlank { raw.optString(if (raw.has("fid")) "cid" else "pid") }
+                            .let { id ->
+                                when {
+                                    id.isBlank() || id == directoryId(parent) -> parent
+                                    id == "0" -> "/"
+                                    else -> "/$id"
+                                }
+                            }
                 val n = node(raw, actualParent)
                 if (strict) {
                     if (n.remoteId.all { it == '0' }) throw IOException("文件标识无效，已停止整理")
@@ -273,6 +277,14 @@ class Pan115Api(
         return OwnedCloudFolder(created.path, name)
     }
 
+    override fun renameBatch(names: Map<Node, String>) {
+        require(names.isNotEmpty() && names.keys.all { it.provider == "115" && it.remoteId.matches(Regex("[0-9]+")) })
+        val form = names.entries.associate { (file, name) -> "files_new_name[${file.remoteId}]" to validName(name) }
+        require(form.size == names.size) { "包含重复的文件 ID" }
+        json(endpoints.web + "/files/batch_rename", form = form)
+        names.forEach { (file, name) -> this.names[file.remoteId] = name }
+    }
+
     override fun manage(
         operation: String,
         files: List<Node>,
@@ -284,11 +296,7 @@ class Pan115Api(
         when (operation) {
             "rename" -> {
                 require(files.size == 1)
-                json(
-                    endpoints.web + "/files/batch_rename",
-                    form = mapOf("files_new_name[${ids.single()}]" to validName(newName)),
-                )
-                names[ids.single()] = newName
+                renameBatch(mapOf(files.single() to newName))
             }
             "delete" -> {
                 require(ids.all { it.matches(Regex("[0-9]+")) }) { "文件 ID 无效，请刷新后重试" }
@@ -661,7 +669,21 @@ class Pan115Api(
         throw IOException("云下载任务过多，请在官方端清理历史任务")
     }
 
-    fun uploadInfo() = json(endpoints.web + "/files/uploadinfo")
+    fun uploadInfo(): JSONObject {
+        val info = json(endpoints.web + "/files/uploadinfo")
+        val data = info.optJSONObject("data") ?: return info
+        for (field in listOf("user_id", "userkey", "upload_allowed", "upload_allowed_msg", "size_limit")) {
+            if ((info.isNull(field) || info.optString(field).isBlank()) && !data.isNull(field)) {
+                info.put(field, data.get(field))
+            }
+        }
+        return info
+    }
+
+    internal fun uploadKey(): String {
+        val response = json(endpoints.pro + "/android/2.0/user/upload_key", userAgent = CLOUD_UA)
+        return (response.optJSONObject("data") ?: response).optString("userkey")
+    }
 
     override fun recycleList(offset: Int): RecyclePage {
         require(offset >= 0)
@@ -727,7 +749,6 @@ class Pan115Api(
     companion object {
         const val UA =
             "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.61 Safari/537.36 115Browser/23.9.3.6"
-        const val UPLOAD_UA = "Mozilla/5.0 115Browser/36.2.28"
         const val CLOUD_VERSION = "36.2.28"
         const val CLOUD_UA =
             "Mozilla/5.0 115disk/$CLOUD_VERSION 115Browser/$CLOUD_VERSION 115wangpan_android/$CLOUD_VERSION"

@@ -14,11 +14,13 @@ interface CloudApi {
 
     fun listProgressive(path: String, progress: (List<Node>) -> Unit): List<Node>
 
-    fun search(keyword: String): List<Node>
+    fun search(keyword: String, directory: String = "/"): List<Node>
 
     fun mkdir(parent: String, name: String)
 
     fun manage(operation: String, files: List<Node>, destination: String = "", newName: String = "")
+
+    fun renameBatch(names: Map<Node, String>)
 
     fun downloadSource(file: Node): MediaSource
 

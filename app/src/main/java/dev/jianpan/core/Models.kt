@@ -29,57 +29,16 @@ data class Node(
         get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
     val video
-        get() =
-            category == 1 ||
-                extension in
-                    setOf("mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv", "3gp", "m3u8")
+        get() = category == 1 || extension in videoExtensions
 
     val audio
-        get() =
-            category == 2 || extension in setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus")
+        get() = category == 2 || extension in audioExtensions
 
     val text
-        get() =
-            !directory &&
-                extension in
-                    setOf(
-                        "txt",
-                        "md",
-                        "markdown",
-                        "log",
-                        "json",
-                        "yaml",
-                        "yml",
-                        "xml",
-                        "csv",
-                        "tsv",
-                        "ini",
-                        "conf",
-                        "cfg",
-                        "properties",
-                        "srt",
-                        "ass",
-                        "vtt",
-                        "lrc",
-                        "kt",
-                        "java",
-                        "py",
-                        "js",
-                        "html",
-                        "css",
-                        "sh",
-                        "c",
-                        "cpp",
-                        "h",
-                        "rs",
-                        "toml",
-                        "gradle",
-                    )
+        get() = !directory && extension in textExtensions
 
     val image
-        get() =
-            category == 3 ||
-                extension in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "bmp")
+        get() = category == 3 || extension in imageExtensions
 
     fun json() =
         JSONObject()
@@ -98,6 +57,45 @@ data class Node(
             .put("thumbs", JSONObject().put("url3", thumbnail))
 
     companion object {
+        private val videoExtensions = setOf("mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv", "3gp", "m3u8")
+        private val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus")
+        private val textExtensions =
+            setOf(
+                "txt",
+                "md",
+                "markdown",
+                "mdown",
+                "log",
+                "json",
+                "yaml",
+                "yml",
+                "xml",
+                "csv",
+                "tsv",
+                "ini",
+                "conf",
+                "cfg",
+                "properties",
+                "srt",
+                "ass",
+                "vtt",
+                "lrc",
+                "kt",
+                "java",
+                "py",
+                "js",
+                "html",
+                "css",
+                "sh",
+                "c",
+                "cpp",
+                "h",
+                "rs",
+                "toml",
+                "gradle",
+            )
+        private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "bmp")
+
         fun from(j: JSONObject) =
             Node(
                 j.optLong("fs_id"),

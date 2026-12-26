@@ -19,6 +19,21 @@ class Pan115ContractTest {
     }
 
     @Test
+    fun folderSearchUsesTheLeafIdAndKeepsTheParentPath() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(
+                """{"state":true,"data":[{"fid":"7","cid":"52","n":"春日.mp4"},{"cid":"8","pid":"52","n":"春日"}]}"""
+            ))
+            val nodes = api(server).search("春日", "/41/52")
+            val url = server.takeRequest().requestUrl!!
+            assertEquals("/files/search", url.encodedPath)
+            assertEquals("52", url.queryParameter("cid"))
+            assertEquals("春日", url.queryParameter("search_value"))
+            assertEquals(listOf("/41/52/7", "/41/52/8"), nodes.map { it.path })
+        }
+    }
+
+    @Test
     fun fileAndFolderIdsStayDistinctAndSurvivePersistence() {
         val f =
             Pan115Api.node(

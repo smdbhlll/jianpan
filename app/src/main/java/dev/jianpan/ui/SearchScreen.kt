@@ -5,6 +5,7 @@ import android.net.Network
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -36,14 +38,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import dev.jianpan.CloudBg
 import dev.jianpan.CloudCard
 import dev.jianpan.CloudChip
 import dev.jianpan.CloudColors
+import dev.jianpan.CloudDropdownMenu
 import dev.jianpan.CloudIcon
+import dev.jianpan.CloudMenuChoice
 import dev.jianpan.CloudRadius
 import dev.jianpan.CloudRed
 import dev.jianpan.CloudSpacing
@@ -78,7 +85,8 @@ internal fun DriveWarnings(model: CloudModel, bind: (CloudProvider) -> Unit) {
     val message = when {
         offline -> "当前无网络连接 · 可浏览已缓存目录"
         model.authWarning -> "${model.app.profile.provider.label}登录已失效，点击重新登录"
-        fusion.failure.isNotEmpty() && other != null -> "${other.label} · ${fusion.failure}"
+        fusion.failure.isNotEmpty() && other != null && (!model.searching || model.searchSource != model.app.profile.provider) ->
+            "${other.label} · ${fusion.failure}"
         else -> return
     }
     CloudCard(
@@ -137,6 +145,43 @@ internal fun SearchReveal(
 }
 
 @Composable
+private fun SearchScopePicker(model: CloudModel, input: String) {
+    var expanded by remember { mutableStateOf(false) }
+    val scope = model.searchScope
+    val label = if (scope == SearchScope.DRIVE && model.searchSource != model.currentDrive)
+        model.searchSource?.label ?: scope.label else scope.label
+    Box {
+        Row(
+            Modifier.heightIn(min = CloudSpacing.touch)
+                .semantics {
+                    contentDescription = "搜索范围"
+                    stateDescription = label
+                }
+                .clickable(role = Role.DropdownList) { expanded = true }
+                .padding(horizontal = CloudSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
+        ) {
+            Text(label, style = CloudType.labelMedium, color = CloudColors.primary, maxLines = 1)
+            CloudIcon("down", CloudColors.tertiary, CloudSpacing.smallIcon)
+        }
+        CloudDropdownMenu(expanded, { expanded = false }) {
+            SearchScope.entries.forEach { option ->
+                val detail = when (option) {
+                    SearchScope.ALL -> ""
+                    SearchScope.DRIVE -> model.currentDrive.label
+                    SearchScope.FOLDER -> "包含子文件夹"
+                }
+                CloudMenuChoice(option.label, option == scope, detail) {
+                    expanded = false
+                    model.changeSearchScope(option, input)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchScreen(
     model: CloudModel,
     bind: (CloudProvider) -> Unit,
@@ -186,9 +231,14 @@ private fun SearchScreen(
                         },
                         modifier = Modifier.weight(1f).focusRequester(focus),
                         singleLine = true,
-                        placeholder = { Text("搜索网盘文件", style = CloudType.bodyMedium) },
-                        leadingIcon = { IconAction("search", "搜索", ::submit) },
-                        trailingIcon = { if (input.isNotEmpty()) IconAction("clear", "清空关键词", ::clear) },
+                        placeholder = { Text("搜索文件", style = CloudType.bodyMedium, maxLines = 1) },
+                        leadingIcon = { SearchScopePicker(model, input) },
+                        trailingIcon = {
+                            Row {
+                                if (input.isNotEmpty()) IconAction("clear", "清空关键词", ::clear)
+                                IconAction("search", "搜索", ::submit)
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                     )
@@ -196,7 +246,7 @@ private fun SearchScreen(
                         Text("取消", style = CloudType.labelLarge)
                     }
                 }
-                BrowserFilters(model, search = true)
+                BrowserFilters(model, searchInput = input)
             }
         }
         DriveWarnings(model, bind)

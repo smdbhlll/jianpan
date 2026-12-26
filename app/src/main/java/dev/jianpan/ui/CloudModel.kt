@@ -31,6 +31,12 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal enum class SearchScope(val key: String, val label: String) {
+    ALL("all", "所有网盘"),
+    DRIVE("drive", "本网盘"),
+    FOLDER("folder", "当前文件夹"),
+}
+
 class CloudModel
 @JvmOverloads
 constructor(
@@ -142,9 +148,46 @@ constructor(
         if (text.isNotBlank()) notice = CloudNotice(text)
     }
     var selected by mutableStateOf<Set<String>>(emptySet())
+    internal var batchRenameTargets by mutableStateOf(emptyList<Node>())
+    internal var batchRenameResult by mutableStateOf(emptyList<RenameRow>())
+        private set
     var history by mutableStateOf(loadHistory())
     var searching by mutableStateOf(restoredBrowse?.getBoolean("searching") ?: false)
     var query by mutableStateOf(restoredBrowse?.getString("query").orEmpty())
+    private var searchTarget by mutableStateOf(appSettings.getString("searchDriveSource", null))
+
+    // At the merged root a specific drive can be selected without switching the active account.
+    internal val currentDrive: CloudProvider
+        get() = if (page == dev.jianpan.FILES && path == "/") fusion.source ?: app.profile.provider
+            else app.profile.provider
+
+    internal val searchSource: CloudProvider?
+        get() = when (searchTarget) {
+            null -> if (path == "/") fusion.source else app.profile.provider
+            SearchScope.DRIVE.key, SearchScope.FOLDER.key -> currentDrive
+            // A saved provider ID is an explicit choice from the existing drive picker.
+            else -> CloudProvider.entries.firstOrNull { it.id == searchTarget }
+        }
+
+    internal val searchScope: SearchScope
+        get() = when {
+            searchTarget == SearchScope.FOLDER.key -> SearchScope.FOLDER
+            searchSource != null -> SearchScope.DRIVE
+            else -> SearchScope.ALL
+        }
+
+    internal val currentFolder get() = if (page == dev.jianpan.FILES) path else "/"
+    private val searchDirectory get() = if (searchScope == SearchScope.FOLDER) currentFolder else "/"
+
+    internal fun changeSearchScope(scope: SearchScope, input: String, provider: CloudProvider? = null) {
+        val target = provider?.id ?: scope.key
+        if (target == searchTarget) return
+        searchTarget = target
+        appSettings.edit().putString("searchDriveSource", target).apply()
+        selected = emptySet()
+        searchResults = emptyList()
+        if (input.isNotBlank()) search(input)
+    }
     private val sortPreferences
         get() = FolderSortPreferences(prefs)
 
@@ -223,7 +266,7 @@ constructor(
         get() = listKey(searching)
 
     private fun listKey(searchMode: Boolean): String {
-        val source = if (searchMode) fusion.searchSource else fusion.source
+        val source = if (searchMode) "$searchScope:$searchSource" else fusion.source
         return "${app.session.accountId()}:$source:$path:$searchMode:${if (searchMode) query else ""}:$sort:$sortDescending:$filter:$foldersFirst"
     }
 
@@ -251,6 +294,14 @@ constructor(
         }
         if (app.session.loggedIn()) verify(forceAccount = false)
         if (searching && query.isNotBlank()) search(query)
+        viewModelScope.launch {
+            app.transfers.confirmedUploads.collect { (owner, node) ->
+                if (node.provider == app.profile.provider.id && owner == app.session.accountId() &&
+                    parentPath(node.path) == path) {
+                    files = files.filterNot { it.path == node.path } + node
+                }
+            }
+        }
     }
 
     fun saveBrowseState() {
@@ -371,6 +422,8 @@ constructor(
         accountScope.cancel()
         accountScope = newAccountScope()
         boundApi = app.api
+        batchRenameTargets = emptyList()
+        batchRenameResult = emptyList()
         verifiedProfile = app.profile.id
         restoringSession = false
         busy = false
@@ -664,13 +717,14 @@ constructor(
         selected = emptySet()
         searchLoading = true
         val owner = app.session.accountId()
-        if (fusion.searchSource?.let { it != app.profile.provider } == true || !hasSession || owner.isBlank()) {
+        if (searchSource?.let { it != app.profile.provider } == true || !hasSession || owner.isBlank()) {
             searchResults = emptyList()
             searchLoading = false
             if (hasSession && owner.isNotBlank()) remember(w)
             return
         }
-        val cached = app.searchCache.read(owner, w)
+        val directory = searchDirectory
+        val cached = app.searchCache.read(owner, w, directory)
         if (cached != null) searchResults = cached
         else if (previousQuery != w) searchResults = emptyList()
         remember(w)
@@ -681,9 +735,11 @@ constructor(
         val epoch = app.searchCache.generation
         searchJob = accountScope.launch {
             try {
-                val result = cloudIo { api.search(w) }
-                if (version == searchVersion) searchResults = result
-                app.searchCache.write(owner, w, result, epoch)
+                val result = cloudIo { api.search(w, directory) }
+                if (version == searchVersion) {
+                    searchResults = result
+                    app.searchCache.write(owner, w, result, epoch, directory)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -696,7 +752,11 @@ constructor(
     }
 
     private fun shown(search: Boolean): List<Node> {
-        val merged = fusion.combined(if (search) searchResults else files, search, query, path)
+        val merged = when {
+            search -> fusion.combined(searchResults, searchSource, query)
+            path == "/" -> fusion.combined(files, fusion.source, null)
+            else -> files
+        }
         val all = if (filter == 5) merged.filter { !it.directory && (it.text || it.extension in
             setOf("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "epub")) } else merged
         return sortedNodes(all, sort, sortDescending, if (filter == 5) 0 else filter, foldersFirst)
@@ -762,6 +822,90 @@ constructor(
     }
 
     fun selection() = sortedFiles().filter { selectionKey(it) in selected }
+
+    internal fun closeBatchRename() {
+        batchRenameTargets = emptyList()
+        batchRenameResult = emptyList()
+    }
+
+    internal fun renameBatch(plan: List<RenameRow>) {
+        if (busy || plan.any { it.problem.isNotEmpty() } || plan.map { it.node } != batchRenameTargets) return
+        val changes = plan.filter { it.changed }
+        if (changes.isEmpty()) return
+        val drive = app.linkedDrive(app.profile) ?: return
+        val groups = changes.groupBy { parentPath(it.node.path) }
+        runTask("正在核对原文件") {
+            fun checkSession() = check(drive.valid() && app.profile.id == drive.profile.id && drive.api === api) {
+                "账号已变化，请重新选择"
+            }
+            checkSession()
+            if (batchRenameResult.isNotEmpty() || batchRenameTargets != plan.map { it.node }) return@runTask
+            val fresh = io {
+                groups.keys.associateWith { parent ->
+                    checkSession()
+                    drive.api.list(parent)
+                }
+            }
+            val checked = io { checkRenameTargets(changes, fresh) }
+            if (checked.any { it.problem.isNotBlank() }) {
+                batchRenameResult = checked.map { if (it.problem.isNotEmpty()) it else it.copy(problem = "未提交") }
+                return@runTask
+            }
+            browseJob?.cancelAndJoin()
+            searchJob?.cancelAndJoin()
+            ++browseVersion
+            ++searchVersion
+            searchLoading = false
+            val result = mutableListOf<RenameRow>()
+            val renamed = linkedMapOf<Node, String>()
+            try {
+                for ((parent, group) in groups) {
+                    for (batch in group.chunked(50)) {
+                        checkSession()
+                        fileOperationLabel = "正在重命名 ${result.size} / ${changes.size}"
+                        val update = batch.associate { it.node to it.name }
+                        var failure = ""
+                        try {
+                            io { drive.api.renameBatch(update) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failure = requestError(e, "提交失败")
+                        }
+                        checkSession()
+                        val confirmed = try {
+                            val listing = io { drive.api.list(parent) }
+                            checkSession()
+                            if (searching && parent == path) files = listing
+                            io { confirmedRenames(batch, listing).toSet() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptySet()
+                        }
+                        checkSession()
+                        for (row in batch) {
+                            if (row in confirmed) {
+                                renamed[row.node] = row.name
+                                result.add(row)
+                            } else result.add(row.copy(problem = failure.ifBlank { "未确认，请刷新目录核对" }))
+                        }
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    app.directoryCache.invalidate(drive.owner, groups.keys + path)
+                    app.searchCache.invalidate()
+                }
+                if (drive.valid() && app.profile.id == drive.profile.id && renamed.isNotEmpty()) {
+                    fusion.filesChanged("rename", renamed.keys.toList(), renamed = renamed)
+                }
+            }
+            batchRenameResult = result.sortedBy { it.problem.isEmpty() }
+            selected = emptySet()
+            reload()
+        }
+    }
 
     internal fun deleteAcrossDrives(targets: List<Node>) {
         if (targets.all { it.provider == app.profile.provider.id }) {
@@ -874,7 +1018,10 @@ constructor(
         }
 
     private suspend fun reload() {
-        if (searching && query.isNotBlank()) searchResults = io { api.search(query) }
+        if (searching && query.isNotBlank()) {
+            search(query, force = true)
+            searchJob?.join()
+        }
         else {
             browseJob?.cancelAndJoin()
             loadDirectory(path, true, ++browseVersion)
@@ -946,7 +1093,7 @@ constructor(
         if (account != null) reload()
     }
 
-    internal fun musicFiles() = when {
+    internal fun mediaFiles() = when {
         searching -> sortedFiles()
         page == dev.jianpan.HOME -> fusion.recents()
         page == dev.jianpan.FAVORITES -> fusion.favorites()

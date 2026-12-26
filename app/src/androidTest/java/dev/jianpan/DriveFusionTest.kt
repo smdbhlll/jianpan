@@ -57,7 +57,7 @@ class DriveFusionTest {
             override fun account() = Account(accountName, "", 1, if (baidu) 1200000000 else 3600000000, 5000000000, identity)
             override fun listProgressive(path: String, progress: (List<Node>) -> Unit) = list(path).also(progress)
             override fun list(path: String) = if (path == "/") entries else entries.drop(1)
-            override fun search(keyword: String) = entries.filter { it.name.contains(keyword) }
+            override fun search(keyword: String, directory: String) = list(directory).filter { it.name.contains(keyword) }
             override fun openShare(link: ShareLink, password: String): ShareListing {
                 check(link.provider.id == provider && password == "xy12")
                 return ShareListing(link, "fixture", identity, entries)

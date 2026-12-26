@@ -2,7 +2,7 @@ package dev.jianpan.playback
 
 import android.content.ComponentName
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import dev.jianpan.PrivacyActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,19 +14,16 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.jianpan.CloudApp
 import dev.jianpan.CloudTheme
-import dev.jianpan.applyCloudWindowTheme
 import dev.jianpan.core.Node
 import dev.jianpan.enableCloudEdgeToEdge
 import org.json.JSONObject
 
-class MusicActivity : ComponentActivity() {
+class MusicActivity : PrivacyActivity() {
     private lateinit var connection: ListenableFuture<MediaController>
     private var player by mutableStateOf<Player?>(null)
     private var failed by mutableStateOf(false)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        applyCloudWindowTheme()
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         enableCloudEdgeToEdge()
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         connection = MediaController.Builder(this, token)
@@ -72,7 +69,7 @@ class MusicActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        MediaController.releaseFuture(connection)
+        if (::connection.isInitialized) MediaController.releaseFuture(connection)
         super.onDestroy()
     }
 }

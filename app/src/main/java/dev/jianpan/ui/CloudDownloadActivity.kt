@@ -3,7 +3,7 @@ package dev.jianpan.ui
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import dev.jianpan.PrivacyActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -32,7 +32,7 @@ import dev.jianpan.enableCloudEdgeToEdge
 import top.yukonga.miuix.kmp.basic.Text
 
 /** A separate translucent task for importing magnet and ed2k links. */
-class CloudDownloadActivity : ComponentActivity() {
+class CloudDownloadActivity : PrivacyActivity(themed = false) {
     private val model: CloudModel by viewModels()
     private var incoming by mutableStateOf("")
     private var requestVersion by mutableIntStateOf(0)
@@ -40,8 +40,7 @@ class CloudDownloadActivity : ComponentActivity() {
     private var dismissed by mutableStateOf(false)
     private var hasContent = false
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         if (forwardShare(intent)) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
@@ -103,17 +102,14 @@ class CloudDownloadActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
+    override fun acceptNewIntent(intent: Intent) {
         if (forwardShare(intent)) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
         accept(intent)
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun resumeContent() {
         if (isFinishing) return
         (application as CloudApp).ensureProvider(CloudProvider.CLOUD115)
         model.syncSession()
@@ -164,11 +160,10 @@ class CloudDownloadActivity : ComponentActivity() {
         requestVersion++
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
+    override fun saveContent(outState: Bundle) {
         outState.putString("magnet", incoming)
         outState.putInt("requestVersion", requestVersion)
         outState.putString("validationError", validationError)
         outState.putBoolean("dismissed", dismissed)
-        super.onSaveInstanceState(outState)
     }
 }

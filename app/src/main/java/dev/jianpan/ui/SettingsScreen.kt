@@ -86,6 +86,7 @@ internal fun SettingsScreen(
     openManagement: (ManagementPage) -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = androidx.activity.compose.LocalActivity.current as? dev.jianpan.PrivacyActivity
     val owner = model.app.session.accountId()
     var logout by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
@@ -112,6 +113,16 @@ internal fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(CloudSpacing.md),
     ) {
         item(key = "account", contentType = "settings") { AccountCard(model, addAccount) }
+        item(key = "privacy", contentType = "settings") {
+            SettingsCard("隐私与安全", "lock", CloudColors.archive, CloudColors.archiveContainer) {
+                SettingToggle(
+                    title = "应用隐私锁",
+                    subtitle = "启动和从后台返回时验证指纹等生物识别或锁屏密码，开启后隐藏最近任务预览并禁止截图",
+                    checked = model.app.privacyLock.enabled,
+                    onCheckedChange = { enable -> activity?.changePrivacyLock(enable, model::showMessage) },
+                )
+            }
+        }
         item(key = "appearance", contentType = "settings") {
             SettingsCard("外观与交互", "appearance", CloudBlue, CloudColors.selectedSurface) {
                 Column(
@@ -211,6 +222,12 @@ internal fun SettingsScreen(
                     if (model.is115) CloudColors.pan115 else CloudColors.baidu,
                     if (model.is115) CloudColors.pan115Container else CloudColors.baiduContainer,
                 ) {
+                    SettingAction(
+                        "网盘空间分析",
+                        "按类型统计占用，查找大文件、重复文件和空文件夹",
+                        onClick = { openManagement(ManagementPage.SPACE) },
+                    )
+                    CloudInsetDivider(startIndent = CloudSpacing.lg)
                     SettingAction(
                         "回收站管理",
                         "查看、还原或彻底清理当前网盘已删除的文件",

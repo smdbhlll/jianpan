@@ -16,6 +16,14 @@ class GesturePlayerView(context: Context, attrs: AttributeSet? = null) :
     var videoGesture: OnTouchListener? = null
     var controlsLocked = false
     private var gesturing = false
+    internal val danmaku: DanmakuView
+
+    init {
+        val frame = findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+        val container = frame.parent as ViewGroup
+        danmaku = DanmakuView(context, frame)
+        container.addView(danmaku, container.indexOfChild(frame) + 1)
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {

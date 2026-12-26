@@ -246,6 +246,8 @@ class Cloud115FlowTest {
         val authenticatedMediaRequests = AtomicInteger()
         val text = "115 HTTPS 文本预览".toByteArray()
         val sha = Cipher115.digest("SHA-1", text)
+        val multipartBytes = ByteArray(10 * 1024 * 1024 + 1) { it.toByte() }
+        val multipartSha = Cipher115.digest("SHA-1", multipartBytes)
         val video = ins.context.assets.open("landscape.mp4").use { it.readBytes() }
         val videoNode =
             JSONObject()
@@ -326,10 +328,10 @@ class Cloud115FlowTest {
                                                     if (partRequests.get() == 0)
                                                         "</ListPartsResult>"
                                                     else
-                                                        "<Part><PartNumber>1</PartNumber><ETag>\"fixture-etag\"</ETag><Size>${text.size}</Size></Part></ListPartsResult>"
+                                                        "<Part><PartNumber>1</PartNumber><ETag>\"fixture-etag\"</ETag><Size>${multipartBytes.size}</Size></Part></ListPartsResult>"
                                             )
                                     r.method == "PUT" -> {
-                                        assertArrayEquals(text, r.body.readByteArray())
+                                        assertArrayEquals(multipartBytes, r.body.readByteArray())
                                         partRequests.incrementAndGet()
                                         return MockResponse().setHeader("ETag", "\"fixture-etag\"")
                                     }
@@ -445,7 +447,11 @@ class Cloud115FlowTest {
                                             .put(file("10", "readme.txt"))
                                             .put(videoNode)
                                             .apply {
-                                                if (uploaded.get()) put(file("11", "upload.txt"))
+                                                if (uploaded.get()) put(
+                                                    file("11", "upload.txt")
+                                                        .put("s", multipartBytes.size)
+                                                        .put("sha", multipartSha)
+                                                )
                                                 if (r.requestUrl!!.queryParameter("cid") == "77") {
                                                     while (length() > 0) remove(0)
                                                 }
@@ -846,12 +852,12 @@ class Cloud115FlowTest {
                 TransferWorker.pause(app, app.transfers, download.id)
                 app.transfers.remove(download.id)
             }
-            stage.writeBytes(text)
+            stage.writeBytes(multipartBytes)
             var checkpoint = ""
             val uploadTask =
                 Transfer(
                     upload = true,
-                    node = api.uploadNode("/", "upload.txt", text.size.toLong()),
+                    node = api.uploadNode("/", "upload.txt", stage.length()),
                     local = stage.path,
                 )
             assertThrows(java.io.InterruptedIOException::class.java) {

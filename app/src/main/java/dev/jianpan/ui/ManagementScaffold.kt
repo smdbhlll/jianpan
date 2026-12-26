@@ -40,6 +40,7 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 
 enum class ManagementPage {
+    SPACE,
     RECYCLE,
     OFFLINE,
 }
@@ -50,6 +51,7 @@ fun ManagementScaffold(
     close: () -> Unit,
     refresh: () -> Unit,
     refreshing: Boolean,
+    refreshLabel: String = "刷新",
     canGoBack: Boolean = true,
     embedded: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
@@ -90,7 +92,7 @@ fun ManagementScaffold(
                 actions = {
                     actions()
                     CloudTextButton(onClick = refresh, enabled = !refreshing) {
-                        Text("刷新", style = CloudType.labelMedium)
+                        Text(refreshLabel, style = CloudType.labelMedium)
                     }
                 },
             )

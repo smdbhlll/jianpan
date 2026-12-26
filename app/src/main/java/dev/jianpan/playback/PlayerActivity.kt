@@ -19,7 +19,6 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -79,10 +78,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : PrivacyActivity(themed = false) {
     private var controller: MediaController? = null
     private lateinit var future: ListenableFuture<MediaController>
-    private var playerView: PlayerView? = null
+    private var playerView: GesturePlayerView? = null
     private var background by mutableStateOf(false)
     private var audioOnly by mutableStateOf(false)
     // Audio-only temporarily enables background playback without overwriting the preference.
@@ -103,6 +102,19 @@ class PlayerActivity : ComponentActivity() {
     private var error by mutableStateOf("")
     private var panels by mutableStateOf(emptyList<Panel>())
     private val options by lazy { getSharedPreferences("player_controls", MODE_PRIVATE) }
+    private val danmakuSession by lazy {
+        DanmakuSession(application as CloudApp, lifecycleScope, playbackOwner, getSharedPreferences("danmaku", MODE_PRIVATE))
+    }
+    private var portraitPlayer by mutableStateOf(true)
+    private var danmakuFor: String? = null
+    private val danmakuPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (danmakuFor == itemKey() && !exitRequested) {
+            if (uri != null) danmakuSession.load(uri)
+            if (resumeAfterPicker && (playerVisible || backgroundPlayback)) controller?.play()
+        }
+        resumeAfterPicker = false
+        danmakuFor = null
+    }
     private var resizeMode by
         mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
     private var zoom by mutableFloatStateOf(1f)
@@ -156,7 +168,7 @@ class PlayerActivity : ComponentActivity() {
     private var resolveVersion = 0
     private var refreshedRoute = -1
     private var refreshedAt = 0L
-    private var visible = false
+    private var playerVisible by mutableStateOf(false)
     private var exitRequested = false
     private var resumePosition = 0L
     private var resolvedSource: dev.jianpan.core.MediaSource? = null
@@ -243,8 +255,7 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         cloudNode =
             (savedInstanceState?.getString("currentNode") ?: intent.getStringExtra("node"))?.let {
                 Node.from(JSONObject(it))
@@ -268,6 +279,8 @@ class PlayerActivity : ComponentActivity() {
         subtitleSize = options.getFloat("subtitleSize", 1f)
         sequence = options.getBoolean("sequence", false)
         resumeAfterPicker = savedInstanceState?.getBoolean("resumeAfterPicker") ?: false
+        danmakuFor = savedInstanceState?.getString("danmakuFor")
+        danmakuSession.select(cloudNode, savedInstanceState?.getString("danmakuUri")?.let(Uri::parse))
         subtitleFor = savedInstanceState?.getString("subtitleFor")
         savedInstanceState?.getString("subtitleUri")?.let { uri ->
             subtitle =
@@ -290,7 +303,8 @@ class PlayerActivity : ComponentActivity() {
                 when {
                     width > 0 && height > 0 && width <= height ->
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    cloudNode?.video == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    width > 0 && height > 0 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    // Keep the opening orientation until Media3 reports the actual recording size.
                     else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
         }
@@ -368,7 +382,7 @@ class PlayerActivity : ComponentActivity() {
                                         !repeating &&
                                         !resolving &&
                                         !exitRequested &&
-                                        (visible || backgroundPlayback) &&
+                                        (playerVisible || backgroundPlayback) &&
                                         c.currentMediaItem
                                             ?.requestMetadata
                                             ?.extras
@@ -379,7 +393,7 @@ class PlayerActivity : ComponentActivity() {
 
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
                                 if (isPlaying) playbackStarted = true
-                                playerView?.keepScreenOn = isPlaying && visible && !audioOnly
+                                playerView?.keepScreenOn = isPlaying && playerVisible && !audioOnly
                             }
 
                             override fun onPositionDiscontinuity(
@@ -619,19 +633,21 @@ class PlayerActivity : ComponentActivity() {
                                                 )
                                             )
                                         }
-                                        keepScreenOn = visible && !audioOnly && controller?.isPlaying == true
+                                        keepScreenOn = playerVisible && !audioOnly && controller?.isPlaying == true
                                         videoGesture = PlayerGestures(this)
                                         playerView = this
                                         bindActions(this)
                                     }
                             },
                             onRelease = { view ->
+                                view.danmaku.bind(null)
                                 (view.videoGesture as? PlayerGestures)?.release()
                                 view.videoGesture = null
                             },
                             update = { view ->
                                 view.player = controller
-                                view.keepScreenOn = visible && !audioOnly && controller?.isPlaying == true
+                                view.danmaku.bind(controller)
+                                view.keepScreenOn = playerVisible && !audioOnly && controller?.isPlaying == true
                                 view.controlsLocked = locked
                                 view.useController = !locked && !inPip
                                 updateActions(view)
@@ -862,6 +878,14 @@ class PlayerActivity : ComponentActivity() {
             click(R.id.player_more) { openPage(Panel.MENU) }
             click(R.id.player_speed) { openPage(Panel.SPEED) }
             click(R.id.player_tracks) { openPage(Panel.TRACKS) }
+            click(R.id.player_danmaku) {
+                if (danmakuSession.enabled && danmakuSession.comments.isEmpty()) openPage(Panel.DANMAKU)
+                else danmakuSession.show(!danmakuSession.enabled)
+            }
+            findViewById<View>(R.id.player_danmaku).setOnLongClickListener {
+                openPage(Panel.DANMAKU)
+                true
+            }
             click(R.id.player_quality) { openPage(Panel.ROUTE) }
             click(R.id.player_queue) { openPage(Panel.QUEUE) }
             click(R.id.player_previous) { switchTo(queueIndex - 1) }
@@ -905,7 +929,8 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 )
-            addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, _, oldRight, _ ->
+                portraitPlayer = bottom - top >= right - left
                 if (right - left != oldRight - oldLeft) adaptToolbar(view)
             }
         }
@@ -929,6 +954,7 @@ class PlayerActivity : ComponentActivity() {
             val visiblePins = pins.take(slots)
             for ((index, id) in pinIds.withIndex()) show(id, index in visiblePins)
             val hasQueue = queue.size > 1
+            show(R.id.player_danmaku, dp >= 270)
             show(R.id.player_previous, hasQueue && dp >= 420)
             show(R.id.player_next, hasQueue && dp >= 420)
             show(R.id.player_queue, hasQueue)
@@ -952,6 +978,22 @@ class PlayerActivity : ComponentActivity() {
             findViewById<TextView>(R.id.player_title).text =
                 cloudNode?.name ?: intent.getStringExtra("title") ?: "音视频播放"
             findViewById<TextView>(R.id.player_speed).text = speedLabel(speed)
+            val session = danmakuSession
+            val enabled = session.enabled
+            val loaded = session.comments.isNotEmpty()
+            findViewById<TextView>(R.id.player_danmaku).apply {
+                setTextColor(if (enabled && loaded) 0xFFA5BCFF.toInt() else android.graphics.Color.WHITE)
+                alpha = if (enabled && loaded) 1f else .7f
+                contentDescription = when {
+                    !enabled -> "开启弹幕"
+                    loaded -> "关闭弹幕"
+                    else -> "弹幕设置"
+                }
+            }
+            danmaku.update(
+                session.comments, session.style, session.offsetMs,
+                playerVisible && enabled && !audioOnly && (!inPip || session.style.inPip),
+            )
             updateRemainingTime(this, controller?.currentPosition?.coerceAtLeast(0L) ?: 0L)
             fun toggle(id: Int, on: Boolean) {
                 findViewById<ImageButton>(id).apply {
@@ -1009,6 +1051,7 @@ class PlayerActivity : ComponentActivity() {
         playbackStarted = false
         zoom = 1f
         cloudNode = node
+        danmakuSession.select(node)
         beginHistory()
         resolveRoute(0)
     }
@@ -1030,7 +1073,7 @@ class PlayerActivity : ComponentActivity() {
         if (
             resumeAfterPicker &&
                 subtitleFor == itemKey() &&
-                (visible || backgroundPlayback) &&
+                (playerVisible || backgroundPlayback) &&
                 !exitRequested
         )
             controller?.play()
@@ -1102,7 +1145,7 @@ class PlayerActivity : ComponentActivity() {
                     .build()
             c.setMediaItem(withSubtitle(base), c.currentPosition.coerceAtLeast(0))
             c.prepare()
-            c.playWhenReady = resume && (visible || backgroundPlayback)
+            c.playWhenReady = resume && (playerVisible || backgroundPlayback)
             closePanel()
         }
     }
@@ -1144,6 +1187,7 @@ class PlayerActivity : ComponentActivity() {
                         add(link("播放速度", R.drawable.ic_player_speed, Panel.SPEED))
                         add(link("画面比例", R.drawable.ic_player_scale, Panel.SIZE))
                         add(link("音轨与字幕", R.drawable.ic_player_tracks, Panel.TRACKS))
+                        add(link("弹幕设置", R.drawable.ic_player_danmaku, Panel.DANMAKU))
                         if (cloudNode != null)
                             add(link("画质与线路", R.drawable.ic_player_quality, Panel.ROUTE))
                         if (queue.size > 1)
@@ -1194,6 +1238,15 @@ class PlayerActivity : ComponentActivity() {
                         add(link("视频信息", R.drawable.ic_player_info, Panel.INFO))
                     }
                 )
+            }
+            Panel.DANMAKU -> DanmakuPanel(danmakuSession, portraitPlayer) {
+                danmakuFor = itemKey()
+                resumeAfterPicker = controller?.playWhenReady == true
+                runCatching { danmakuPicker.launch(arrayOf("*/*")) }.onFailure {
+                    danmakuFor = null
+                    resumeAfterPicker = false
+                    hint = "当前设备没有文件选择器"
+                }
             }
             Panel.SPEED -> {
                 for (row in
@@ -1443,7 +1496,7 @@ class PlayerActivity : ComponentActivity() {
         baseItem = item
         c.setMediaItem(withSubtitle(item), resumePosition)
         c.prepare()
-        c.playWhenReady = visible || backgroundPlayback
+        c.playWhenReady = playerVisible || backgroundPlayback
     }
 
     private fun mediaMetadata(node: Node) =
@@ -1524,7 +1577,7 @@ class PlayerActivity : ComponentActivity() {
                     baseItem = item
                     c.setMediaItem(withSubtitle(item), resumePosition)
                     c.prepare()
-                    c.playWhenReady = resumeAfterRoute && (visible || backgroundPlayback)
+                    c.playWhenReady = resumeAfterRoute && (playerVisible || backgroundPlayback)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1539,7 +1592,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        visible = true
+        playerVisible = true
         playerView?.keepScreenOn = !audioOnly && controller?.isPlaying == true
         if (cloudNode != null && (application as CloudApp).session.accountId() != playbackOwner)
             exitPlayback()
@@ -1606,14 +1659,16 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        visible = false
+        playerVisible = false
         playerView?.keepScreenOn = false
         if (!backgroundPlayback && !isInPictureInPictureMode) controller?.pause()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
+    override fun saveContent(outState: Bundle) {
         outState.putString("currentNode", cloudNode?.json()?.toString())
         outState.putBoolean("resumeAfterPicker", resumeAfterPicker)
+        outState.putString("danmakuFor", danmakuFor)
+        outState.putString("danmakuUri", danmakuSession.manualUri?.toString())
         outState.putString("subtitleFor", subtitleFor)
         subtitle?.let {
             outState.putString("subtitleUri", it.uri.toString())
@@ -1624,11 +1679,11 @@ class PlayerActivity : ComponentActivity() {
         outState.putBoolean("audio", audioOnly)
         outState.putBoolean("manualOrientation", manualOrientation)
         outState.putInt("orientation", requestedOrientation)
-        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
         resolveJob?.cancel()
+        playerView?.danmaku?.bind(null)
         playerView?.player = null
         if (::future.isInitialized) MediaController.releaseFuture(future)
         if (isFinishing && !backgroundPlayback) PlaybackService.endPlayback(this)
@@ -1651,7 +1706,7 @@ class PlayerActivity : ComponentActivity() {
         private val handler = android.os.Handler(mainLooper)
         private val holdDelayMs = 350L
 
-        private fun acceptsTaps() = visible && !inPip && panels.isEmpty() && view.isAttachedToWindow
+        private fun acceptsTaps() = playerVisible && !inPip && panels.isEmpty() && view.isAttachedToWindow
 
         private val taps =
             GestureDetector(

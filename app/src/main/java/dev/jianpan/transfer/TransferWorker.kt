@@ -127,13 +127,17 @@ class TransferWorker(context: Context, params: WorkerParameters) :
                     else it
                 }
                 active()
-                if (task.upload) upload(task) else download(task)
+                val uploaded = if (task.upload) upload(task) else {
+                    download(task)
+                    null
+                }
                 active()
                 val finished = updateRunning { it.copy(status = DONE, done = it.total, error = "") }
                 if (task.upload && finished?.status == DONE) {
                     app.directoryCache.invalidate(task.owner, listOf(parentPath(task.node.path)))
                     app.searchCache.invalidate()
                     File(task.local).delete()
+                    if (uploaded != null) store.confirmedUploads.emit(task.owner to uploaded)
                 }
                 Result.success()
             } catch (e: Exception) {
@@ -251,17 +255,20 @@ class TransferWorker(context: Context, params: WorkerParameters) :
         updateRunning { it.copy(total = size, done = size) }
     }
 
-    private fun upload(t: Transfer) {
+    private fun upload(t: Transfer): Node? {
         if (api is Pan115Api) {
-            Upload115(api).upload(t, ::active) { checkpoint, done ->
+            return Upload115(api).upload(t, ::active) { checkpoint, done ->
                 active()
                 updateRunning {
                     it.copy(uploadId = checkpoint, done = done, total = File(t.local).length())
                 }
             }
-            return
         }
-        val api = api as PanApi
+        uploadBaidu(t, api as PanApi)
+        return null
+    }
+
+    private fun uploadBaidu(t: Transfer, api: PanApi) {
         val f = File(t.local)
         require(f.exists()) { "本地待上传文件已不存在，请重新选择" }
         val size = f.length()

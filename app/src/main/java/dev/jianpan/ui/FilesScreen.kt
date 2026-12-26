@@ -246,7 +246,8 @@ private fun DriveDropdown(source: CloudProvider?, choose: (CloudProvider?) -> Un
 }
 
 @Composable
-internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
+internal fun BrowserFilters(model: CloudModel, searchInput: String? = null) {
+    val search = searchInput != null
     var menu by remember { mutableStateOf(false) }
     var types by remember { mutableStateOf(false) }
     val filters = listOf("全部", "视频", "音频", "图片", "其他", "文档")
@@ -255,11 +256,17 @@ internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CloudSpacing.xs),
     ) {
-        if (!search && model.path != "/") ProviderBadge(model.app.profile.provider)
-        else DriveDropdown(if (search) model.fusion.searchSource else model.fusion.source) { provider ->
-            model.fusion.chooseSource(provider, search)
-            model.selected = emptySet()
-            if (search && model.query.isNotBlank()) model.search(model.query)
+        when {
+            !search && model.path != "/" -> ProviderBadge(model.app.profile.provider)
+            !search -> DriveDropdown(model.fusion.source) { provider ->
+                model.fusion.chooseSource(provider)
+                model.selected = emptySet()
+            }
+            model.searchScope == SearchScope.DRIVE -> DriveDropdown(model.searchSource) { provider ->
+                val scope = if (provider == null) SearchScope.ALL else SearchScope.DRIVE
+                model.changeSearchScope(scope, searchInput, provider)
+            }
+            model.searchScope == SearchScope.FOLDER -> ProviderBadge(model.currentDrive)
         }
         Spacer(Modifier.width(CloudSpacing.xs))
         if (!search) {
@@ -267,7 +274,17 @@ internal fun BrowserFilters(model: CloudModel, search: Boolean = false) {
                 Breadcrumb(model.path, model.api.displayPath(model.path)) { model.browse(it) }
             }
         } else {
-            Box(Modifier.weight(1f)) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
+                if (model.searchScope == SearchScope.FOLDER) {
+                    Text(
+                        if (model.currentFolder == "/") "根目录" else model.api.displayPath(model.currentFolder).substringAfterLast('/'),
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = CloudType.bodySmall,
+                        color = CloudMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (model.query.isNotBlank()) {
                     Text(
                         "${model.sortedFiles(true).size} 项",
@@ -470,7 +487,7 @@ internal fun BrowserContent(
     add: () -> Unit = {},
 ) {
     val fusion = model.fusion
-    val source = if (search) fusion.searchSource else if (model.path != "/") model.app.profile.provider else fusion.source
+    val source = if (search) model.searchSource else if (model.path != "/") model.app.profile.provider else fusion.source
     val activeVisible = source == null || source == model.app.profile.provider
     val peerVisible = source != model.app.profile.provider
     val loading = activeVisible && (if (search) model.searchLoading else model.listingLoading || model.restoringSession) || peerVisible && fusion.loading

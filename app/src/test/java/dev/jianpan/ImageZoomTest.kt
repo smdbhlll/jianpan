@@ -3,7 +3,9 @@ package dev.jianpan
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import dev.jianpan.core.Node
 import dev.jianpan.ui.ImageZoomState
+import dev.jianpan.ui.PictureGallery
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,10 +28,32 @@ class ImageZoomTest {
         }
 
     @Test
+    fun galleryKeepsVisibleImageOrderWhenRecentFilesReorder() {
+        val first = Node(3, "/z.png", "z.png", false)
+        val selected = Node(2, "/a.jpg", "a.jpg", false)
+        val entries = mutableListOf(
+            first,
+            first.copy(directory = true),
+            selected.copy(provider = "115"),
+            Node(1, "/a.txt", "a.txt", false),
+            selected,
+        )
+        val gallery = PictureGallery(selected, entries)
+        entries.reverse()
+        assertEquals(listOf(first, selected), gallery.images)
+        assertEquals(1, gallery.initialPage)
+        assertEquals(listOf(selected), PictureGallery(selected, listOf(first)).images)
+    }
+
+    @Test
     fun doubleTapZoomsAroundTouchedPointThenResetsBothScaleAndPan() {
         val state = state()
         val frames = mutableListOf<Float>()
-        val clock = FrameClock { frames.add(state.scale) }
+        val clock = FrameClock {
+            frames.add(state.scale)
+            assertEquals(50f * (state.scale - 1f), state.offset.x, .001f)
+            assertEquals(100f * (state.scale - 1f), state.offset.y, .001f)
+        }
         runBlocking(clock) { state.doubleTap(Offset(150f, 200f)) }
         assertTrue(frames.count { it > 1f && it < 2.5f } > 2)
         assertTrue(frames.zipWithNext().all { (a, b) -> b >= a })
@@ -41,6 +65,22 @@ class ImageZoomTest {
         assertTrue(frames.zipWithNext().all { (a, b) -> b <= a })
         assertEquals(1f, state.scale, .001f)
         assertEquals(Offset.Zero, state.offset)
+    }
+
+    @Test
+    fun zoomWithLetterboxingMovesContinuouslyAcrossTheScreenEdge() {
+        val state = state().apply { updateImage(Size(800f, 800f)) }
+        val clock = FrameClock {
+            // The square image reaches the top/bottom at 1.5x. Its center must move
+            // along the same path on either side of that point, in both directions.
+            assertEquals(200f * (state.scale - 1f) / 1.5f, state.offset.y, .001f)
+        }
+        runBlocking(clock) {
+            state.doubleTap(Offset(200f, 140f))
+            assertEquals(200f, state.offset.y, .001f)
+            state.doubleTap(Offset(200f, 240f))
+            assertEquals(Offset.Zero, state.offset)
+        }
     }
 
     @Test

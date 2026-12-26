@@ -16,6 +16,7 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 
 class CloudApp : Application() {
+    internal val privacyLock by lazy { PrivacyLock(this) }
     lateinit var profiles: AccountProfiles
         private set
 

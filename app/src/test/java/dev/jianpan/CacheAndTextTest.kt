@@ -30,6 +30,10 @@ class CacheAndTextTest {
         cache.write("alice", "a", files, cache.generation)
         assertEquals(files, cache.read("alice", "a"))
         assertNull(cache.read("bob", "a"))
+        assertNull(cache.read("alice", "a", "/video"))
+        cache.write("alice", "a", emptyList(), cache.generation, "/video")
+        assertEquals(emptyList<Node>(), cache.read("alice", "a", "/video"))
+        assertEquals(files, cache.read("alice", "a"))
         val old = cache.generation
         cache.invalidate()
         cache.write("alice", "a", files, old)

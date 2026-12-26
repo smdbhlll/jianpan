@@ -4,7 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
-import androidx.activity.ComponentActivity
+import dev.jianpan.PrivacyActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -54,7 +54,6 @@ import dev.jianpan.CloudSpacing
 import dev.jianpan.CloudTextField
 import dev.jianpan.CloudTheme
 import dev.jianpan.CloudType
-import dev.jianpan.applyCloudWindowTheme
 import dev.jianpan.cloudScrollPhysics
 import dev.jianpan.cloudSquircle
 import dev.jianpan.core.LoginBackupCodec
@@ -246,12 +245,10 @@ class LoginBackupModel(application: Application) : AndroidViewModel(application)
     }
 }
 
-class LoginBackupActivity : ComponentActivity() {
+class LoginBackupActivity : PrivacyActivity() {
     private val model: LoginBackupModel by viewModels()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        applyCloudWindowTheme()
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         enableCloudEdgeToEdge()
         setContent {
             CloudTheme {

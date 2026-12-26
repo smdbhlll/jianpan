@@ -637,8 +637,10 @@ internal fun FileActionsMenu(
     expanded: Boolean,
     close: () -> Unit,
     action: (String) -> Unit,
-    select: () -> Unit,
+    select: (() -> Unit)? = null,
     overflowOnly: Boolean = false,
+    zoomLabel: String? = null,
+    headerAction: (@Composable () -> Unit)? = null,
 ) {
     if (!expanded || nodes.isEmpty()) return
     val single = nodes.singleOrNull()
@@ -692,6 +694,7 @@ internal fun FileActionsMenu(
                         )
                     }
                 }
+                headerAction?.invoke()
             }
             val quickActions = buildList {
                 add(Triple("download", "download" to "下载", CloudBlue to palette.selectedSurface))
@@ -709,7 +712,7 @@ internal fun FileActionsMenu(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CloudSpacing.sm)) {
                 quickActions.forEach { (id, iconLabel, colors) ->
                     val (icon, label) = iconLabel
-                    val blocked = nodes.mixed && id in setOf("move", "copy", "share") || id == "rename" && single == null
+                    val blocked = nodes.mixed && id in setOf("move", "copy", "share", "rename")
                     CloudCard(
                         cornerRadius = CloudRadius.md,
                         containerColor = palette.cardSurfaceMuted,
@@ -742,17 +745,23 @@ internal fun FileActionsMenu(
                 }
             }
             val operations = buildList {
+                if (zoomLabel != null)
+                    add(Triple("zoom", "image" to zoomLabel, palette.image to palette.imageContainer))
                 if (single != null && (single.video || single.audio))
                     add(Triple("play", "video" to "播放", palette.video to palette.videoContainer))
                 if (single?.video == true)
                     add(Triple("compatible", "video" to "兼容播放", palette.warning to palette.warningContainer))
                 if (single?.text == true)
                     add(Triple("preview", "document" to "预览文本", palette.document to palette.documentContainer))
+                if (single == null || !overflowOnly) {
+                    val label = if (single == null) "批量重命名" else "重命名"
+                    add(Triple("rename", "rename" to label, palette.image to palette.imageContainer))
+                }
                 if (!overflowOnly) {
-                    add(Triple("rename", "rename" to "重命名", palette.image to palette.imageContainer))
                     if (single != null)
                         add(Triple("info", "info" to "详细信息", palette.document to palette.documentContainer))
-                    add(Triple("select", "select" to "多选", CloudBlue to palette.selectedSurface))
+                    if (select != null)
+                        add(Triple("select", "select" to "多选", CloudBlue to palette.selectedSurface))
                 }
             }
             if (operations.isNotEmpty()) {
@@ -763,7 +772,7 @@ internal fun FileActionsMenu(
                 ) {
                     operations.forEachIndexed { index, (id, iconLabel, colors) ->
                         val (icon, label) = iconLabel
-                        val blocked = nodes.mixed && id == "copy" || id == "rename" && single == null
+                        val blocked = nodes.mixed && id == "rename"
                         ArrowPreference(
                             title = label,
                             modifier = Modifier.alpha(if (blocked) .38f else 1f),
@@ -779,7 +788,7 @@ internal fun FileActionsMenu(
                                     )
                                 }
                             },
-                            onClick = { if (id == "select") select() else action(id) },
+                            onClick = { if (id == "select") select?.invoke() else action(id) },
                         )
                         if (index < operations.lastIndex) {
                             CloudInsetDivider(startIndent = CloudSpacing.toolbar + CloudSpacing.xs)

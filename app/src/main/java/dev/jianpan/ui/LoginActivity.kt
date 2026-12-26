@@ -9,7 +9,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.ComponentActivity
+import dev.jianpan.PrivacyActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -42,14 +42,13 @@ import dev.jianpan.CloudTextButton
 import dev.jianpan.CloudTheme
 import dev.jianpan.CloudType
 import dev.jianpan.SmoothProgress
-import dev.jianpan.applyCloudWindowTheme
 import dev.jianpan.core.CloudProvider
 import dev.jianpan.core.PanApi
 import dev.jianpan.enableCloudEdgeToEdge
 import top.yukonga.miuix.kmp.basic.Text
 
 /** Credentials and all CAPTCHA/SMS prompts remain inside Baidu's own HTTPS page. No JS bridge. */
-class LoginActivity : ComponentActivity() {
+class LoginActivity : PrivacyActivity() {
     private val loginProfile by lazy { (application as CloudApp).profile.id }
     private lateinit var web: WebView
     private var hint by mutableStateOf("在百度官方页面完成登录和安全验证。")
@@ -60,9 +59,7 @@ class LoginActivity : ComponentActivity() {
     private val mobileLoginUrl =
         "https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain"
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        applyCloudWindowTheme()
-        super.onCreate(savedInstanceState)
+    override fun createContent(savedInstanceState: Bundle?) {
         loginProfile
         if ((application as CloudApp).is115) {
             finish()
